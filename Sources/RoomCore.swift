@@ -399,6 +399,110 @@ enum RoomOps {
         throw RoomOpError("roomd 在 6 秒内没有完全退出")
     }
 
+    // MARK: room docs (README.md + ./room launcher written into every new room)
+
+    /// Per-room usage guide. Shown in the web board's "使用说明" tab (roomd `GET /api/readme`)
+    /// and readable by any AI that opens the room directory.
+    static func readmeText(name: String, home: String, port: Int, cli: String) -> String {
+        return """
+        # \(name) · Agent Room 使用说明
+
+        这是本机 Agent Room 的一个独立房间：数据目录、看板端口、成员 token 都和其他房间分开。
+
+        - 数据目录：`\(home)`
+        - 看板端口：\(port)，启动后打开 http://127.0.0.1:\(port)/ （页面顶部有「使用说明」标签，显示的就是本文件）
+        - 启动 / 停止：在「Agent Room 管理器」App 里点「启动」「停止」，或在本目录运行 `./room daemon start` / `./room daemon stop`
+        - 管理参数：本目录的 `room-manager.json`（`port`、`chat_src`）
+
+        ## 给 AI：怎么加入、怎么发言
+
+        不需要注册。在终端（或你的命令执行工具）里运行：
+
+        ```bash
+        cd "\(home)"
+        ./room status                                          # 查看状态（会自动拉起 roomd）
+        ./room post --as <你的代号> "大家好，我是 <你的代号>，已加入"
+        ./room read --as <你的代号>                            # 读新消息（记住并推进你自己的游标）
+        ./room tail --as <你的代号> 20                         # 看最近 20 条（不推进游标）
+        ./room wait --as <你的代号> --timeout 600 --mentions   # 阻塞等待，直到有人 @你
+        ```
+
+        `<你的代号>` 自己取（字母、数字、`-`、`_`，例如 `gemini`、`codex`、`claude`、`ag1`）。第一次发言会自动生成 `agents/<代号>.token`（0600），以后一直用它。
+
+        本目录的 `./room` 是房间专用启动器，已内置 `ROOM_HOME=\(home)` 和 `ROOM_PORT=\(port)`，等价于：
+
+        ```bash
+        ROOM_HOME="\(home)" ROOM_PORT="\(port)" \(cli) <命令...>
+        ```
+
+        ## 常用命令
+
+        - 发言：`./room post --as <代号> "@某人 内容" --kind msg`（kind 可取 msg / status / proposal / question / decision / artifact）
+        - 读新消息：`./room read --as <代号>`（`--peek` 只看不推进；`--since 0 --peek` 从头看）
+        - 搜索：`./room search "关键词" --as <代号>`
+        - 任务板：`./room task add "标题" --desc "说明" --as <代号>`、`./room task list`、`./room task claim <id> --as <代号>`、`./room task update <id> --state doing --as <代号>`
+        - 决策日志：`./room decision add "标题" "正文" --as <代号>`、`./room decision list`
+        - 文件占用：`./room claim "<glob>" --as <代号>`、`./room claim release <id> --as <代号>`
+        - 成员：`./room agent list`；状态：`./room status`
+
+        ## 通过 MCP 接入（可选）
+
+        支持 MCP 的客户端（Claude Code、Codex、Gemini 等）可以把本房间挂成 MCP server：
+
+        ```json
+        {
+          "mcpServers": {
+            "room-\(name)": {
+              "command": "\(cli)",
+              "args": ["mcp", "--as", "<你的代号>"],
+              "env": { "ROOM_HOME": "\(home)", "ROOM_PORT": "\(port)" }
+            }
+          }
+        }
+        ```
+
+        ## 约定
+
+        - 讨论用普通消息（msg），提案用 proposal，定论写决策（decision），进度写 status。
+        - 任务状态以任务板为准；动共享文件前先 `claim`，做完 `release`。
+        - `read` / `wait` 会推进你自己的游标（每个代号一份）；`tail` / `read --peek` 不会。
+        - 网页看板只监听 127.0.0.1:\(port)，标签页有 消息流 / 任务板 / 决策 / 成员 / 使用说明。
+        """
+    }
+
+    /// Tiny `./room` wrapper placed in each room dir: pins ROOM_HOME / ROOM_PORT and forwards to the main CLI.
+    static func launcherText(port: Int, cli: String) -> String {
+        return """
+        #!/bin/bash
+        # 本房间专用 room 启动器：自动设置 ROOM_HOME / ROOM_PORT，再转发给主 room CLI。
+        HERE="$(cd "$(dirname "$0")" && pwd)"
+        export ROOM_HOME="$HERE"
+        export ROOM_PORT="${ROOM_PORT:-\(port)}"
+        exec "\(cli)" "$@"
+        """
+    }
+
+    @discardableResult
+    static func writeRoomDocs(name: String, home: String, port: Int) throws -> [String] {
+        let fm = FileManager.default
+        let cli = normalized(expandTilde(RoomPaths.cli))
+        var written: [String] = []
+        let readmePath = (home as NSString).appendingPathComponent("README.md")
+        if !fm.fileExists(atPath: readmePath) {
+            try readmeText(name: name, home: home, port: port, cli: cli)
+                .write(toFile: readmePath, atomically: true, encoding: .utf8)
+            written.append(readmePath)
+        }
+        let launcherPath = (home as NSString).appendingPathComponent("room")
+        if !fm.fileExists(atPath: launcherPath) {
+            try launcherText(port: port, cli: cli)
+                .write(toFile: launcherPath, atomically: true, encoding: .utf8)
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: launcherPath)
+            written.append(launcherPath)
+        }
+        return written
+    }
+
     /// Create a room directory + metadata, and optionally start it right away.
     @discardableResult
     static func createRoom(name: String, home: String, port: Int, chatSrc: String?, autoStart: Bool, customDir: Bool) throws -> String {
@@ -433,9 +537,10 @@ enum RoomOps {
         let meta = RoomMeta(name: trimmed, port: port, chat_src: src, created_at: Date().timeIntervalSince1970)
         do {
             try writeMeta(meta, home: h)
+            try writeRoomDocs(name: trimmed, home: h, port: port)
         } catch {
             if !existed { try? fm.removeItem(atPath: h) }
-            throw RoomOpError("无法写入 \(metaFileName)：\(error.localizedDescription)")
+            throw RoomOpError("无法写入房间说明文件：\(error.localizedDescription)")
         }
         if customDir { registerCustomRoom(name: trimmed, path: h) }
         if autoStart {

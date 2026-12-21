@@ -105,6 +105,29 @@ check(Date().timeIntervalSince(alphaStart) < 12, "autostart took \(String(format
 let pingAlpha = RoomSocket.ping(home: homeAlpha)
 check(pingAlpha?["home"] as? String == homeAlpha, "ping home matches")
 
+section("room docs: README.md + ./room launcher")
+let readmeAlphaPath = homeAlpha + "/README.md"
+let readmeAlpha = (try? String(contentsOfFile: readmeAlphaPath, encoding: .utf8)) ?? ""
+check(fm.fileExists(atPath: readmeAlphaPath), "alpha README.md written")
+check(readmeAlpha.hasPrefix("# alpha · Agent Room 使用说明"), "README title has room name")
+check(readmeAlpha.contains(homeAlpha), "README contains room dir")
+check(readmeAlpha.contains("http://127.0.0.1:\(portAlpha)/"), "README contains board URL")
+check(readmeAlpha.contains("\"ROOM_PORT\": \"\(portAlpha)\""), "README contains MCP env with port")
+check(readmeAlpha.contains(RoomOps.normalized(RoomPaths.cli)), "README contains CLI path")
+let launcherAlpha = homeAlpha + "/room"
+check(fm.isExecutableFile(atPath: launcherAlpha), "alpha ./room launcher is executable")
+let launcherSrc = (try? String(contentsOfFile: launcherAlpha, encoding: .utf8)) ?? ""
+check(launcherSrc.contains("ROOM_HOME=\"$HERE\"") && launcherSrc.contains("ROOM_PORT=\"${ROOM_PORT:-\(portAlpha)}\""), "launcher pins ROOM_HOME and ROOM_PORT")
+let lp = Process()
+lp.executableURL = URL(fileURLWithPath: launcherAlpha)
+lp.arguments = ["status", "--json"]
+let lpOut = Pipe()
+lp.standardOutput = lpOut
+lp.standardError = Pipe()
+do { try lp.run(); lp.waitUntilExit() } catch { check(false, "launcher run failed: \(error)") }
+let lpText = String(data: lpOut.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+check(lp.terminationStatus == 0 && lpText.contains("\"ping\"") && lpText.contains(homeAlpha), "./room status --json works via launcher")
+
 section("start is idempotent")
 let pidBefore = rtAlpha.pid ?? 0
 _ = try RoomOps.start(home: homeAlpha, port: portAlpha, chatSrc: nil)
@@ -139,6 +162,9 @@ check((rtBeta.webPort ?? 0) > portAlpha && (rtBeta.webPort ?? 0) <= portAlpha + 
 check(RoomOps.readPortFile(home: homeBeta) == rtBeta.webPort, "beta roomd.port holds the shifted port")
 check(RoomOps.readMeta(home: homeBeta)?.port == portAlpha, "beta meta keeps configured port")
 check(RoomOps.probe(home: homeAlpha).webPort == portAlpha, "alpha unaffected on its port")
+let readmeBeta = (try? String(contentsOfFile: homeBeta + "/README.md", encoding: .utf8)) ?? ""
+check(readmeBeta.hasPrefix("# beta · Agent Room 使用说明"), "beta README written with its own name")
+check(readmeBeta.contains("看板端口：\(portAlpha)，"), "beta README uses configured port")
 
 section("stop beta")
 try RoomOps.stop(home: homeBeta, port: portAlpha, chatSrc: nil)
@@ -184,6 +210,8 @@ let customHome = "/tmp/rmtest-custom/gamma"
 let msgGamma = try RoomOps.createRoom(name: "gamma", home: customHome, port: portGamma, chatSrc: chatFile, autoStart: false, customDir: true)
 print("    -> \(msgGamma)")
 check(fm.fileExists(atPath: customHome + "/room-manager.json"), "custom room meta exists")
+check((try? String(contentsOfFile: customHome + "/README.md", encoding: .utf8))?.hasPrefix("# gamma · Agent Room 使用说明") == true, "custom room README written")
+check(fm.isExecutableFile(atPath: customHome + "/room"), "custom room ./room launcher written")
 check(RoomOps.readMeta(home: customHome)?.chat_src == chatFile, "chat_src stored")
 check(RoomOps.readRegistry().contains { $0.path == customHome && $0.name == "gamma" }, "custom room registered")
 check(!RoomOps.probe(home: customHome).running, "gamma not started yet")

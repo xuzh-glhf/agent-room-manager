@@ -19,7 +19,11 @@
 ## 每个房间的文件
 
 房间目录由 `room` 自己维护（`room.db`、`room.sock`、`roomd.port`、`roomd.pid`、`roomd.log`、`agents/`、`archive/`、`export/`）。
-管理器额外写入 `room-manager.json`（`{"name","port","chat_src","created_at"}`），用来记住下次启动时用的 `ROOM_PORT` / `ROOM_CHAT_SRC`。
+管理器额外写入：
+
+- `room-manager.json`（`{"name","port","chat_src","created_at"}`）：记住下次启动时用的 `ROOM_PORT` / `ROOM_CHAT_SRC`。
+- `README.md`：该房间的使用说明（数据目录、看板端口、怎么加入/发言、常用命令、MCP 配置、约定），路径和端口都是写死的实际值，AI 打开房间目录就能照着做。房间看板页面顶部的「使用说明」标签页显示的就是这份文件（需要 roomd 的 `GET /api/readme` 路由，支持读 `README.md` 或 `使用说明.md`）。
+- `room`：房间专用启动器（`chmod 755`），已内置 `ROOM_HOME=<本房间>` 和 `ROOM_PORT=<端口>`，在房间目录里直接 `./room post --as <代号> "..."` 即可，不需要手动 export。
 
 ## 构建与测试
 
