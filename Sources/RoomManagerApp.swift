@@ -82,6 +82,8 @@ final class RoomStore: ObservableObject {
                 let meta = RoomOps.readMeta(home: e.path)
                 let rt = RoomOps.probe(home: e.path)
                 let port = meta?.port ?? RoomOps.readPortFile(home: e.path) ?? (e.isDefault ? 8749 : 8750)
+                // Backfill rooms created before docs existed: README.md + ./room launcher.
+                if !e.isDefault { try? RoomOps.writeRoomDocs(name: e.name, home: e.path, port: port) }
                 result.append(RoomInfo(id: e.path, name: e.name, path: e.path, isDefault: e.isDefault,
                                        configuredPort: port, chatSrc: meta?.chat_src, runtime: rt))
             }

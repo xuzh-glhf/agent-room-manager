@@ -127,6 +127,11 @@ lp.standardError = Pipe()
 do { try lp.run(); lp.waitUntilExit() } catch { check(false, "launcher run failed: \(error)") }
 let lpText = String(data: lpOut.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
 check(lp.terminationStatus == 0 && lpText.contains("\"ping\"") && lpText.contains(homeAlpha), "./room status --json works via launcher")
+// writeRoomDocs never overwrites an existing README.md / launcher (also used for backfill of older rooms)
+try? "# custom readme\n".write(toFile: readmeAlphaPath, atomically: true, encoding: .utf8)
+let rewritten = (try? RoomOps.writeRoomDocs(name: "alpha", home: homeAlpha, port: portAlpha)) ?? []
+check(rewritten.isEmpty, "writeRoomDocs is a no-op when files exist")
+check((try? String(contentsOfFile: readmeAlphaPath, encoding: .utf8)) == "# custom readme\n", "existing README.md is preserved")
 
 section("start is idempotent")
 let pidBefore = rtAlpha.pid ?? 0
