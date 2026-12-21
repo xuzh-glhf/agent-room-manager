@@ -1,0 +1,43 @@
+# Agent Room 管理器（RoomManager.app）
+
+管理本机多个 Agent Room 聊天室的小型 macOS App：新建（带参数）、启动/停止、打开看板、打开目录、删除（移到废纸篓）。
+
+- 安装位置：`~/Applications/RoomManager.app`
+- 源码：`~/.agentpet/room-manager/`（SwiftUI，用 CommandLineTools 的 swiftc 编译，不依赖 Xcode 工程）
+
+## 界面
+
+- **房间列表**：主房间 `~/.agentpet/room` 固定在最上面（标记「主房间」，不可在此删除）；其余房间来自 `~/.agentpet/rooms/<名称>` 以及自定义目录登记表。每 3 秒自动刷新状态（通过 roomd 的 Unix socket `ping` + `stats`，只读，不会启动守护进程）。
+- **每行的按钮**：启动 / 停止（`room daemon start|stop`）、看板（浏览器打开 `http://127.0.0.1:<web_port>/`）、目录（Finder 打开数据目录）、删除（先停止，再移到废纸篓，有确认框）。
+- **新建房间**（⌘N）参数：
+  - 房间名称：字母、数字、点、下划线、连字符，1–40 个字符，以字母或数字开头
+  - 端口：默认从 8750 起自动找第一个空闲端口；被占用时 roomd 会自动顺延（最多 +30）
+  - 数据目录：默认 `~/.agentpet/rooms/<名称>`，可勾选「使用自定义目录」（不存在会创建；已存在必须为空；自定义目录会记入 `~/.agentpet/room-manager/registry.json`）
+  - 聊天源文件（`ROOM_CHAT_SRC`，可选）：roomd 会把该 chat.md 的变化快照进房间的 `archive/`
+  - 创建后立即启动（默认开）
+
+## 每个房间的文件
+
+房间目录由 `room` 自己维护（`room.db`、`room.sock`、`roomd.port`、`roomd.pid`、`roomd.log`、`agents/`、`archive/`、`export/`）。
+管理器额外写入 `room-manager.json`（`{"name","port","chat_src","created_at"}`），用来记住下次启动时用的 `ROOM_PORT` / `ROOM_CHAT_SRC`。
+
+## 构建与测试
+
+```bash
+cd ~/.agentpet/room-manager
+./build.sh              # 编译并安装到 ~/Applications/RoomManager.app（ad-hoc 签名）
+./test.sh               # 在 /tmp 的临时房间根目录跑核心逻辑测试（不会碰真实房间）
+```
+
+注意：当前 SDK 里 SwiftUI 的 `@State` 等是宏，CommandLineTools 工具链不带 `libSwiftUIMacros.dylib`，`build.sh` 会用 `-plugin-path` 指向
+`/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib/swift/host/plugins`。
+
+`tools/snapshot.swift` 可把界面离屏渲染成 PNG（`-D ROOM_MANAGER_SNAPSHOT` 编译，见文件头注释），用于没有录屏权限时检查 UI。
+
+环境变量覆盖（测试/调试用）：`ROOM_MANAGER_DEFAULT_HOME`、`ROOM_MANAGER_ROOMS_ROOT`、`ROOM_MANAGER_CLI`、`ROOM_MANAGER_REGISTRY`。
+
+## 安全规则
+
+- 主房间（`~/.agentpet/room`）及其上级目录、房间根目录本身、用户主目录、`/`、系统目录：删除时一律拒绝。
+- 删除 = `trashItem` 移到废纸篓，不是 `rm -rf`。
+- 所有 `room` CLI 调用都显式传 `ROOM_HOME` / `ROOM_PORT` / `ROOM_CHAT_SRC`，不会影响主房间进程。
