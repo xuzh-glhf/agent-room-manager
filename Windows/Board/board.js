@@ -1,0 +1,411 @@
+'use strict';
+
+const $ = id => document.getElementById(id);
+const session = document.querySelector('meta[name="room-session"]').content;
+
+async function api(op, data = {}) {
+  const response = await fetch('/api', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Room-Session': session },
+    body: JSON.stringify({ ...data, op }),
+  });
+  const result = await response.json();
+  if (!result.ok) throw new Error(result.error);
+  return result;
+}
+
+const state = {
+  view: 'messages', revision: -1, loading: false, dirty: false, snapshot: null,
+  history: [], query: '', searchVersion: 0, editing: null,
+};
+const kinds = { status: '进度', proposal: '提案', question: '问题', decision: '决策', artifact: '产物' };
+const states = { todo: '待处理', doing: '进行中', blocked: '受阻', done: '已完成' };
+const nav = document.querySelectorAll('nav button');
+let noticeTimer;
+
+// Render room content as text nodes, including the user-editable Markdown guide.
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function action(label, handler, className = 'link') {
+  const button = el('button', className, label);
+  button.type = 'button';
+  button.addEventListener('click', handler);
+  return button;
+}
+
+function notify(message) {
+  clearTimeout(noticeTimer);
+  $('notice').textContent = message;
+  $('notice').hidden = false;
+  noticeTimer = setTimeout(() => { $('notice').hidden = true; }, 4200);
+}
+
+function empty(symbol, title, detail = '') {
+  const node = el('div', 'empty');
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const use = document.createElementNS(svg.namespaceURI, 'use');
+  use.setAttribute('href', '#' + symbol);
+  svg.append(use);
+  node.append(svg, el('strong', '', title));
+  if (detail) node.append(el('span', '', detail));
+  return node;
+}
+
+function avatar(name) {
+  const color = Array.from(name.toLowerCase()).reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 6, 0);
+  return el('span', 'avatar a' + color, name.slice(0, 2).toUpperCase());
+}
+
+function time(timestamp) {
+  const date = new Date(timestamp);
+  const today = date.toDateString() === new Date().toDateString();
+  const opts = { hour: '2-digit', minute: '2-digit', hour12: false };
+  if (!today) Object.assign(opts, { month: 'numeric', day: 'numeric' });
+  return date.toLocaleString('zh-CN', opts);
+}
+
+function messageNode(message) {
+  const outer = el('article', 'message');
+  outer.dataset.id = message.id;
+  const content = el('div');
+  const meta = el('div', 'meta');
+  meta.append(el('strong', '', message.agent));
+  if (kinds[message.kind]) meta.append(el('span', 'tag ' + message.kind, kinds[message.kind]));
+  const stamp = el('time', '', time(message.created_at));
+  stamp.title = new Date(message.created_at).toLocaleString('zh-CN');
+  meta.append(stamp, el('span', '', '#' + message.id));
+  if (message.agent !== 'web') {
+    meta.append(action('回复', () => {
+      const input = $('body');
+      input.value = '@' + message.agent + ' ' + input.value;
+      input.focus();
+    }, 'link reply'));
+  }
+  const paragraph = el('p');
+  for (const part of message.body.split(/(?<![a-zA-Z0-9_-])(@[a-zA-Z0-9_-]+)/g)) {
+    paragraph.append(/^@[a-zA-Z0-9_-]+$/.test(part) ? el('span', 'mention', part) : part);
+  }
+  content.append(meta, paragraph);
+  outer.append(avatar(message.agent), content);
+  return outer;
+}
+
+function renderFeed(messages, { bottom = false, prepend = false, search = false } = {}) {
+  const feed = $('feed');
+  const beforeHeight = feed.scrollHeight;
+  const nearBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60;
+  $('older').hidden = search || !messages.length || messages[0].id <= 1;
+  const nodes = messages.map(messageNode);
+  if (!nodes.length) {
+    if (search) nodes.push(empty('search', '没有找到匹配的消息', '换个关键词，或清空搜索查看全部消息。'));
+    else {
+      const welcome = empty('chat', '还没有消息', '在下方发送第一条消息，或邀请 Agent 加入这个房间。');
+      welcome.append(action('查看接入命令 →', () => switchView('guide')));
+      nodes.push(welcome);
+    }
+  }
+  $('conversation').replaceChildren(...nodes);
+  if (prepend) feed.scrollTop += feed.scrollHeight - beforeHeight;
+  else if (bottom || nearBottom || search) {
+    feed.scrollTop = feed.scrollHeight;
+    $('latest').hidden = true;
+  } else $('latest').hidden = false;
+}
+
+function renderSummary(snapshot) {
+  const tasks = snapshot.tasks.filter(task => task.state !== 'done').slice(0, 4).map(task => {
+    const node = el('div', 'mini');
+    const title = el('span', '', task.title);
+    title.title = task.title;
+    node.append(el('span', 'dot ' + task.state), title, el('small', '', '#' + task.id));
+    return node;
+  });
+  if (!tasks.length) tasks.push(el('p', 'hint', '暂无未完成的任务'));
+  $('recent-tasks').replaceChildren(...tasks);
+  const members = snapshot.agents.slice(0, 6).map(agent => {
+    const node = el('div', 'mini');
+    node.append(avatar(agent.name), el('span', '', agent.name), el('small', '', time(agent.last_seen)));
+    return node;
+  });
+  if (!members.length) members.push(el('p', 'hint', '成员首次发言或读取后会显示在这里。'));
+  $('recent-agents').replaceChildren(...members);
+}
+
+async function change(op, args, confirmation) {
+  try {
+    await api(op, args);
+    if (confirmation) notify(confirmation);
+    await refresh(true);
+  } catch (error) {
+    notify(error.message);
+    await refresh(true);
+  }
+}
+
+function taskNode(task) {
+  const card = el('article', 'task');
+  const meta = el('div', 'meta');
+  meta.append(el('span', '', '#' + task.id), el('span', '', '由 ' + task.creator + ' 创建'));
+  card.append(meta, el('h3', '', task.title));
+  if (task.description) card.append(el('p', '', task.description));
+  const controls = el('div', 'heading');
+  if (!task.owner && task.state !== 'done')
+    controls.append(action('认领', () => change('task.claim', { id: task.id }, '已由 web 认领')));
+  else controls.append(el('span', '', task.owner || '未分配'));
+  const select = el('select');
+  select.setAttribute('aria-label', '任务 ' + task.id + ' 的状态');
+  for (const [key, label] of Object.entries(states)) select.add(new Option(label, key));
+  select.value = task.state;
+  select.onchange = () => {
+    select.disabled = true;
+    change('task.update', { id: task.id, state: select.value }, '已更新任务状态');
+  };
+  controls.append(select);
+  card.append(controls);
+  return card;
+}
+
+function renderTasks(tasks) {
+  const columns = Object.entries(states).map(([key, title]) => {
+    const section = el('section', 'column');
+    const items = tasks.filter(task => task.state === key);
+    const heading = el('h3');
+    heading.append(el('span', 'dot ' + key), title, el('small', '', items.length));
+    section.append(heading, ...items.map(taskNode));
+    if (!items.length) section.append(el('p', 'hint', '暂无任务'));
+    return section;
+  });
+  $('task-list').replaceChildren(...columns);
+}
+
+function renderDecisions(records) {
+  const nodes = records.map(record => {
+    const node = el('article', 'panel record');
+    const meta = el('div', 'meta');
+    meta.append(avatar(record.agent), el('strong', '', record.agent), el('time', '', time(record.created_at)),
+      el('span', '', '#' + record.id));
+    node.append(meta, el('h3', '', record.title), el('p', '', record.body));
+    return node;
+  });
+  if (!nodes.length) nodes.push(empty('decision', '还没有决策', '发布决策类消息或在此记录讨论结论。'));
+  $('decision-list').replaceChildren(...nodes);
+}
+
+function renderMembers(snapshot) {
+  const members = snapshot.agents.map(agent => {
+    const node = el('div', 'mini');
+    const progress = agent.cursor ? '已读至 #' + agent.cursor : '尚未读取';
+    const info = '最近活动 ' + time(agent.last_seen) + (agent.name === 'web' ? '' : ' · ' + progress);
+    node.append(avatar(agent.name), el('span', '', agent.name), el('small', '', info));
+    return node;
+  });
+  const claims = snapshot.claims.map(claim => {
+    const node = el('div', 'mini');
+    node.append(el('span', '', claim.pattern), el('small', '', '#' + claim.id + ' · ' + claim.agent));
+    return node;
+  });
+  if (!members.length) members.push(empty('people', '尚无成员'));
+  if (!claims.length) claims.push(empty('check', '目前没有文件占用'));
+  $('members').replaceChildren(...members);
+  $('claims').replaceChildren(...claims);
+}
+
+async function copyCode(code) {
+  try { await navigator.clipboard.writeText(code); notify('已复制'); }
+  catch { notify('剪贴板不可用，请选中文本并复制。'); }
+}
+
+async function loadGuide() {
+  try {
+    const response = await fetch('/api/readme', { headers: { 'X-Room-Session': session } });
+    const data = await response.json();
+    if (!data.ok) throw new Error(data.error);
+    const nodes = [];
+    let block = null;
+    for (const line of data.readme.split(/\r?\n/)) {
+      if (line.startsWith('```')) {
+        if (block === null) block = { lang: line.slice(3), lines: [] };
+        else {
+          const box = el('div', 'code');
+          const heading = el('div', 'heading');
+          const code = block.lines.join('\n');
+          heading.append(el('span', '', block.lang), action('复制', () => copyCode(code)));
+          box.append(heading, el('pre', '', code));
+          nodes.push(box);
+          block = null;
+        }
+      } else if (block) block.lines.push(line);
+      else if (line.startsWith('# ')) nodes.push(el('h2', '', line.slice(2)));
+      else if (line.startsWith('## ')) nodes.push(el('h3', '', line.slice(3)));
+      else if (line) {
+        const p = el('p');
+        line.replace(/^- /, '• ').split('`').forEach((part, index) => p.append(index % 2 ? el('code', '', part) : part));
+        nodes.push(p);
+      }
+    }
+    if (block) nodes.push(el('pre', '', block.lines.join('\n')));
+    $('readme').replaceChildren(...nodes);
+  } catch (error) { $('readme').textContent = '无法加载使用说明。' + error.message; }
+}
+
+function switchView(name) {
+  if (!Array.from(nav).some(button => button.dataset.view === name)) name = 'messages';
+  state.view = name;
+  for (const button of nav) {
+    const active = button.dataset.view === name;
+    if (active) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+    $(button.dataset.view).hidden = !active;
+  }
+  if (name === 'guide') loadGuide();
+  if (name === 'messages') {
+    if (state.query) runSearch();
+    else renderFeed(state.history, { bottom: true });
+  }
+  if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
+}
+
+function render(snapshot, force) {
+  const previous = state.snapshot;
+  state.snapshot = snapshot;
+  state.revision = snapshot.revision;
+  $('room-name').textContent = snapshot.ping.name;
+  $('address').textContent = location.host;
+  document.title = snapshot.ping.name + ' · Agent Room';
+  $('msg-count').textContent = snapshot.stats.messages;
+  $('task-count').textContent = snapshot.stats.active_tasks || '';
+  if (!previous || force || snapshot.stats.messages !== previous.stats.messages) {
+    const first = snapshot.messages[0]?.id;
+    const previousLast = state.history.at(-1)?.id ?? 0;
+    const older = previousLast >= first - 1 ? state.history.filter(m => m.id < first) : [];
+    state.history = [...older, ...snapshot.messages];
+    if (state.view === 'messages' && !state.query)
+      renderFeed(state.history, { bottom: !previous || force });
+  }
+  renderSummary(snapshot);
+  if (!previous || force || JSON.stringify(previous.tasks) !== JSON.stringify(snapshot.tasks)) renderTasks(snapshot.tasks);
+  if (!previous || snapshot.stats.decisions !== previous.stats.decisions) renderDecisions(snapshot.decisions);
+  renderMembers(snapshot);
+}
+
+async function refresh(force = false) {
+  if (state.loading) { state.dirty ||= force; return; }
+  state.loading = true;
+  try {
+    const snapshot = await api('board', { revision: force ? -1 : state.revision });
+    if (snapshot.ping) render(snapshot, force);
+    $('connection').textContent = '运行中';
+    $('connection').classList.add('live');
+    $('offline').hidden = true;
+  } catch (error) {
+    $('connection').textContent = '连接断开';
+    $('connection').classList.remove('live');
+    $('offline').textContent = error instanceof TypeError ? '无法连接房间。请确认房间已启动，或从管理器重新打开看板。' : error.message;
+    $('offline').hidden = false;
+  } finally {
+    state.loading = false;
+    if (state.dirty) { state.dirty = false; refresh(true); }
+  }
+}
+
+function edit(type) {
+  state.editing = type;
+  const task = type === 'task';
+  $('edit-title').textContent = task ? '新建任务' : '记录决策';
+  $('edit-label').textContent = task ? '任务说明（可选）' : '决策正文';
+  $('description').required = !task;
+  $('description').maxLength = task ? 4000 : 8000;
+  $('form-error').textContent = '';
+  $('edit-form').reset();
+  $('editor').showModal();
+  $('title').focus();
+}
+
+async function runSearch() {
+  const query = $('query').value.trim();
+  state.query = query;
+  const version = ++state.searchVersion;
+  $('latest').hidden = true;
+  if (!query) { renderFeed(state.history, { bottom: true }); return; }
+  try {
+    const results = await api('search', { query });
+    if (version === state.searchVersion) renderFeed(results.messages, { search: true });
+  } catch (error) { notify(error.message); }
+}
+
+for (const button of nav) button.onclick = () => switchView(button.dataset.view);
+for (const button of document.querySelectorAll('[data-go]')) button.onclick = () => switchView(button.dataset.go);
+$('new-task').onclick = () => edit('task');
+$('new-decision').onclick = () => edit('decision');
+$('cancel').onclick = () => $('editor').close();
+$('edit-form').onsubmit = async event => {
+  event.preventDefault();
+  const button = event.currentTarget.querySelector('[type=submit]');
+  const title = $('title').value.trim();
+  const body = $('description').value.trim();
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    if (state.editing === 'task') await api('task.add', { title, desc: body });
+    else await api('decision.add', { title, body });
+    $('editor').close();
+    notify('已保存');
+    await refresh(true);
+  } catch (error) { $('form-error').textContent = error.message; }
+  finally { button.disabled = false; }
+};
+
+$('compose').onsubmit = async event => {
+  event.preventDefault();
+  const button = event.currentTarget.querySelector('[type=submit]');
+  const text = $('body').value;
+  if (button.disabled || !text.trim()) return;
+  button.disabled = true;
+  try {
+    await api('post', { body: text.trim(), kind: $('kind').value });
+    if ($('body').value === text) $('body').value = '';
+    $('query').value = '';
+    state.query = '';
+    ++state.searchVersion;
+    $('kind').value = 'msg';
+    $('body').focus();
+    await refresh(true);
+  } catch (error) { notify(error.message); }
+  finally { button.disabled = false; }
+};
+
+$('body').onkeydown = event => {
+  if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.isComposing) {
+    event.preventDefault();
+    $('compose').requestSubmit();
+  }
+};
+$('older').onclick = async () => {
+  const before = state.history[0]?.id;
+  if (!before) return;
+  $('older').disabled = true;
+  try {
+    const data = await api('tail', { limit: 80, before });
+    state.history.unshift(...data.messages);
+    if (!state.query) renderFeed(state.history, { prepend: true });
+  } catch (error) { notify(error.message); }
+  finally { $('older').disabled = false; }
+};
+$('latest').onclick = () => { $('feed').scrollTop = $('feed').scrollHeight; $('latest').hidden = true; };
+$('feed').onscroll = () => {
+  const feed = $('feed');
+  if (feed.scrollHeight - feed.scrollTop - feed.clientHeight < 40) $('latest').hidden = true;
+};
+$('search-form').onsubmit = event => { event.preventDefault(); runSearch(); };
+let searchTimer;
+$('query').oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 250); };
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+window.addEventListener('hashchange', () => switchView(location.hash.slice(1)));
+switchView(location.hash.slice(1));
+refresh();
+setInterval(() => { if (!document.hidden) refresh(); }, 2500);

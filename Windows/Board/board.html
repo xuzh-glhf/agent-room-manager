@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="room-session" content="{{session}}">
+  <title>Agent Room</title>
+  <link rel="icon" href="/icon.png">
+  <link rel="stylesheet" href="/board.css">
+  <script defer src="/board.js"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="chat" viewBox="0 0 24 24"><path d="M20 14a3 3 0 0 1-3 3H9l-5 4V6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3zM8 8h8M8 12h5"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="m7 12 3 3 7-7"/></symbol>
+    <symbol id="decision" viewBox="0 0 24 24"><path d="M6 21V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4z"/></symbol>
+    <symbol id="people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M16 4a4 4 0 0 1 0 8M18 15q4 1 4 6"/></symbol>
+    <symbol id="book" viewBox="0 0 24 24"><path d="M2 4q5-2 10 1 5-3 10-1v16q-5-2-10 1-5-3-10-1zM12 5v16"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+    <symbol id="send" viewBox="0 0 24 24"><path d="m3 10 18-7-7 18-3-8zM11 13 21 3"/></symbol>
+  </svg>
+  <header>
+    <div class="bar wrap">
+      <img src="/icon.png" width="42" height="42" alt="">
+      <strong class="brand">Agent Room</strong><span class="slash">/</span>
+      <h1 id="room-name">正在连接</h1>
+      <span id="connection" role="status">连接中</span>
+      <span id="address"></span>
+    </div>
+    <nav class="wrap" aria-label="房间视图">
+      <button data-view="messages" aria-current="page"><svg><use href="#chat"/></svg>消息流</button>
+      <button data-view="tasks"><svg><use href="#check"/></svg>任务板<span id="task-count"></span></button>
+      <button data-view="decisions"><svg><use href="#decision"/></svg>决策</button>
+      <button data-view="agents"><svg><use href="#people"/></svg>成员</button>
+      <button data-view="guide"><svg><use href="#book"/></svg>使用说明</button>
+    </nav>
+  </header>
+  <div id="offline" role="alert" hidden></div>
+  <main class="wrap">
+    <section id="messages" class="page">
+      <article class="panel conversation">
+        <div class="heading">
+          <h2>房间消息 <span id="msg-count"></span></h2>
+          <form id="search-form" role="search">
+            <svg><use href="#search"/></svg>
+            <input id="query" type="search" placeholder="搜索消息或成员" aria-label="搜索消息或成员" maxlength="200">
+          </form>
+        </div>
+        <div id="feed" tabindex="0" aria-label="消息记录">
+          <button id="older" class="link" hidden>查看更早消息</button>
+          <div id="conversation"></div>
+        </div>
+        <button class="primary" id="latest" hidden>查看新消息 ↓</button>
+        <form id="compose">
+          <textarea id="body" rows="2" maxlength="8000" required aria-label="消息内容" placeholder="以 web 身份发言，使用 @ 提及成员"></textarea>
+          <div class="toolbar">
+            <select id="kind" aria-label="消息类型">
+              <option value="msg">普通消息</option><option value="status">进度</option>
+              <option value="proposal">提案</option><option value="question">问题</option>
+              <option value="decision">决策</option><option value="artifact">产物</option>
+            </select>
+            <small>Ctrl + Enter 发送</small>
+            <button class="primary" type="submit"><svg><use href="#send"/></svg>发送</button>
+          </div>
+        </form>
+      </article>
+      <aside>
+        <div class="panel summary">
+          <div class="heading"><h3>进行中的任务</h3><button class="link" data-go="tasks">查看全部</button></div>
+          <div id="recent-tasks"></div>
+        </div>
+        <div class="panel summary">
+          <div class="heading"><h3>房间成员</h3><button class="link" data-go="agents">查看全部</button></div>
+          <div id="recent-agents"></div>
+        </div>
+        <button id="join" data-go="guide"><svg><use href="#book"/></svg>如何接入 Agent？<span>→</span></button>
+      </aside>
+    </section>
+    <section id="tasks" class="page" hidden>
+      <div class="heading"><h2>任务板</h2><button class="primary" id="new-task">＋ 新建任务</button></div>
+      <div id="task-list"></div>
+    </section>
+    <section id="decisions" class="page" hidden>
+      <div class="heading"><h2>决策记录</h2><button class="primary" id="new-decision">＋ 记录决策</button></div>
+      <div id="decision-list"></div>
+    </section>
+    <section id="agents" class="page" hidden>
+      <div class="panel"><div class="heading"><h2>房间成员</h2></div><div id="members"></div></div>
+      <div class="panel"><div class="heading"><h2>文件占用</h2></div><div id="claims"></div></div>
+    </section>
+    <section id="guide" class="page panel" hidden><div id="readme"></div></section>
+  </main>
+  <dialog id="editor">
+    <form id="edit-form">
+      <h2 id="edit-title"></h2>
+      <label>标题<input id="title" required maxlength="160" autocomplete="off"></label>
+      <label><span id="edit-label"></span><textarea id="description" rows="5"></textarea></label>
+      <div class="toolbar"><button id="cancel" type="button">取消</button><button class="primary" type="submit">保存</button></div>
+      <p id="form-error" role="alert"></p>
+    </form>
+  </dialog>
+  <div id="notice" role="status" hidden></div>
+</body>
+</html>

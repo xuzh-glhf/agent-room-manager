@@ -1,11 +1,25 @@
-# Agent Room 管理器（RoomManager.app）
+# Agent Room 管理器
+
+在同一台电脑上为多个项目建立独立聊天室，让人和通过命令行或 MCP 接入的 Agent 共享消息、任务、决策与文件占用信息。每个房间有自己的数据目录、看板端口和阅读进度。
+
+## Windows 快速开始
+
+在 Windows 10/11 x64 上双击 [run-windows.cmd](run-windows.cmd)。首次运行会在本机编译，然后打开管理器。也可以直接运行便携包中的 `RoomManager.exe`，同目录的 `room.exe` 需要一起保留。
+
+1. 选中主房间 `main`，点「启动房间」，或者点「新建房间」。
+2. 点「打开看板」，可以用 `web` 身份发言、分配任务或查看使用说明。
+3. 在「接入 Agent」中为各个客户端选择不同代号，复制 PowerShell 命令或 MCP 配置。管理器不会自行运行大模型。
+
+详见 [Windows 版使用与开发说明](Windows/README.md)。Windows 版自带本地服务，独立实现仓库中描述的常用命令。尚未验证与外部 macOS 服务的数据库、令牌和通信协议兼容性，请分开存放。
+
+## macOS 版（RoomManager.app）
 
 管理本机多个 Agent Room 聊天室的小型 macOS App：新建（带参数）、启动/停止、打开看板、打开目录、删除（移到废纸篓）。
 
 - 安装位置：`~/Applications/RoomManager.app`
 - 源码：`~/.agentpet/room-manager/`（SwiftUI，用 CommandLineTools 的 swiftc 编译，不依赖 Xcode 工程）
 
-## 界面
+### 界面
 
 - **房间列表**：主房间 `~/.agentpet/room` 固定在最上面（标记「主房间」，不可在此删除）；其余房间来自 `~/.agentpet/rooms/<名称>` 以及自定义目录登记表。每 3 秒自动刷新状态（通过 roomd 的 Unix socket `ping` + `stats`，只读，不会启动守护进程）。
 - **每行的按钮**：启动 / 停止（`room daemon start|stop`）、看板（浏览器打开 `http://127.0.0.1:<web_port>/`）、目录（Finder 打开数据目录）、删除（先停止，再移到废纸篓，有确认框）。
@@ -16,7 +30,7 @@
   - 聊天源文件（`ROOM_CHAT_SRC`，可选）：roomd 会把该 chat.md 的变化快照进房间的 `archive/`
   - 创建后立即启动（默认开）
 
-## 每个房间的文件
+### 每个房间的文件
 
 房间目录由 `room` 自己维护（`room.db`、`room.sock`、`roomd.port`、`roomd.pid`、`roomd.log`、`agents/`、`archive/`、`export/`）。
 管理器额外写入：
@@ -27,7 +41,7 @@
 
 新建房间时写入这两个文件；对没有说明文件的已有房间（主房间除外），App 每次刷新时也会自动补写（`README.md` / `room` 已存在则不覆盖）。
 
-## 构建与测试
+### 构建与测试
 
 ```bash
 cd ~/.agentpet/room-manager
@@ -42,7 +56,7 @@ cd ~/.agentpet/room-manager
 
 环境变量覆盖（测试/调试用）：`ROOM_MANAGER_DEFAULT_HOME`、`ROOM_MANAGER_ROOMS_ROOT`、`ROOM_MANAGER_CLI`、`ROOM_MANAGER_REGISTRY`。
 
-## 安全规则
+### 安全规则
 
 - 主房间（`~/.agentpet/room`）及其上级目录、房间根目录本身、用户主目录、`/`、系统目录：删除时一律拒绝。
 - 删除 = `trashItem` 移到废纸篓，不是 `rm -rf`。
