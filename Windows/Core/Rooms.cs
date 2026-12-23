@@ -148,6 +148,19 @@ namespace AgentRoom
         public const string MetaFile = "room-manager.json";
         const string Format = "agent-room-windows/1";
 
+        static string RemovedMain
+        {
+            get { return Path.Combine(Path.GetDirectoryName(Paths.Registry),
+                "removed-" + Shared.Digest(Paths.Main.ToUpperInvariant()) + ".flag"); }
+        }
+
+        static void MarkMainRemoved()
+        {
+            Paths.NoLinks(RemovedMain);
+            Directory.CreateDirectory(Path.GetDirectoryName(RemovedMain));
+            Shared.Write(RemovedMain, "main");
+        }
+
         static List<RegistryEntry> Registry()
         {
             Paths.NoLinks(Paths.Registry);
@@ -188,7 +201,10 @@ namespace AgentRoom
             if (!File.Exists(file))
             {
                 if (main && !File.Exists(path) && (!Directory.Exists(path) || !Directory.EnumerateFileSystemEntries(path).Any()))
+                {
+                    if (File.Exists(RemovedMain)) throw new InvalidOperationException("main 已移除。如需恢复，请新建名为 main 的房间。");
                     return new Room { name = "main", Home = path, port = 8749 };
+                }
                 throw new InvalidDataException("目录中没有 Windows 版房间配置，已保留原文件：" + path);
             }
             Paths.NoLinks(file);
@@ -204,7 +220,9 @@ namespace AgentRoom
 
         public static List<Room> Discover(Action<string> warning = null)
         {
-            var entries = new List<RegistryEntry> { new RegistryEntry { name = "main", path = Paths.Main } };
+            var entries = new List<RegistryEntry>();
+            if (!File.Exists(RemovedMain) || File.Exists(Path.Combine(Paths.Main, MetaFile)))
+                entries.Add(new RegistryEntry { name = "main", path = Paths.Main });
             if (Directory.Exists(Paths.Root))
             {
                 foreach (string dir in Directory.EnumerateDirectories(Paths.Root).OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
@@ -235,14 +253,15 @@ namespace AgentRoom
         {
             name = name.Trim();
             Paths.CheckName(name);
-            if (Paths.Same(name, "main")) throw new ArgumentException("main 是主房间的保留名称。");
+            bool main = Paths.Same(name, "main");
             bool external = !string.IsNullOrWhiteSpace(custom);
-            string path = Paths.Full(external ? custom : Path.Combine(Paths.Root, name));
-            Paths.Validate(path, false);
+            string path = Paths.Full(external ? custom : main ? Paths.Main : Path.Combine(Paths.Root, name));
+            if (main && !Paths.Same(path, Paths.Main)) throw new ArgumentException("请使用 main 的默认目录。");
+            Paths.Validate(path, main);
             using (new Gate(path))
             {
-                if (!external && Directory.Exists(path)) throw new IOException("目录已存在，请更换名称：" + path);
-                return Initialize(path, name, port, chat);
+                if (!main && !external && Directory.Exists(path)) throw new IOException("目录已存在，请更换名称：" + path);
+                return Initialize(path, main ? "main" : name, port, chat);
             }
         }
 
@@ -282,22 +301,26 @@ namespace AgentRoom
 
         public static void Recycle(Room selected, Action<string> sendToBin)
         {
-            Paths.Validate(selected.Home, false);
-            selected.RequireValid();
+            Paths.Validate(selected.Home, selected.Main);
+            if (!selected.Main || !string.IsNullOrEmpty(selected.Error)) selected.RequireValid();
             using (new Gate(selected.Home))
             {
                 Room current = Load(selected.Home);
                 var known = Discover();
                 if (current.id != selected.id || !known.Any(r => r.id == current.id && Paths.Same(r.Home, current.Home)))
                     throw new IOException("房间已改变或未登记，请刷新后重试。");
+                if (current.Main && !current.Ready) { MarkMainRemoved(); return; }
+                if (!current.Ready) throw new IOException("未识别的房间目录。");
                 if (known.Any(r => !Paths.Same(r.Home, current.Home) && Paths.Contains(current.Home, r.Home)))
                     throw new IOException("该目录还包含其他房间，已取消删除。");
                 Lifecycle.StopLocked(current);
-                Paths.Validate(current.Home, false);
+                Paths.Validate(current.Home, current.Main);
                 if (Load(current.Home).id != current.id) throw new IOException("目录已变化，已取消删除。");
+                if (current.Main) MarkMainRemoved();
                 sendToBin(current.Home);
                 if (Directory.Exists(current.Home)) throw new IOException("移动已取消，原始数据仍在原处。");
                 Register(current, true);
+                CodexLink.Save(current, null);
             }
         }
     }

@@ -69,7 +69,6 @@ namespace AgentRoom
         {
             Find<Image>("Logo").Source = Icon();
             Show("Details", false);
-            Show("Protected", false);
             Show("Delete", false);
             Button("Refresh").Click += async delegate { await RefreshAsync(); };
             Button("New").Click += delegate { NewRoom(); };
@@ -197,8 +196,9 @@ namespace AgentRoom
             var row = selected;
             Show("Empty", row == null);
             Show("Details", row != null);
-            Show("Protected", row != null && row.Room.Main);
-            Show("Delete", row != null && !row.Room.Main);
+            Show("Delete", row != null);
+            Label("EmptyText").Text = rows.Count == 0 ? "暂无房间，点击左侧新建房间" : "没有匹配的房间";
+            Show("Reset", rows.Count > 0);
             if (row == null) return;
             var room = row.Room;
             bool working = busy.Contains(room.Home);
@@ -225,7 +225,7 @@ namespace AgentRoom
             Button("OpenBoard").IsEnabled = board && !working;
             Button("CopyAddress").IsEnabled = board;
             Button("OpenFolder").IsEnabled = Directory.Exists(room.Home) && !working;
-            Button("Delete").IsEnabled = valid && !working && !room.Main;
+            Button("Delete").IsEnabled = valid && !working;
             Button("Power").Background = Color(running ? "#FFFFFF" : "#5154D9");
             Button("Power").BorderBrush = Color(running ? "#D9DEEA" : "#5154D9");
             Button("Power").Foreground = Color(running ? "#33384B" : "#FFFFFF");
@@ -389,9 +389,10 @@ namespace AgentRoom
         async Task DeleteAsync()
         {
             var row = selected;
-            if (row == null || row.Room.Main || busy.Contains(row.Room.Home)) return;
+            if (row == null || busy.Contains(row.Room.Home)) return;
             string prompt = "将「" + row.Name + "」的整个数据目录移到 Windows 回收站？\n\n" + row.Room.Home +
-                "\n\n运行中的房间会先停止。目录中的消息、任务、令牌和其他文件会一起移走。";
+                "\n\n运行中的房间会先停止。目录中的消息、任务、令牌、附件和其他文件会一起移走。";
+            if (!row.Room.Ready) prompt = "移除尚未创建的 main 入口？以后可用「新建房间」重新创建 main。";
             if (MessageBox.Show(Window, prompt, "移到回收站", MessageBoxButton.OKCancel, MessageBoxImage.Warning,
                 MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
             if (!busy.Add(row.Room.Home)) return;
@@ -399,7 +400,7 @@ namespace AgentRoom
             try
             {
                 await Task.Run(() => Catalog.Recycle(row.Room, RecycleBin.Move));
-                Notify("已把「" + row.Name + "」移到回收站");
+                Notify(row.Room.Ready ? "已把「" + row.Name + "」移到回收站" : "已移除 main 入口");
             }
             catch (Exception ex) { Notify(ex.Message, true); }
             finally { busy.Remove(row.Room.Home); }

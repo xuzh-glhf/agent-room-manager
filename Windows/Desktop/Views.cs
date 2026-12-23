@@ -104,7 +104,7 @@ namespace AgentRoom
         {
             if (custom) return;
             setting = true;
-            Input("Folder").Text = Paths.Root + "\\" + Name;
+            Input("Folder").Text = Paths.Same(Name, "main") ? Paths.Main : Paths.Root + "\\" + Name;
             Input("Folder").CaretIndex = Input("Folder").Text.Length;
             Input("Folder").Dispatcher.BeginInvoke(new Action(() =>
             {
@@ -126,15 +126,16 @@ namespace AgentRoom
             try
             {
                 Paths.CheckName(Name);
-                if (Paths.Same(Name, "main")) throw new ArgumentException("main 是主房间的保留名称。");
+                bool main = Paths.Same(Name, "main");
                 int port;
                 if (!int.TryParse(Input("Port").Text, out port)) throw new ArgumentException("请填写整数端口。");
                 Paths.CheckPort(port);
                 if (Folder.Length == 0 || !(Path.IsPathRooted(Folder) || Folder.StartsWith(@"~\")))
                     throw new ArgumentException("请填写绝对路径，或恢复默认目录。");
                 string folder = Paths.Full(Folder);
-                Paths.Validate(folder, false);
-                if (File.Exists(folder) || Directory.Exists(folder) && (!custom || Directory.EnumerateFileSystemEntries(folder).Any()))
+                if (main && !Paths.Same(folder, Paths.Main)) throw new ArgumentException("请使用 main 的默认目录。");
+                Paths.Validate(folder, main);
+                if (File.Exists(folder) || Directory.Exists(folder) && ((!custom && !main) || Directory.EnumerateFileSystemEntries(folder).Any()))
                     throw new IOException("目录已存在，请更换名称或选择其他空目录。");
                 if (Chat.Length > 0 && !File.Exists(Paths.Full(Chat))) throw new FileNotFoundException("找不到聊天源文件。");
                 Button("Create").IsEnabled = true;

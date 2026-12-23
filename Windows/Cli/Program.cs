@@ -12,11 +12,17 @@ namespace AgentRoom
   room.exe rooms                           列出本机房间，不启动服务
   room.exe create NAME [--port N] [--dir PATH] [--chat-src FILE] [--no-start]
   room.exe [--home PATH] daemon start|stop
+  room.exe --home PATH recycle --confirm-id ROOM_ID   核对房间 ID 后将整个目录移入回收站
   room.exe status | probe                   查看状态，probe 不启动服务
-  room.exe post --as NAME TEXT [--kind msg|status|proposal|question|decision|artifact]
-  room.exe read --as NAME [--since ID] [--peek] [--limit N]
-  room.exe wait --as NAME [--timeout SECONDS] [--mentions]
+  room.exe post --as NAME TEXT [--reply-to ID] [--kind msg|status|proposal|question|decision|artifact]
+  room.exe message ID                       只查看指定消息
+  room.exe read --as NAME [--since ID] [--peek] [--limit N] [--mentions] [--thinking]
+  room.exe wait --as NAME [--timeout SECONDS] [--mentions] [--thinking]
+  room.exe presence thinking|approval|input|idle --as NAME
+  room.exe discussion read TICKET --as NAME
+  room.exe discussion reply TICKET TEXT --as NAME
   room.exe tail [N] | search TEXT
+  room.exe attachment FILE_ID               查看本房间附件的绝对路径与元数据
   room.exe task add TITLE [--desc TEXT] --as NAME
   room.exe task claim ID --as NAME
   room.exe task update ID --state todo|doing|blocked|done --as NAME
@@ -91,9 +97,18 @@ NAME 格式为 模型与版本-强度，例如 gpt-6.3-astra-ultra。
                         { "name", room.name }, { "home", room.Home }, { "port", room.port },
                         { "status", Lifecycle.Probe(room) }, { "error", room.Error } }).ToList();
                     return new Map { { "rooms", list } };
+                case "recycle":
+                    args.Require(1);
+                    if (!args.Has("home")) throw new ArgumentException("移除房间必须显式指定 --home。");
+                    var selected = Catalog.Load(Paths.Current);
+                    if (!selected.Ready || selected.id != args.Get("confirm-id"))
+                        throw new InvalidOperationException("请核对房间目录及 room-manager.json 中的 id。");
+                    Catalog.Recycle(selected, RecycleBin.Move);
+                    return new Map { { "recycled", true }, { "name", selected.name } };
                 case "create":
                     args.Require(2);
-                    int port = args.Has("port") ? args.Int("port") : Paths.Suggest(Catalog.Discover().Select(r => r.port));
+                    int port = args.Has("port") ? args.Int("port") : Paths.Same(args.Word(1), "main") ?
+                        8749 : Paths.Suggest(Catalog.Discover().Select(r => r.port));
                     var created = Catalog.Create(args.Word(1), port, args.Get("dir"), args.Get("chat-src"));
                     var result = new Map();
                     if (!args.Has("no-start"))
@@ -136,8 +151,11 @@ NAME 格式为 模型与版本-强度，例如 gpt-6.3-astra-ultra。
             switch (action)
             {
                 case "status": args.Require(1); break;
+                case "message": args.Require(2); request["id"] = args.Id(1); break;
+                case "attachment": args.Require(2); request["file"] = args.Word(1); break;
                 case "post":
                     args.Require(2); request["body"] = args.Word(1);
+                    if (args.Has("reply-to")) request["reply_to"] = args.Int("reply-to");
                     if (args.Has("kind")) request["kind"] = args.Get("kind");
                     break;
                 case "tail":
@@ -145,11 +163,21 @@ NAME 格式为 模型与版本-强度，例如 gpt-6.3-astra-ultra。
                     else args.Require(1);
                     break;
                 case "search": args.Require(2); request["query"] = args.Word(1); break;
+                case "discussion":
+                    if (args.Word(1) != "read" && args.Word(1) != "reply") throw new ArgumentException("请选择 read 或 reply。");
+                    args.Require(args.Word(1) == "read" ? 3 : 4);
+                    request["op"] = action + "." + args.Word(1);
+                    request["ticket"] = args.Word(2);
+                    if (args.Word(1) == "reply") request["body"] = args.Word(3);
+                    break;
+                case "presence":
+                    args.Require(2); request["activity"] = args.Word(1); break;
                 case "read":
                 case "wait":
                     args.Require(1);
                     request["peek"] = args.Has("peek");
                     request["mentions"] = args.Has("mentions");
+                    request["thinking"] = args.Has("thinking");
                     if (args.Has("since")) request["since"] = args.Int("since");
                     if (args.Has("timeout")) request["timeout"] = args.Int("timeout");
                     break;
@@ -198,6 +226,7 @@ NAME 格式为 模型与版本-强度，例如 gpt-6.3-astra-ultra。
             if (result.ContainsKey("running")) return "已停止";
             if (result.ContainsKey("home")) return "已创建 " + result["name"] + " · " + result["home"];
             if (result.ContainsKey("item")) return FormatItem(result.Child("item"));
+            if (result.ContainsKey("attachment")) return result.Child("attachment").Text("path");
             foreach (string field in new[] { "rooms", "messages", "tasks", "decisions", "agents", "claims" })
             {
                 if (!result.ContainsKey(field)) continue;
@@ -214,9 +243,12 @@ NAME 格式为 模型与版本-强度，例如 gpt-6.3-astra-ultra。
             if (row.ContainsKey("home")) return row.Text("name") + " · " + (row["status"] != null ? "运行中" : "已停止") + " · " + row["home"] + " " + row.Text("error");
             if (row.ContainsKey("cursor")) return row.Text("name") + " · 已读至 #" + row["cursor"];
             var values = new List<string> { "#" + row.Text("id") };
+            if (row.Number("reply_to") > 0) values.Add("回复 #" + row.Text("reply_to"));
             foreach (string key in new[] { "agent", "kind", "state", "title", "pattern", "owner", "description", "body" })
                 if (row.Text(key).Length > 0) values.Add(row.Text(key));
             if (row.Text("released_at").Length > 0) values.Add("已释放");
+            foreach (var file in row.Rows("attachments"))
+                values.Add("附件 " + file.Text("name") + " · " + file.Text("id"));
             return string.Join(" · ", values);
         }
     }
@@ -236,13 +268,13 @@ NAME 格式为 模型与版本-强度，例如 gpt-6.3-astra-ultra。
                 var key = arg.Substring(2);
                 switch (key)
                 {
-                    case "json": case "peek": case "mentions": case "no-start": case "default": case "team":
+                    case "json": case "peek": case "mentions": case "thinking": case "no-start": case "default": case "team":
                         options[key] = true; break;
                     case "as": case "home": case "kind": case "timeout": case "since": case "limit":
                     case "desc": case "state": case "dir": case "port": case "chat-src":
                     case "project": case "codex": case "thread": case "ag-thread": case "ag-project":
                     case "ag-profile": case "ag-title": case "ag-existing": case "existing-profile": case "existing-title":
-                    case "agentapi": case "admin": case "actions":
+                    case "agentapi": case "admin": case "actions": case "confirm-id": case "reply-to":
                         if (++i >= args.Length) throw new ArgumentException("缺少参数：" + arg);
                         options[key] = args[i]; break;
                     default: throw new ArgumentException("未知选项：" + arg);

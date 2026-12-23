@@ -74,8 +74,8 @@ function Write-RoomChecksum([string]$Path) {
     Write-Host "SHA256 $hash"
 }
 
-$service = @('/target:exe', 'Windows\Cli\*.cs', 'Windows\Service\*.cs')
-foreach ($item in @('board.html','board.css','board.js','invite.js')) { $service += "/resource:Windows\Board\$item,$item" }
+$service = @('/target:exe', 'Windows\Cli\*.cs', 'Windows\Service\*.cs', 'Windows\Desktop\RecycleBin.cs')
+foreach ($item in @('board.html','board.css','board.js','invite.js','files.js')) { $service += "/resource:Windows\Board\$item,$item" }
 Invoke-RoomCompiler 'room' $service
 if ($ServiceOnly) { return }
 

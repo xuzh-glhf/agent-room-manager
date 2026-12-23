@@ -32,6 +32,8 @@ namespace AgentRoom
                 // original login is still used in messages. Rebuild on every restart.
                 db.Query("CREATE TEMP TABLE member_labels(login TEXT PRIMARY KEY COLLATE NOCASE, handle TEXT, title TEXT)");
                 foreach (var row in db.Query("SELECT name FROM agents")) IndexMember(row.Text("name"));
+                InitializeAttachments();
+                InitializeActivity();
                 InitializeRouting();
             }
             catch { db.Dispose(); throw; }
@@ -104,7 +106,7 @@ namespace AgentRoom
             return name;
         }
 
-        public Map Execute(Map request, bool browser = false)
+        public Map Execute(Map request, bool browser = false, List<Map> files = null)
         {
             string op = request.Text("op");
             if (op == "invite.catalog" && browser) return InvitationCatalog();
@@ -113,8 +115,9 @@ namespace AgentRoom
             {
                 if (closed) throw new IOException("房间正在关闭。");
                 var result = new Map();
+                if (op == "board" || op == "agent.list" || op == "admin.status") ExpireActivity();
                 if (op == "board" || op == "request.cancel" || op == "invite.add" || op == "post" ||
-                    op.StartsWith("admin.") || op.StartsWith("ag.") || op == "invite.accept")
+                    op.StartsWith("admin.") || op.StartsWith("ag.") || op.StartsWith("discussion.") || op == "invite.accept")
                     ExpireRequests();
                 switch (op)
                 {
@@ -127,7 +130,14 @@ namespace AgentRoom
                         if (request.Number("revision", -1) == revision) break;
                         result["ping"] = ping;
                         result["stats"] = Stats();
-                        result["messages"] = Tail(80, 0);
+                        // Messages are append-only. A receipt, task edit or
+                        // presence change need not resend the conversation.
+                        int after = browser ? request.Number("after") : 0;
+                        result["messages"] = after > 0
+                            ? db.Query(@"SELECT * FROM (SELECT * FROM messages WHERE id>?
+                                ORDER BY id DESC LIMIT 80) ORDER BY id", after) : Tail(80, 0);
+                        if (after > 0) result["after"] = after;
+                        result["activity"] = Activity();
                         result["tasks"] = Tasks();
                         result["decisions"] = Decisions();
                         result["agents"] = Agents();
@@ -146,13 +156,23 @@ namespace AgentRoom
                     case "admin.mcp":
                     case "admin.hello":
                     case "ag.take":
+                    case "ag.started":
+                    case "ag.activity":
                     case "ag.failed":
                     case "invite.accept":
                         if (browser) throw new ArgumentException("仅限本机客户端。");
                         return LocalRequest(op, request);
+                    case "attachment":
+                        if (browser) throw new ArgumentException("请通过附件链接下载。");
+                        result["attachment"] = Attachment(Required(request, "file", 32));
+                        break;
                     case "readme": result["readme"] = RoomDocs.ReadGuide(room); break;
                     case "agent.list": result["agents"] = Agents(); break;
                     case "claim.list": result["claims"] = Claims(); break;
+                    case "message":
+                        if (request.Number("id") <= 0) throw new ArgumentException("需要消息编号。");
+                        result["messages"] = db.Query("SELECT * FROM messages WHERE id=?", request.Number("id"));
+                        break;
                     case "decision.list": result["decisions"] = Decisions(); break;
                     case "task.list": result["tasks"] = Tasks(); break;
                     case "tail":
@@ -166,6 +186,7 @@ namespace AgentRoom
                                 instr(lower(handle), lower(?1)) > 0 OR instr(lower(title), lower(?1)) > 0)
                             SELECT * FROM (SELECT * FROM messages WHERE instr(lower(body),lower(?2)) > 0
                             OR instr(lower(agent),lower(?2)) > 0 OR agent IN (SELECT login FROM matches)
+                            OR id IN (SELECT message_id FROM room_attachments WHERE instr(lower(filename),lower(?2))>0)
                             OR (instr(body,'@') > 0 AND EXISTS (SELECT 1 FROM matches WHERE
                                 instr(lower(body),'@' || lower(login)) > 0 OR instr(lower(body),'@' || lower(handle)) > 0))
                             ORDER BY id DESC LIMIT ?3) ORDER BY id", term, keyword, Limit(request, 80));
@@ -177,11 +198,27 @@ namespace AgentRoom
                         {
                             string agent = Identify(request, browser);
                             if (op == "read") Read(request, agent, result);
+                            else if (op == "discussion.read" || op == "discussion.reply")
+                            {
+                                if (browser) throw new ArgumentException("仅限受邀讨论成员。");
+                                Discuss(op, agent, request, result);
+                            }
+                            else if (op == "presence")
+                            {
+                                if (browser) throw new ArgumentException("仅成员客户端可更新状态。");
+                                result["activity"] = MemberActivity(agent, request.Text("activity"), request);
+                            }
                             else
                             {
-                                var item = Update(op, request, agent);
+                                var item = Update(op, request, agent, files != null);
+                                if (files != null) SaveAttachments(item.Number("id"), files);
                                 result["item"] = item;
-                                if (browser && op == "post") RouteMention(item, request.Flag("manage"), result);
+                                if (!browser && op == "post") MemberActivity(agent, "idle");
+                                if (browser && op == "post")
+                                {
+                                    if (request.Number("rounds") != 0) StartDiscussion(item, request, result);
+                                    else RouteMention(item, request.Flag("manage"), result);
+                                }
                                 revision++;
                             }
                             db.Query("COMMIT");
@@ -192,6 +229,16 @@ namespace AgentRoom
                             throw;
                         }
                         break;
+                }
+                if (result.ContainsKey("messages"))
+                {
+                    var messages = (List<Map>)result["messages"];
+                    WithAttachments(messages);
+                    if (browser)
+                    {
+                        ReplyPreviews(messages);
+                        AddReceipts(messages, request, result);
+                    }
                 }
                 names.Present(result);
                 return result;
@@ -205,7 +252,14 @@ namespace AgentRoom
         }
 
         List<Map> Tasks() { return db.Query("SELECT * FROM tasks ORDER BY (state = 'done'), updated_at DESC, id DESC LIMIT 200"); }
-        List<Map> Agents() { return db.Query("SELECT name,created_at,last_seen,cursor FROM agents ORDER BY last_seen DESC LIMIT 200"); }
+        List<Map> Agents()
+        {
+            var agents = db.Query(@"SELECT name,created_at,last_seen,cursor,
+                (SELECT max(message_id) FROM room_receipts r WHERE r.reader=a.name) AS last_read
+                FROM agents a ORDER BY last_seen DESC LIMIT 200");
+            foreach (var agent in agents) agent["activity"] = MemberState(agent.Text("name"));
+            return agents;
+        }
         List<Map> Decisions() { return db.Query("SELECT * FROM decisions ORDER BY id DESC LIMIT 200"); }
         List<Map> Claims() { return db.Query("SELECT * FROM claims WHERE released_at IS NULL ORDER BY id DESC"); }
 
@@ -218,40 +272,55 @@ namespace AgentRoom
             List<Map> messages;
             if (req.Flag("mentions"))
             {
-                string current = names.Display(agent);
                 messages = new List<Map>();
                 while (messages.Count < limit)
                 {
-                    var page = db.Query(@"SELECT * FROM messages WHERE id > ? AND
-                        (instr(lower(body),lower(?)) > 0 OR instr(lower(body),lower(?)) > 0)
-                        ORDER BY id LIMIT 100", since, "@" + agent, "@" + current);
-                    messages.AddRange(page.Where(m => MemberId.Mention.Matches(m.Text("body")).Cast<Match>()
-                        .Any(mention => Paths.Same(names.Login(mention.Groups[1].Value), agent))).Take(limit - messages.Count));
+                    var page = db.Query(@"SELECT m.*,p.agent AS reply_author FROM messages m
+                        LEFT JOIN messages p ON p.id=m.reply_to WHERE m.id > ? AND m.agent<>? COLLATE NOCASE AND
+                        (instr(m.body,'@') > 0 OR instr(m.body,'＠') > 0 OR p.agent=? COLLATE NOCASE)
+                        ORDER BY m.id LIMIT 100", since, agent, agent);
+                    messages.AddRange(page.Where(m => Paths.Same(m.Text("reply_author"), agent) ||
+                        MemberId.Mention.Matches(m.Text("body")).Cast<Match>()
+                        .Any(mention => MemberId.Broadcast(mention.Groups[1].Value) ||
+                            Paths.Same(names.Login(mention.Groups[1].Value), agent))).Take(limit - messages.Count));
                     if (page.Count < 100) break;
                     since = page.Last().Number("id");
                 }
+                foreach (var message in messages) message.Remove("reply_author");
             }
             else messages = db.Query("SELECT * FROM messages WHERE id > ? ORDER BY id LIMIT ?", since, limit);
-            if (!req.Flag("peek") && messages.Count > 0 && messages.Last().Number("id") > cursor)
+            if (!req.Flag("peek") && messages.Count > 0)
             {
-                cursor = messages.Last().Number("id");
-                db.Query("UPDATE agents SET cursor = ? WHERE name = ?", cursor, agent);
-                revision++;
+                foreach (var message in messages)
+                    if (!Paths.Same(message.Text("agent"), agent)) MarkRead(message.Number("id"), agent);
+                if (messages.Last().Number("id") > cursor)
+                {
+                    cursor = messages.Last().Number("id");
+                    db.Query("UPDATE agents SET cursor = ? WHERE name = ?", cursor, agent);
+                    revision++;
+                }
+                if (req.Flag("thinking") && messages.Any(m => !Paths.Same(m.Text("agent"), agent)))
+                    MemberActivity(agent, "thinking", req);
             }
             result["messages"] = messages;
             result["cursor"] = cursor;
         }
 
-        Map Update(string op, Map req, string agent)
+        Map Update(string op, Map req, string agent, bool hasFiles = false)
         {
             long now = Shared.Now;
             int id = req.Number("id");
             switch (op)
             {
                 case "post":
-                    string kind = req.Text("kind", "msg"), body = Required(req, "body", 8000);
+                    string kind = req.Text("kind", "msg");
+                    string body = hasFiles && req.Text("body") == "" ? "" : Required(req, "body", 8000);
                     if (!Kinds.Contains(kind)) throw new ArgumentException("未知消息类型。");
-                    db.Query("INSERT INTO messages(agent,kind,body,created_at) VALUES(?,?,?,?)", agent, kind, body, now);
+                    int parent = req.Number("reply_to");
+                    if (req.ContainsKey("reply_to") && (parent <= 0 || db.One("SELECT id FROM messages WHERE id=?", parent) == null))
+                        throw new ArgumentException("回复的消息不在当前房间中。");
+                    db.Query("INSERT INTO messages(agent,kind,body,created_at,reply_to) VALUES(?,?,?,?,?)",
+                        agent, kind, body, now, parent == 0 ? null : (object)parent);
                     var message = db.One("SELECT * FROM messages WHERE id = ?", db.LastId);
                     if (kind == "decision") AddDecision(agent, "来自消息 #" + message["id"], body, now);
                     return message;

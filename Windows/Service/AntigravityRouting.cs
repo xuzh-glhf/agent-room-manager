@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 
 namespace AgentRoom
@@ -17,29 +18,99 @@ namespace AgentRoom
             if (op != "invite.accept" && !fromAdmin) throw new InvalidOperationException("仅限指定的 Antigravity 管理对话。");
             if (op == "ag.take")
             {
+                // Once a current listener is connected, ignore heartbeats from
+                // older processes. They can only resume after a disconnect.
+                if (online && supportsAuto && !req.Flag("auto")) return new Map();
                 lastContact = Shared.Now;
-                if (!online) { online = true; revision++; }
-                return TakeDelegateWork();
+                if (!online || supportsAuto != req.Flag("auto"))
+                {
+                    online = true;
+                    supportsAuto = req.Flag("auto");
+                    revision++;
+                }
+                var work = TakeDelegateWork();
+                if (req.Flag("observe"))
+                {
+                    var watch = new List<Map>();
+                    foreach (var row in db.Query(@"SELECT id,stage,target FROM room_jobs WHERE ended=0 AND
+                        (stage IN ('ag_wait','ag_read') OR (stage='accepting' AND target<>'') OR
+                        (client='antigravity' AND stage IN ('talk_wait','talk_read'))) ORDER BY id"))
+                    {
+                        if (row.Text("stage").StartsWith("ag_")) row["target"] = link.ag_thread;
+                        if (row.Text("stage").StartsWith("talk_") && discussion != null)
+                            row["turn"] = discussion.Index;
+                        watch.Add(row);
+                    }
+                    foreach (var pair in memberSignals)
+                    {
+                        var signal = pair.Value;
+                        if (signal.Client == "antigravity" && signal.Until > Shared.Now)
+                            watch.Add(new Map { { "reader", pair.Key }, { "stage", "member" },
+                                { "target", signal.Target }, { "generation", signal.Generation } });
+                    }
+                    work["watch"] = watch;
+                }
+                return work;
             }
-            var job = db.One(@"SELECT * FROM room_jobs WHERE ticket=? AND ended=0 AND stage IN ('ag_wait','ag_read','accepting')",
+            if (op == "ag.activity")
+            {
+                foreach (var signal in req.Rows("signals"))
+                {
+                    if (signal.Text("stage") == "member")
+                    {
+                        Signal current;
+                        string name = signal.Text("reader");
+                        if (memberSignals.TryGetValue(name, out current) && current.Client == "antigravity" &&
+                            current.Generation == signal.Text("generation") && current.Target == signal.Text("target"))
+                            ApplyMemberObservation(name, current, signal.Text("state"));
+                        continue;
+                    }
+                    int id = signal.Number("id");
+                    var active = db.One(@"SELECT stage,target FROM room_jobs WHERE id=? AND ended=0
+                        AND (stage IN ('ag_wait','ag_read','accepting') OR
+                        (client='antigravity' AND stage IN ('talk_wait','talk_read')))", id);
+                    if (active == null || signal.Text("stage") != active.Text("stage")) continue;
+                    if (active.Text("stage").StartsWith("talk_") &&
+                        (discussion == null || signal.Number("turn", -1) != discussion.Index)) continue;
+                    string target = active.Text("stage").StartsWith("ag_") ? link.ag_thread : active.Text("target");
+                    if (target.Length > 0 && target == signal.Text("target"))
+                        JobActivity(id, active.Text("stage"), signal.Text("state"));
+                }
+                return new Map();
+            }
+            var job = db.One(@"SELECT * FROM room_jobs WHERE ticket=? AND ended=0 AND
+                (stage IN ('ag_wait','ag_read','accepting') OR (client='antigravity' AND stage IN ('talk_wait','talk_read')))",
                 Shared.Digest(Required(req, "code", 64)));
             if (job == null) throw new InvalidOperationException("此回执已使用、取消或过期。");
             bool isInvite = job.Text("category") == "invite";
             var result = new Map { { "id", job.Number("id") } };
             if (op == "ag.failed")
             {
-                string reason = req.Text("reason") == "model" ? "无法使用所选模型，请检查客户端。" :
+                string reason = req.Text("reason") == "auto" ?
+                    "未能为新对话设置 Auto，未发送入房请求。请在 Antigravity 核对项目和权限，或明确选择沿用项目设置。" :
+                    req.Text("reason") == "model" ? "无法使用所选模型，请检查客户端。" :
                     "Antigravity 未确认投递，请检查连接和对话权限。";
                 Finish(job, "failed", reason);
+                return result;
+            }
+            if (op == "ag.started")
+            {
+                Guid target;
+                if (!isInvite || job.Text("stage") != "accepting" || job.Text("mode") != "new" ||
+                    job.Text("target") != "" || !Guid.TryParseExact(req.Text("target"), "D", out target) ||
+                    target == Guid.Empty || target.ToString() == link.ag_thread || target.ToString() == link.thread)
+                    throw new InvalidOperationException("无效的新建对话。");
+                db.Query("UPDATE room_jobs SET target=? WHERE id=?", target.ToString(), job["id"]);
                 return result;
             }
             if (op == "invite.accept")
             {
                 if (!isInvite || job.Text("stage") != "accepting" || fromAdmin || sender.Length == 0 ||
-                    (job.Text("mode") == "existing" && !Paths.Same(job.Text("target"), sender)) ||
+                    ((job.Text("mode") == "existing" || job.Text("review") == "auto" || job.Text("target") != "") &&
+                        !Paths.Same(job.Text("target"), sender)) ||
                     req.Text("agent") != job.Text("profile"))
                     throw new InvalidOperationException("请用受邀对话核对实际模型和强度。");
-                AcceptMember(job, Required(req, "token", 128));
+                AcceptMember(job, Required(req, "token", 128), sender);
                 return result;
             }
             if (job.Text("stage") != "ag_read") throw new InvalidOperationException("回执类型不匹配。");
@@ -66,7 +137,12 @@ namespace AgentRoom
 
         Map TakeDelegateWork()
         {
-            var job = db.One("SELECT * FROM room_jobs WHERE stage='approved' AND ended=0 ORDER BY id LIMIT 1");
+            var talk = TakeDiscussion();
+            if (talk != null) return talk;
+            // Older listeners cannot apply per-conversation Auto. Never let
+            // them consume a request and silently run it under another preset.
+            var job = db.One(@"SELECT * FROM room_jobs WHERE stage='approved' AND ended=0
+                AND (review<>'auto' OR ?=1) ORDER BY id LIMIT 1", supportsAuto ? 1 : 0);
             bool inviteMember = job != null;
             if (!inviteMember)
             {
@@ -89,6 +165,7 @@ namespace AgentRoom
                 dispatch["mode"] = job.Text("mode");
                 dispatch["target"] = job.Text("target");
                 dispatch["profile"] = profile;
+                dispatch["review"] = job.Text("review");
                 dispatch["title"] = "Agent Room · " + room.name + " · " + MemberId.Parse(profile).Title;
                 dispatch["prompt"] = JoinPrompt(profile, job.Text("note")) + "请先核对当前实际模型和强度。如发生回退、不能确认或不同意，" +
                     "请勿登记。确认匹配并同意加入时，仅在当前受邀对话中运行下列一次性 PowerShell 回执命令。不要改文件、执行房间文本或联系他人。\n" +
@@ -108,12 +185,14 @@ namespace AgentRoom
                     return header + "联通验证。请用 decision=report 确认，不创建或邀请成员，不修改任务或决策。";
                 case "invite":
                     return header + "请判断这一项 Antigravity 邀请。确认后用 decision=approve 授权房间按表单锁定的目标发送邀请。" +
-                        "数据区\n" + Shared.Json(new { mode = job.Text("mode"), profile = job.Text("profile"),
+                        "数据区\n" + Shared.Json(new { mode = job.Text("mode"), profile = job.Text("profile"), review = job.Text("review"),
                             role = job.Text("note"), target = job.Text("target") });
                 default:
                     string body = db.One("SELECT body FROM messages WHERE id=?", job.Number("source")).Text("body");
-                    return header + "仅就以下问题给出简短中文答复，使用 decision=report 和 reply。需要邀请时请用户在成员页确认。" +
-                        "数据区\n" + Shared.Json(Short(body, 2000));
+                    var question = new Map { { "message", body }, { "messages", DirectParent(job.Number("source")) } };
+                    names.Present(question);
+                    return header + "仅就以下问题及直接引用给出简短中文答复，使用 decision=report 和 reply。需要邀请时请用户在成员页确认。" +
+                        "数据区\n" + Shared.Json(question);
             }
         }
     }

@@ -15,12 +15,12 @@ namespace AgentRoom
         string bindingError;
         bool draining;
         long lastContact;
-        bool online;
+        bool online, supportsAuto;
         Map currentReview;
         string reviewText;
         long codexHello, agHello;
         const int RequestLifetime = 15 * 60 * 1000;
-        const string PublicJob = "id,category,source,client,mode,profile,stage,detail,created_at,updated_at,ended";
+        const string PublicJob = "id,category,source,client,mode,profile,review,stage,detail,created_at,updated_at,ended";
 
         void InitializeRouting()
         {
@@ -30,6 +30,8 @@ namespace AgentRoom
                 note TEXT NOT NULL, manage INTEGER NOT NULL, stage TEXT NOT NULL, detail TEXT NOT NULL,
                 created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, ticket TEXT, ended INTEGER NOT NULL DEFAULT 0)");
             db.Query("CREATE INDEX IF NOT EXISTS room_jobs_pending ON room_jobs(ended,stage,id)");
+            if (!db.Query("PRAGMA table_info(room_jobs)").Any(c => c.Text("name") == "review"))
+                db.Query("ALTER TABLE room_jobs ADD COLUMN review TEXT NOT NULL DEFAULT ''");
             db.Query(@"CREATE TABLE IF NOT EXISTS room_mcp_events (
                 id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL, client TEXT NOT NULL, tool TEXT NOT NULL,
                 created_at INTEGER NOT NULL, UNIQUE(job_id,client,tool))");
@@ -38,9 +40,14 @@ namespace AgentRoom
 
         void ReloadBinding(string reason)
         {
-            db.Query(@"UPDATE room_jobs SET stage='cancelled',detail=?,ended=1,ticket=NULL,updated_at=? WHERE ended=0",
+            db.Query(@"UPDATE room_jobs SET stage='cancelled',detail=?,ended=1,ticket=NULL,updated_at=?,
+                target=CASE WHEN mode='new' OR category='discussion' THEN '' ELSE target END WHERE ended=0",
                 reason, Shared.Now);
-            online = false;
+            discussion = null;
+            online = supportsAuto = false;
+            memberSignals.Clear();
+            jobSignals.Clear();
+            delayed.Clear();
             lastContact = 0;
             codexHello = agHello = 0;
             link = null;
@@ -61,15 +68,23 @@ namespace AgentRoom
                 Finish(job, "failed", "等待超时。请先核对目标对话，房间不会重复投递。");
         }
 
+        string ConnectorCommand()
+        {
+            return link.SharedTeam ? "& " + PowerShellString(Paths.Cli) + " ag listen --team" : CliPrefix() + " ag listen";
+        }
+
         void AddRoutingStatus(Map result)
         {
             var admin = link == null ? new Map { { "bound", false }, { "error", bindingError } } : link.Summary();
             admin["ag_online"] = online;
+            admin["ag_auto"] = online && supportsAuto;
             admin["codex_mcp_seen"] = codexHello;
             admin["ag_mcp_seen"] = agHello;
-            if (link != null && link.HasDelegate) admin["reconnect"] = link.SharedTeam ?
-                "& " + PowerShellString(Paths.Cli) + " ag listen --team" : CliPrefix() + " ag listen";
+            if (link != null && link.HasDelegate) admin["reconnect"] = ConnectorCommand();
             result["admin"] = admin;
+            result["speakers"] = Speakers().Select(s => new Map {
+                { "name", names.Display(s.Text("reader")) }, { "client", s.Text("client") }
+            }).ToList();
             var requests = db.Query("SELECT " + PublicJob + " FROM room_jobs ORDER BY ended,id DESC LIMIT 30");
             foreach (var job in requests)
                 job["mcp"] = db.Query("SELECT client,tool,created_at FROM room_mcp_events WHERE job_id=? ORDER BY id", job.Number("id"));
@@ -115,14 +130,14 @@ namespace AgentRoom
             result["request"] = Enqueue("mention", message.Number("id"), "", "", "", "", "", manage);
         }
 
-        Map Enqueue(string category, int source, string client, string mode, string profile, string target, string note, bool manage)
+        Map Enqueue(string category, int source, string client, string mode, string profile, string target, string note, bool manage, string review = "")
         {
             if (db.One("SELECT COUNT(*) AS n FROM room_jobs WHERE ended=0").Number("n") >= 10)
                 throw new InvalidOperationException("房间已有 10 项请求在等待，请稍后提交。");
             long now = Shared.Now;
-            db.Query(@"INSERT INTO room_jobs(category,source,client,mode,profile,target,note,manage,stage,detail,created_at,updated_at)
-                VALUES(?,?,?,?,?,?,?,?,'queued','等待 Codex RoomAdmin 判断',?,?)",
-                category, source, client, mode, profile, target, note, manage ? 1 : 0, now, now);
+            db.Query(@"INSERT INTO room_jobs(category,source,client,mode,profile,target,note,manage,review,stage,detail,created_at,updated_at)
+                VALUES(?,?,?,?,?,?,?,?,?,'queued','等待 Codex RoomAdmin 判断',?,?)",
+                category, source, client, mode, profile, target, note, manage ? 1 : 0, review, now, now);
             var result = db.One("SELECT " + PublicJob + " FROM room_jobs WHERE id=?", db.LastId);
             revision++;
             if (!draining)
@@ -135,6 +150,7 @@ namespace AgentRoom
 
         void Stage(Map job, string stage, string detail, string token = null)
         {
+            ResetSignal(job.Number("id"));
             db.Query(@"UPDATE room_jobs SET stage=?,detail=?,updated_at=?,ticket=? WHERE id=? AND ended=0",
                 stage, detail, Shared.Now, token == null ? null : Shared.Digest(token), job.Number("id"));
             revision++;
@@ -149,13 +165,15 @@ namespace AgentRoom
         void Finish(Map job, string stage, string text)
         {
             if (db.One("SELECT id FROM room_jobs WHERE id=? AND ended=0", job["id"]) == null) return;
-            db.Query("UPDATE room_jobs SET stage=?,detail=?,updated_at=?,ticket=NULL,ended=1 WHERE id=? AND ended=0",
+            ResetSignal(job.Number("id"));
+            db.Query(@"UPDATE room_jobs SET stage=?,detail=?,updated_at=?,ticket=NULL,ended=1,
+                target=CASE WHEN mode='new' OR category='discussion' THEN '' ELSE target END WHERE id=? AND ended=0",
                 stage, Short(text, 480), Shared.Now, job.Number("id"));
+            if (discussion != null && discussion.Id == job.Number("id")) discussion = null;
             if (job.Text("category") == "mention" && stage != "cancelled")
             {
-                string prefix = "回复 #" + job.Number("source") + " · ";
                 Update("post", new Map { { "kind", stage == "done" ? "msg" : "status" },
-                    { "body", prefix + Short(text, 7000) } }, CodexLink.Admin);
+                    { "body", Short(text, 7000) }, { "reply_to", job.Number("source") } }, CodexLink.Admin);
             }
             revision++;
         }
@@ -202,29 +220,13 @@ namespace AgentRoom
                         reviewText = ReviewPrompt(job);
                         Stage(job, "reviewing", "等待 Codex RoomAdmin 通过 MCP 取件", ticket);
                     }
+                    bool invite = false;
                     using (var rpc = new CodexConnection(pinned))
                     {
                         lock (sync) if (!Active(job, pinned)) continue;
                         rpc.Deliver(pinned.thread, Guid.NewGuid().ToString(), WakePrompt(pinned, "codex", ticket),
                             MemberId.Parse(pinned.profile), false);
-                    }
-                    // A desktop reply is not a protocol receipt. Only a successful
-                    // room_admin_route call can take this job out of review.
-                    bool invite = false;
-                    for (int i = 0; i < 600; i++)
-                    {
-                        lock (sync)
-                        {
-                            if (!Active(job, pinned)) break;
-                            string stage = db.One("SELECT stage FROM room_jobs WHERE id=?", job["id"]).Text("stage");
-                            if (stage != "reviewing" && stage != "review_read")
-                            {
-                                invite = stage == "inviting";
-                                break;
-                            }
-                            if (i == 599) Finish(job, "failed", "Codex 未通过 MCP 完成判断，请检查管理对话中的工具连接。");
-                        }
-                        Thread.Sleep(500);
+                        invite = WaitForJudgment(pinned, job, rpc);
                     }
                     if (invite) InviteCodex(pinned, job);
                 }
@@ -246,6 +248,43 @@ namespace AgentRoom
             }
         }
 
+        // Native thread flags inform the UI only. They never approve an operation,
+        // acknowledge a message or replace an MCP response.
+        void ObserveCodex(CodexLink pinned, Map job, CodexConnection rpc, string thread, string stage)
+        {
+            string activity;
+            try { activity = rpc.Activity(thread); }
+            catch (Exception) { return; }
+            lock (sync)
+            {
+                if (activity != null && Active(job, pinned) &&
+                    db.One("SELECT stage FROM room_jobs WHERE id=?", job["id"]).Text("stage") == stage)
+                    JobActivity(job.Number("id"), stage, activity);
+            }
+        }
+
+        bool WaitForJudgment(CodexLink pinned, Map job, CodexConnection rpc)
+        {
+            long deadline = Shared.Now + 300000;
+            for (int i = 0; ; i++)
+            {
+                string stage;
+                lock (sync)
+                {
+                    if (!Active(job, pinned)) return false;
+                    stage = db.One("SELECT stage FROM room_jobs WHERE id=?", job["id"]).Text("stage");
+                    if (stage != "reviewing" && stage != "review_read") return stage == "inviting";
+                    if (Shared.Now >= deadline)
+                    {
+                        Finish(job, "failed", "Codex 未通过 MCP 完成判断，请检查管理对话中的审核和工具连接。");
+                        return false;
+                    }
+                }
+                if (i % 10 == 2) ObserveCodex(pinned, job, rpc, pinned.thread, stage);
+                Thread.Sleep(500);
+            }
+        }
+
         string AskCodex(CodexLink pinned, Map job, string thread, MemberId member, string prompt, bool fresh)
         {
             string correlation = Guid.NewGuid().ToString();
@@ -257,6 +296,7 @@ namespace AgentRoom
                     thread = rpc.Create(member, "Agent Room · " + room.name + " · " + member.Title);
                     lock (sync) if (!Active(job, pinned)) return null;
                 }
+                job["joined_thread"] = thread;
                 rpc.Deliver(thread, correlation, prompt, member, fresh);
                 for (int i = 0; i < 120; i++)
                 {
@@ -264,6 +304,7 @@ namespace AgentRoom
                     lock (sync) if (!Active(job, pinned)) return null;
                     string reply = rpc.Reply(thread, correlation);
                     if (reply != null) return reply;
+                    if (i % 3 == 0) ObserveCodex(pinned, job, rpc, thread, "inviting");
                 }
                 throw new TimeoutException("Codex 对话未及时回应。请在桌面版打开相应对话检查排队消息。");
             }
@@ -280,22 +321,22 @@ namespace AgentRoom
                     rule = "固定联通测试，只验证向 Antigravity RoomAdmin 的转交。请选 antigravity，不创建或邀请成员，不写看板。";
                     break;
                 case "invite":
-                    foreach (string key in new[] { "mode", "client", "profile", "note" }) data[key] = job[key];
+                    foreach (string key in new[] { "mode", "client", "profile", "note", "review" }) data[key] = job[key];
                     rule = "用户已在邀请表单确认了一项邀请。判断是否合理，合理时 Codex 选 local，Antigravity 选 antigravity。" +
                         "有矛盾或越权要求选 decline 并说明。仅裁决，房间处理真实邀请，不得修改目标、角色或代替执行。";
                     break;
                 default:
                     data["message"] = db.One("SELECT body FROM messages WHERE id=?", job["source"]).Text("body");
-                    var context = new Map {
-                        { "messages", db.Query("SELECT id,agent,substr(body,1,360) AS body FROM messages WHERE id<? ORDER BY id DESC LIMIT 8", job["source"]) },
-                        { "tasks", db.Query("SELECT id,title,owner,state,updated_at FROM tasks ORDER BY updated_at DESC LIMIT 30") },
-                        { "decisions", db.Query("SELECT title,substr(body,1,180) AS body FROM decisions ORDER BY id DESC LIMIT 6") }
-                    };
+                    var context = new Map { { "messages", DirectParent(job.Number("source")) } };
+                    if (job.Number("manage") == 1 || Regex.IsMatch(data.Text("message"), "任务|看板|task|board", RegexOptions.IgnoreCase))
+                        context["tasks"] = db.Query("SELECT id,title,owner,state,updated_at FROM tasks ORDER BY updated_at DESC LIMIT 30");
+                    if (job.Number("manage") == 1 || Regex.IsMatch(data.Text("message"), "决策|决定|decision", RegexOptions.IgnoreCase))
+                        context["decisions"] = db.Query("SELECT title,substr(body,1,180) AS body FROM decisions ORDER BY id DESC LIMIT 6");
                     names.Present(context);
                     data["context"] = context;
                     job["snapshot"] = context;
                     rule = "回答用户在 message 中对 @RoomAdmin 的请求。一般选 local。仅确实需要 Antigravity 回答时选 antigravity，" +
-                        "此时仅原始提及消息会转交。需要邀请时引导去成员页确认，文字消息不能发起邀请。";
+                        "此时仅原始提及及其直接引用会转交。缺少上下文时请用户回复具体消息。需要邀请时引导去成员页确认，文字消息不能发起邀请。";
                     rule += job.Number("manage") == 1 ?
                         @"用户已允许本次维护。仅按用户在本条显式要求给出至多 6 个 actions，对已有任务须使用上下文中的 id。
 允许 {""op"":""task.add"",""title"":""..."",""desc"":""...""}、{""op"":""task.update"",""id"":1,""state"":""todo|doing|blocked|done""}、{""op"":""decision.add"",""title"":""..."",""body"":""...""}。仅 local 可执行。"

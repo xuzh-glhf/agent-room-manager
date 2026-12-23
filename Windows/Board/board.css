@@ -62,7 +62,7 @@ main { padding-block: 24px; }
 h2 { font-size: 18px; letter-spacing: -.01em }
 h3 { font-size: 15px }
 #messages { display: grid; grid-template-columns: minmax(0,1fr) 288px; gap: 20px; align-items: start }
-.conversation { position: relative; display: grid; grid-template-rows: auto minmax(180px, 1fr) auto; height: max(470px, calc(100dvh - 174px)); overflow: hidden }
+.conversation { position: relative; display: grid; grid-template-rows: auto auto minmax(64px, 1fr) auto; height: max(510px, calc(100dvh - 174px)); overflow: hidden }
 .conversation > .heading { padding: 16px 22px; border-bottom: 1px solid var(--line) }
 #msg-count { font-size: 13px; font-weight: 500; color: var(--muted); margin-left: 6px }
 #search-form { position: relative; min-width: 0; width: min(240px, 50%) }
@@ -72,7 +72,7 @@ h3 { font-size: 15px }
 #feed:focus-visible { outline: 2px solid #b2b8fd; outline-offset: -2px }
 #conversation { min-height: 100%; display: flex; flex-direction: column }
 #older { display: block; margin: 7px auto }
-#latest { position: absolute; bottom: 155px; right: 26px; border-radius: 20px; font-size: 13px; box-shadow: 0 4px 12px #4037ab22 }
+#latest { position: absolute; grid-row: 3; bottom: 10px; right: 26px; border-radius: 20px; font-size: 13px; box-shadow: 0 4px 12px #4037ab22 }
 .message { display: flex; align-items: flex-start; gap: 13px; padding: 17px 0; border-bottom: 1px solid #f0f1f6 }
 .message:last-child { border-bottom: 0 }
 .message > div { flex: 1; min-width: 0 }
@@ -103,10 +103,106 @@ h3 { font-size: 15px }
 .tag.status { background: #e9f2fc; color: #356691 }
 .message p, .task p, .record p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.75; margin-top: 5px }
 .message p { font-size: 15px }
+.receipt { margin-top: 6px; width: fit-content; max-width: 100%; font-size: 12px; color: var(--muted) }
+.receipt summary { cursor: pointer; width: fit-content; overflow-wrap: anywhere; list-style: none; padding: 2px 2px 2px 0 }
+.receipt summary::-webkit-details-marker { display: none }
+.receipt summary::before { content: "✓"; margin-right: 6px }
+.receipt summary.is-read::before { content: "✓✓"; letter-spacing: -3px; margin-right: 9px; color: var(--ok) }
+.receipt summary::after { content: "⌄"; margin-left: 6px }
+.receipt[open] summary::after { content: "⌃" }
+.receipt summary:hover, .receipt summary:focus-visible { color: var(--brand) }
+.reader-list { display: grid; gap: 4px; background: #f6f7fb; border-radius: 8px; padding: 8px 12px; margin-top: 4px }
+.reader-group { display: grid; grid-template-columns: 3.5em 1fr; gap: 6px; overflow-wrap: anywhere }
+.reader-group strong { color: var(--ink); font-weight: 600 }
+.member-state { display: grid; justify-items: end; gap: 4px; margin-left: auto; flex: none; max-width: 48% }
+.activity {
+  display: inline-flex; gap: 6px; align-items: center; justify-content: center; flex: none;
+  border-radius: 12px; padding: 3px 9px; font-size: 12px; font-weight: 600; white-space: nowrap;
+  line-height: 1.5; color: #606779; background: #f0f2f7;
+}
+.admin-row .activity, #mention-list .activity { margin-left: auto }
+.activity-icon { display: inline-flex; align-items: center; justify-content: center; line-height: 1 }
+.activity.thinking { color: #464ac1; background: #efefff }
+.thinking .activity-icon { gap: 2px; height: 12px }
+.thinking .activity-icon i { border-radius: 50%; width: 3px; height: 3px; background: currentColor; animation: thought 1.24s ease-in-out infinite }
+.thinking .activity-icon i:nth-child(2) { animation-delay: .14s }
+.thinking .activity-icon i:nth-child(3) { animation-delay: .28s }
+.activity.approval, .activity.failed { background: #ffebc4; color: #834505 }
+.approval .activity-icon, .failed .activity-icon {
+  border-radius: 50%; width: 14px; height: 14px; background: #a55709; color: white; font: bold 11px/14px "Segoe UI", sans-serif;
+}
+.approval .activity-icon { animation: approval-pulse 2.2s ease-out infinite }
+.activity.input { background: #e1f5f3; color: #0a6969 }
+.input .activity-icon { border: 1.4px solid currentColor; width: 14px; height: 11px; border-radius: 3px; justify-content: flex-start; padding-left: 3px }
+.input .activity-icon i { height: 6px; width: 1.5px; background: currentColor; animation: input-caret 1.25s steps(1) infinite }
+@keyframes thought { 0%, 55%, 100% { transform: translateY(1px); opacity: .6 } 27% { transform: translateY(-2px); opacity: 1 } }
+@keyframes approval-pulse { 0% { box-shadow: 0 0 0 0 #d8771566 } 70%, 100% { box-shadow: 0 0 0 5px #d8771500 } }
+@keyframes input-caret { 0%, 100% { opacity: 1 } 55% { opacity: .2 } }
+@media (prefers-reduced-motion: reduce) { .activity-icon, .activity-icon i { animation: none !important } }
+#attention-count { background: #ffedca; color: #854b09; border-radius: 10px; padding: 1px 6px; font-size: 11px }
+#attention { max-height: min(21dvh, 132px); overflow-y: auto; scrollbar-width: thin }
+.attention-row {
+  display: flex; align-items: center; gap: 12px; padding: 11px 20px; border-bottom: 1px solid #efe0c4;
+  color: #764511; background: #fffaef; font-size: 13px;
+}
+.attention-row.input { color: #145c60; background: #f1fbfa; border-color: #d2ecea }
+.attention-row:is(.offline,.upgrade,.delayed) { color: #505971; background: #f7f8fc; border-color: var(--line) }
+.attention-text { flex: 1; min-width: 0; display: grid; gap: 1px; overflow-wrap: anywhere }
+.attention-text span { font-size: 12px }
+.attention-row button { font-size: 12px; flex: none; color: inherit; padding: 4px 7px }
+.attention-row button:hover { background: #ffffffb0 }
+#live-activity { display: flex; flex-wrap: wrap; gap: 5px 16px; max-height: 59px; overflow-y: auto; margin: -3px 0 5px; scrollbar-width: thin }
+.live-member { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; max-width: 100%; min-width: 0 }
+.live-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 550 }
+.job:focus { box-shadow: inset 3px 0 var(--brand); background: #f7f7ff; outline: none; padding-inline: 9px }
 .mention { display: inline-block; max-width: 100%; color: var(--brand); font-weight: 600 }
-.reply { margin-left: auto; opacity: 0; padding-block: 0; font-weight: 500 }
+.reply { margin-left: auto; opacity: .84; padding-block: 0; font-weight: 500 }
 .message:is(:hover,:focus-within) .reply { opacity: 1 }
+.message.highlighted { background: #fff7da; box-shadow: 0 0 0 5px #fff7da; border-radius: 6px }
+.reply-quote {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 1px; text-align: left;
+  min-width: 0; max-width: 100%; padding: 6px 11px; border: 0; border-left: 3px solid #9498eb;
+  border-radius: 3px 7px 7px 3px; background: #f5f6fc; font-size: 13px; font-weight: 400; color: #545b72;
+}
+.message .reply-quote { margin-top: 7px }
+.reply-quote strong { color: #474eb3; font-size: 12px }
+.reply-quote > * { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.reply-quote:hover { background: var(--tint); border-color: var(--brand) }
+#reply-draft { display: flex; align-items: center; gap: 6px; margin-bottom: 6px }
+#reply-draft .reply-quote { flex: 1 }
+.cancel-reply { width: 32px; font-size: 20px }
+#original-message { width: min(600px, 92vw); max-height: 80dvh; overflow-y: auto }
+#original-label { overflow-wrap: anywhere }
+#original-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.75; margin-top: 14px }
+#original-reply { margin-top: 14px }
 #compose { position: relative; border-top: 1px solid var(--line); padding: 12px 20px 17px }
+#compose.drop { outline: 2px dashed var(--brand); outline-offset: -5px; background: #f7f7ff }
+#attach { padding: 7px; width: 35px; height: 35px; color: var(--brand) }
+.message-files, #pending-files { display: flex; align-items: flex-start; gap: 8px; margin: 9px 0 4px }
+.message-files { flex-wrap: wrap }
+#pending-files { overflow-x: auto; scrollbar-width: thin; padding-bottom: 3px; margin-top: 2px }
+.file-chip {
+  display: flex; align-items: center; gap: 10px; padding: 8px 12px 8px 8px;
+  min-width: 0; width: min(100%, 275px); border-radius: 10px; border: 1px solid var(--line); background: #fafbfe;
+}
+#pending-files .file-chip { flex: none; width: min(90%, 232px); padding: 5px 6px }
+.file-info { display: grid; min-width: 0; gap: 2px }
+.file-name { color: var(--ink); font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: none }
+a.file-name:hover, a.file-name:focus-visible { text-decoration: underline; color: var(--brand) }
+.file-info small { color: var(--muted); font-size: 11.5px }
+.thumb, .doc-type { background: #e9ebfe; width: 42px; height: 42px; flex: none; padding: 0; border: none; overflow: hidden; border-radius: 7px }
+.doc-type { display: grid; place-items: center; font: 650 11px "Segoe UI", sans-serif; color: #454dc0 }
+.thumb { cursor: zoom-in }
+.thumb img { width: 100%; height: 100%; object-fit: cover }
+.picture-chip { flex-direction: column; align-items: stretch; gap: 6px; padding: 7px }
+.picture-chip .thumb { width: 100%; height: 156px; background: #f0f2fa }
+.picture-chip img { object-fit: contain }
+.picture-chip .file-info { padding-inline: 3px }
+.discard-file { margin-left: auto; font: 20px/1 "Segoe UI", sans-serif }
+#image-viewer { width: fit-content; max-width: 94vw; max-height: 94vh; padding: 14px; overflow: auto }
+#image-viewer .heading { margin-bottom: 10px; overflow-wrap: anywhere }
+#image-viewer button { flex: none }
+#large-image { display: block; max-height: 78dvh; max-width: 85vw; margin: auto; object-fit: contain }
 #mention-button { font: 600 18px/1 "Segoe UI", sans-serif; padding: 6px 8px 8px; color: var(--brand); width: 35px; height: 35px }
 #mention-button[aria-expanded="true"] { background: var(--tint); border-color: #a0a6ff }
 #mention-popup {
@@ -174,6 +270,19 @@ aside { display: grid; gap: 16px }
 #agents .mini small { text-align: right; white-space: normal; overflow-wrap: anywhere; color: var(--muted) }
 #member-total { font-size: 13px; color: var(--muted); margin-left: 5px; font-weight: 500 }
 .admin-avatar { background: var(--brand); color: white }
+.group-avatar { background: #e8f5fd; color: #285f91; font-size: 18px }
+.attention-row.mention { background: #f4f4ff; color: #46479b; border-color: #e2e2fb }
+.attention-row .activity.mention { color: #4549bb; background: #e7e8ff }
+.invite-rules { margin-top: 12px; padding: 10px 12px; background: #f6f7fd; border-radius: 10px; font-size: 12px; line-height: 1.65 }
+.invite-rules p { margin-top: 4px; color: #535a73 }
+#discussion-options { padding: 8px 11px; margin-bottom: 10px; background: #f5f5ff; border-radius: 8px; color: #454976; font-size: 12px }
+.discussion-line { display: flex; align-items: center; gap: 9px }
+#rounds { font-size: 12px; padding: 4px 8px }
+#discussion-tip { display: block; margin-top: 4px; font-size: 12px; max-height: 38px; overflow: auto; overflow-wrap: anywhere }
+#live-activity .link { font-size: 12px; padding-block: 1px }
+.conversation:has(#discussion-options:not([hidden])):has(#pending-files:not([hidden])) { min-height: 620px }
+.conversation:has(#reply-draft:not([hidden])):has(#discussion-options:not([hidden])) { min-height: 610px }
+.conversation:has(#reply-draft:not([hidden])):has(#pending-files:not([hidden])) { min-height: 690px }
 .admin-row, .job-target, #invite-summary { display: flex; gap: 12px; align-items: center; min-width: 0 }
 .admin-row { padding: 14px 0; border-top: 1px solid var(--line) }
 .admin-info { display: grid; min-width: 0; gap: 5px; overflow-wrap: anywhere }
@@ -250,10 +359,17 @@ dialog input, dialog textarea { display: block; margin-top: 6px; width: 100%; re
   nav svg { display: none }
   #messages, #agents { display: grid; grid-template-columns: minmax(0,1fr) }
   main { padding-block: 12px }
-  .conversation { height: max(440px, calc(100dvh - 132px)) }
+  .conversation { height: max(520px, calc(100dvh - 132px)) }
+  .attention-row { gap: 6px; padding: 9px 12px }
+  #attention { max-height: min(18dvh, 98px) }
+  .attention-row .activity { padding: 3px 6px }
+  .attention-row .link { padding-inline: 3px }
+  #live-activity { max-height: 30px }
   .conversation > .heading, #compose { padding: 12px 14px }
   #feed { padding-inline: 14px }
   #compose .toolbar { gap: 8px }
+  #kind { min-width: 0; flex-shrink: 1 }
+  #attach, #mention-button, #compose .primary { flex-shrink: 0 }
   #compose .primary { margin-left: auto }
   .message { gap: 10px }
   .reply { opacity: 1 }
@@ -263,7 +379,7 @@ dialog input, dialog textarea { display: block; margin-top: 6px; width: 100%; re
 @media (max-width: 540px) {
   #invitation { padding: 16px }
   #agents .panel { padding: 14px 16px }
-  #members .mini small { max-width: 40% }
+  #members .member-state { max-width: 40% }
   #invite-summary small { max-width: 30%; text-align: right }
   #task-list { grid-template-columns: 1fr }
   .brand,.slash { display: none }

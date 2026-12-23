@@ -99,7 +99,7 @@ namespace AgentRoom
                 manager.SetRows(new[] { new RoomRow(main) }, main.Home);
                 Render(manager, "initial", 994, 680);
                 Check(!Directory.Exists(Paths.Main), "opening the manager leaves the main room untouched");
-                Check(!manager.Button("OpenBoard").IsEnabled && !manager.Button("Delete").IsEnabled, "main protected and board disabled");
+                Check(!manager.Button("OpenBoard").IsEnabled && manager.Button("Delete").IsEnabled, "unused main can be removed");
                 Check(manager.Input("Snippet").Text.Contains(Paths.Cli), "first launch snippet");
                 var create = new CreateView(new[] { 8749, 8750 });
                 Check(!create.Button("Create").IsEnabled, "creation disabled for empty name");
@@ -162,7 +162,10 @@ namespace AgentRoom
                     manager.Label("MemberEffort").Text == "Medium", "custom Antigravity profile persists across tabs");
                 manager.Button("ShellTab").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(manager.Button("CopyTrial").Visibility == Visibility.Collapsed, "shell needs no MCP test prompt");
-                Rejected(() => Catalog.Recycle(main, _ => {}), "main cannot be recycled");
+                Catalog.Recycle(main, _ => { throw new Exception("placeholder should not move any directory"); });
+                Check(!Catalog.Discover().Any(r => r.Main), "removed main stays absent");
+                main = Catalog.Create("main", 8749, "", "");
+                Check(main.Main && main.Ready, "main can be created again");
                 Rejected(() => Catalog.Create("nested", 8752, Path.Combine(room.Home, "child"), ""), "cannot nest rooms");
                 Rejected(() => Paths.Validate(sandbox, false), "cannot use parent of main room");
                 Rejected(() => Paths.Validate(Paths.Root, false), "cannot use room root");

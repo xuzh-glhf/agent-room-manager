@@ -166,6 +166,23 @@ namespace AgentRoom
             return target;
         }
 
+        public string Activity(string id)
+        {
+            var thread = Request("thread/read", new { threadId = id, includeTurns = false }).Child("thread");
+            if (!Paths.Same(id, thread.Text("id")) || !Paths.Same(link.project, Paths.Full(thread.Text("cwd")))) return null;
+            var status = thread.Child("status");
+            if (status.Text("type") == "idle") return "idle";
+            if (status.Text("type") != "active") return null;
+            object flags;
+            if (status.TryGetValue("activeFlags", out flags) && flags is System.Collections.IList)
+            {
+                var values = (System.Collections.IList)flags;
+                if (values.Contains("waitingOnApproval")) return "approval";
+                if (values.Contains("waitingOnUserInput")) return "input";
+            }
+            return "thinking";
+        }
+
         public Map Catalog()
         {
             var models = new List<Map>();

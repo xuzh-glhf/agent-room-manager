@@ -10,10 +10,10 @@ using System.Threading;
 namespace AgentRoom
 {
     // Deliberately tiny, loopback-only HTTP/1.1 endpoint. One request per
-    // connection, no URL-to-file mapping, no forwarding and no daemon controls.
+    // connection, no arbitrary file paths, forwarding or daemon controls.
     internal sealed class Board : IDisposable
     {
-        static readonly string[] Allowed = { "board", "tail", "search", "post", "task.add", "task.claim", "task.update", "decision.add",
+        static readonly string[] Allowed = { "board", "tail", "message", "search", "post", "task.add", "task.claim", "task.update", "decision.add",
             "invite.catalog", "invite.add", "request.cancel" };
         readonly string session = Shared.Secret();
         readonly Action<string> log;
@@ -49,7 +49,8 @@ namespace AgentRoom
             this.store = store;
             if (listener == null) return;
             assets["/"] = Shared.Utf8.GetBytes(Shared.Resource("board.html").Replace("{{session}}", session));
-            assets["/board.js"] = Shared.Utf8.GetBytes(Shared.Resource("board.js") + "\n" + Shared.Resource("invite.js"));
+            assets["/board.js"] = Shared.Utf8.GetBytes(Shared.Resource("files.js") + "\n" +
+                Shared.Resource("board.js") + "\n" + Shared.Resource("invite.js"));
             assets["/board.css"] = Shared.Utf8.GetBytes(Shared.Resource("board.css"));
             using (var stream = typeof(Board).Assembly.GetManifestResourceStream("icon.png"))
             using (var reader = new BinaryReader(stream)) assets["/icon.png"] = reader.ReadBytes((int)stream.Length);
@@ -127,23 +128,35 @@ namespace AgentRoom
                 headers[field] = line.Substring(i + 1).Trim();
             }
             if (headers.ContainsKey("Transfer-Encoding")) throw new InvalidDataException();
-            // Drain a bounded request before replying, even when access will be
-            // denied. Closing with unread TCP data can discard the HTTP error.
+            string path = parts[1];
+            bool upload = parts[0] == "POST" && path == "/api/upload";
             string size;
             int length = 0;
             if (headers.TryGetValue("Content-Length", out size) &&
-                (!int.TryParse(size, out length) || length < 0 || length > 65536))
+                (!int.TryParse(size, out length) || length < 0 || length > (upload ? RoomStore.MaxUploadBytes + 65540 : 65536)))
                 throw new InvalidDataException();
-            byte[] bytes = new BinaryReader(input, Shared.Utf8, true).ReadBytes(length);
-            if (bytes.Length != length) throw new InvalidDataException();
+            byte[] bytes = upload ? null : new BinaryReader(input, Shared.Utf8, true).ReadBytes(length);
+            if (!upload && bytes.Length != length) throw new InvalidDataException();
             string host, origin, site;
             if (!headers.TryGetValue("Host", out host) || host != authority ||
                 headers.TryGetValue("Origin", out origin) && origin != "http://" + authority ||
                 headers.TryGetValue("Sec-Fetch-Site", out site) && site != "same-origin" && site != "none")
             { Error(output, 403, "仅允许从本机房间看板访问。"); return; }
-            string path = parts[1];
             if (parts[0] == "GET")
             {
+                if (path.StartsWith("/preview/", StringComparison.Ordinal) || path.StartsWith("/download/", StringComparison.Ordinal))
+                {
+                    string token;
+                    if ((!headers.TryGetValue("Sec-Fetch-Site", out site) || site != "same-origin") &&
+                        (!headers.TryGetValue("X-Room-Session", out token) || token != session))
+                    { Error(output, 403, "请在当前房间打开附件。"); return; }
+                    bool preview = path.StartsWith("/preview/", StringComparison.Ordinal);
+                    string id = path.Substring(preview ? 9 : 10);
+                    Guid parsed;
+                    if (!Guid.TryParseExact(id, "N", out parsed)) throw new InvalidDataException();
+                    SendFile(output, store.Attachment(parsed.ToString("N")), preview);
+                    return;
+                }
                 if (assets.ContainsKey(path))
                 {
                     string type = path == "/" ? "text/html" : path == "/board.js" ? "text/javascript" :
@@ -160,14 +173,21 @@ namespace AgentRoom
                     Json(output, 200, guide); return;
                 }
             }
-            if (parts[0] == "POST" && path == "/api")
+            if (parts[0] == "POST" && (path == "/api" || upload))
             {
                 string token, type;
                 if (!headers.TryGetValue("X-Room-Session", out token) || token != session ||
                     !headers.TryGetValue("Origin", out origin) || origin != "http://" + authority)
                 { Error(output, 403, "房间已重启或看板已变更，请从管理器重新打开。"); return; }
-                if (length == 0 || !headers.TryGetValue("Content-Type", out type) || type.Split(';')[0].Trim() != "application/json")
+                if (length == 0 || !headers.TryGetValue("Content-Type", out type) || type.Split(';')[0].Trim() != (upload ? "application/octet-stream" : "application/json"))
                     throw new InvalidDataException();
+                if (upload)
+                {
+                    var posted = store.Upload(input, length);
+                    posted["ok"] = true;
+                    Json(output, 200, posted);
+                    return;
+                }
                 Map request = Map.Parse(new UTF8Encoding(false, true).GetString(bytes));
                 if (!Allowed.Contains(request.Text("op"))) { Error(output, 403, "看板不支持此操作。"); return; }
                 var result = store.Execute(request, true);
@@ -188,13 +208,34 @@ namespace AgentRoom
             Send(output, code, "application/json", Shared.Utf8.GetBytes(Shared.Json(data)));
         }
 
+        static void SendFile(Stream output, Map file, bool preview)
+        {
+            string mime = file.Text("mime");
+            if (preview && !mime.StartsWith("image/", StringComparison.Ordinal))
+            { Error(output, 400, "仅图片可预览。"); return; }
+            string path = file.Text("path");
+            Paths.NoLinks(path);
+            using (var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                if (input.Length != file.Number("size")) throw new InvalidDataException();
+                string disposition = (preview ? "inline" : "attachment") + "; filename*=UTF-8''" + Uri.EscapeDataString(file.Text("name"));
+                byte[] header = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: " +
+                    (preview ? mime : "application/octet-stream") + "\r\nContent-Disposition: " + disposition +
+                    "\r\nContent-Length: " + input.Length + "\r\nConnection: close\r\nCache-Control: no-store\r\n" +
+                    "X-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: same-origin\r\n" +
+                    "Content-Security-Policy: default-src 'none'; sandbox\r\n\r\n");
+                output.Write(header, 0, header.Length);
+                input.CopyTo(output);
+            }
+        }
+
         static void Send(Stream output, int code, string type, byte[] data)
         {
             byte[] headers = Encoding.ASCII.GetBytes("HTTP/1.1 " + code + (code == 200 ? " OK" : " Error") +
                 "\r\nContent-Type: " + type + (type == "image/png" ? "" : "; charset=utf-8") +
                 "\r\nContent-Length: " + data.Length + "\r\nConnection: close\r\nCache-Control: no-store" +
                 "\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin" +
-                "\r\nContent-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'\r\n\r\n");
+                "\r\nContent-Security-Policy: default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'\r\n\r\n");
             output.Write(headers, 0, headers.Length);
             output.Write(data, 0, data.Length);
         }

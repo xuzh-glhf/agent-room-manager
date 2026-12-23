@@ -10,7 +10,7 @@ namespace AgentRoom
     // Runs in the designated Antigravity conversation's environment. The
     // language-service address and session credentials never leave that process
     // tree, and are never read from another process or written to room data.
-    internal sealed class AntigravityClient
+    internal sealed partial class AntigravityClient
     {
         readonly Room room;
         readonly CodexLink link;
@@ -124,6 +124,7 @@ namespace AgentRoom
             var meta = AgentApi("get-conversation-metadata", thread).Child("conversationMetadata").Child("metadata");
             if (meta.Count == 0 || (!string.IsNullOrEmpty(link.ag_project) && !Paths.Same(meta.Text("projectId"), link.ag_project)))
                 throw new InvalidOperationException("未能核对 Antigravity 目标项目。请检查对话和项目 ID。");
+            projectId = meta.Text("projectId");
         }
 
         // Keep the foreground process under Antigravity's background terminal.
@@ -132,7 +133,9 @@ namespace AgentRoom
         {
             bool created;
             string name = team ? "agent-room-team-" + link.team : Ipc.Name(room) + "-ag-" + link.key;
-            using (var singleton = new Mutex(false, @"Local\" + name, out created))
+            // A pre-Auto listener may still be hosted by an older managed
+            // terminal. Its mutex must not block the upgraded connector.
+            using (var singleton = new Mutex(false, @"Local\" + name + "-auto", out created))
             {
                 if (!created) throw new InvalidOperationException("此房间已有 Antigravity 连接器。");
                 CheckProject();
@@ -176,14 +179,22 @@ namespace AgentRoom
             var req = Message("ag.take");
             req["binding"] = local.key;
             req["wait"] = wait;
-            var work = Ipc.Call(destination, req, 10500).Child("dispatch");
-            if (work.Count == 0) return false;
-            try { Send(work); }
-            catch (Exception)
+            req["auto"] = true;
+            req["observe"] = true;
+            var response = Ipc.Call(destination, req, 10500);
+            var work = response.Child("dispatch");
+            if (work.Count == 0)
+            {
+                ReportActivity(destination, local, response);
+                return false;
+            }
+            try { Send(destination, local, work); }
+            catch (Exception ex)
             {
                 var failed = Message("ag.failed");
                 failed["binding"] = local.key;
                 failed["code"] = work.Text("code");
+                if (ex is AutoPresetException) failed["reason"] = "auto";
                 try { Ipc.Call(destination, failed); }
                 catch (InvalidOperationException) { }
                 CheckProject();
@@ -191,7 +202,7 @@ namespace AgentRoom
             return true;
         }
 
-        void Send(Map work)
+        void Send(Room destination, CodexLink local, Map work)
         {
             string title = "--title=" + work.Text("title");
             if (work.Text("mode") == "new")
@@ -199,7 +210,20 @@ namespace AgentRoom
                 var member = MemberId.Parse(work.Text("profile"));
                 string model = member.Model;
                 if (model == "gemini-hydrogen") model = "gemini-4-hydrogen";
-                AgentApi("new-conversation", "--model=" + model + "-" + member.Effort, title, work.Text("prompt"));
+                model += "-" + member.Effort;
+                if (work.Text("review", "auto") == "auto")
+                {
+                    string target = CreateAutoConversation(work.Text("title"), model);
+                    RegisterTarget(destination, local, work, target);
+                    AgentApi("send-message", title, target, work.Text("prompt"));
+                }
+                else
+                {
+                    var created = AgentApi("new-conversation", "--model=" + model, title, work.Text("prompt"));
+                    Guid id;
+                    if (Guid.TryParseExact(created.Text("conversationId", created.Text("cascadeId")), "D", out id))
+                        RegisterTarget(destination, local, work, id.ToString());
+                }
             }
             else
             {

@@ -246,7 +246,7 @@ class AdminTests:
         self.call(self.home, *cmd, env=env)
         self.call(self.home, *cmd, env=env, ok=False)
         self.assertEqual(len(self.board()['agents']), 3)
-        invite.update(model='gemini-hydrogen', effort='high', mode='new', target='')
+        invite.update(model='gemini-hydrogen', effort='high', mode='new', target='', review='inherit')
         self.board('invite.add', **invite)
         code, _ = self.pickup(index=5)
         self.mcp_admin('codex', 'route', ticket=code, route='antigravity', reply='同意')

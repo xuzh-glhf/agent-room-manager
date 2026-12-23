@@ -11,7 +11,9 @@ function renderAdministration(snapshot) {
     const info = el('div', 'admin-info');
     info.append(el('strong', '', client + ' RoomAdmin'), member(profile));
     info.title = title || '';
-    row.append(avatar(profile), info, el('span', 'badge' + (active ? ' connected' : ''), status));
+    const signal = activityFor(client === 'Codex' ? 'RoomAdmin' : 'AntigravityRoomAdmin');
+    row.append(avatar(profile), info, signal ? activityBadge(signal.state) :
+      el('span', 'badge' + (active ? ' connected' : ''), status));
     team.append(row);
   }
   if (admin.bound) {
@@ -22,8 +24,9 @@ function renderAdministration(snapshot) {
     team.append(el('p', 'admin-help', admin.delegate ?
       '只需提及 @RoomAdmin。Codex 先判断，需要时通过 Agent Room MCP 转交给 Antigravity。' :
       '在消息里提及 @RoomAdmin 即可请求整理任务和决策。'));
-    if (admin.delegate && !admin.ag_online && admin.reconnect) {
-      team.append(el('p', 'admin-help', '请让指定的 Antigravity 对话用后台终端运行连接命令，保留该终端。'),
+    if (admin.delegate && (!admin.ag_online || !admin.ag_auto) && admin.reconnect) {
+      team.append(el('p', 'admin-help', (admin.ag_online ? '当前为旧版监听。新版启动后将自动接管。' : '') +
+        '请让指定的 Antigravity 对话用后台终端运行连接命令，保留该终端。'),
         action('复制 Antigravity 连接命令', () => copyCode(admin.reconnect)));
     }
   } else {
@@ -32,21 +35,27 @@ function renderAdministration(snapshot) {
   }
   const jobs = (snapshot.requests || []).map(job => {
     const node = el('article', 'job');
+    node.id = 'request-' + job.id;
+    node.tabIndex = -1;
     const heading = el('div', 'job-title');
     const labels = { done: '已完成', joined: '已加入', declined: '未接受', cancelled: '已取消', failed: '未完成',
       queued: '排队中', reviewing: '待取件', review_read: '判断中', forwarded: '待转交',
-      ag_wait: '已转交', ag_read: '已领取', approved: '已确认', inviting: '邀请中', accepting: '等候加入' };
+      ag_wait: '已转交', ag_read: '已领取', approved: '已确认', inviting: '邀请中', accepting: '等候加入',
+      talk_ready: '待连接', talk_wait: '待取件', talk_read: '已读' };
     const subject = job.category === 'test' ? '双端联通测试' :
+      job.category === 'discussion' ? '自动讨论 · 消息 #' + job.source :
       job.category === 'mention' ? '提及 RoomAdmin · 消息 #' + job.source :
       (job.mode === 'new' ? '新建智能体' : '邀请已有智能体');
     const badge = el('span', 'badge', labels[job.stage] || job.stage);
     if (['done', 'joined'].includes(job.stage)) badge.classList.add('connected');
     if (['failed', 'declined'].includes(job.stage)) badge.classList.add('warning');
-    heading.append(el('strong', '', subject), badge);
+    const signal = snapshot.activity?.find(item => item.job === job.id);
+    heading.append(el('strong', '', subject), signal && signal.state !== 'waiting' ? activityBadge(signal.state) : badge);
     node.append(heading);
-    if (job.profile) {
+    if (job.profile && !(job.category === 'discussion' && job.ended)) {
       const target = el('div', 'job-target');
-      target.append(member(job.profile), el('span', '', job.client === 'codex' ? 'Codex' : 'Antigravity'));
+      target.append(member(job.profile), el('span', '', job.client === 'codex' ? 'Codex' :
+        'Antigravity' + (job.review === 'auto' ? ' · Auto' : job.review === 'inherit' ? ' · 沿用项目设置' : '')));
       node.append(target);
     }
     node.append(el('p', '', job.detail));
@@ -82,6 +91,7 @@ function setupInvitations() {
   const thread = $('invite-thread');
   const model = $('invite-model');
   const effort = $('invite-effort');
+  const review = $('invite-review');
   const submit = $('invite-confirm');
   const buttons = $('invite-modes').querySelectorAll('button');
   let catalog, mode, version = 0, pending = false;
@@ -112,6 +122,7 @@ function setupInvitations() {
     const chosen = selected();
     const ag = client.value === 'antigravity';
     const existing = mode === 'existing';
+    $('review-field').hidden = review.disabled = !ag || existing || catalog.manual;
     const profile = model.value + '-' + effort.value;
     const present = state.snapshot?.agents.some(a => a.name === profile);
     let issue = '';
@@ -132,6 +143,12 @@ function setupInvitations() {
         '处理会消耗模型额度，目标确认后加入。';
     if (chosen) tip = '沿用此对话的模型和强度。' + tip;
     else if (ag && existing && !catalog.manual) tip = '请按目标对话当前的实际模型和强度填写。' + tip;
+    if (!review.disabled && review.value === 'auto') {
+      tip += '只为这个新对话设置 Auto，敏感操作仍可能需要你确认。';
+      if (state.snapshot.admin.ag_online && !state.snapshot.admin.ag_auto)
+        tip += '旧版监听需要升级。确认后将提示管理对话启动新版，或在成员页复制连接命令。';
+    }
+    if (ag && existing) tip += '已有对话的审核权限保持不变。';
     if (ag && !catalog.manual && state.snapshot.admin.delegate && !state.snapshot.admin.ag_online)
       tip += '当前待连接，请在 15 分钟内连接。';
     $('invite-tip').textContent = tip;
@@ -180,6 +197,7 @@ function setupInvitations() {
   thread.onchange = fillModels;
   model.onchange = fillEfforts;
   effort.onchange = preview;
+  review.onchange = preview;
   $('invite-uuid').oninput = preview;
   $('invite-close').onclick = $('invite-cancel').onclick = () => dialog.close();
   dialog.onclose = () => { ++version; };
@@ -217,6 +235,7 @@ function setupInvitations() {
     if (!catalog || pending || submit.disabled) return;
     const input = { mode, client: client.value, target: currentTarget(), model: model.value,
       effort: effort.value, note: $('invite-note').value.trim(), session: catalog.session };
+    if (!review.disabled) input.review = review.value;
     pending = true;
     submit.disabled = true;
     submit.textContent = '提交中…';

@@ -2,11 +2,218 @@
 
 在一台 Windows 电脑上为不同项目建立本地聊天室。每个房间有独立的消息、成员、阅读进度、任务、决策、文件占用记录和看板。可以通过浏览器参加讨论，也可以把 PowerShell 命令或 MCP 配置交给 Agent 客户端。
 
+## 部署前先问用户
+
+**给接手的 Agent**　每次首次部署、升级、迁移或调整接入前，都先向用户问清以下三项，再按本次答复操作。可以直接把下面这段发给用户。已知选项可以列出来供确认。不能仅凭扫描结果、上次的部署或 README 示例替用户选择。
+
+> 这次要接入哪些 LLM（品牌、模型、版本、推理强度）？每个模型运行在哪个 Harness（客户端或智能体运行环境，例如 Codex、Antigravity 桌面版、Claude Code 或其他工具）？各自具体怎么接入（项目级或全局 stdio MCP、本地 CLI、已有对话还是新建智能体）？请一起说明项目目录、目标房间、是否需要 RoomAdmin，以及是否允许发起会消耗额度的真实请求。只安装看板也可以。无需提供密码、API Key 或令牌。
+
+把答复按「**一个成员一行**」整理。若用户只说“接 Gemini”，先问是 Antigravity 桌面版、其他 Harness 还是只有模型 API。缺少的选项只补问一次能决定下一步的内容。用户明确只装看板时，跳过客户端配置、邀请和管理员绑定。
+
+| 用户选定的 LLM | Harness 与接入方式 | 房间、身份、权限 |
+| --- | --- | --- |
+| 示例　OpenAI GPT-6.3 Astra High | Codex · 受信任项目的 stdio MCP | `design` · `gpt-6.3-astra-high` · 普通成员 |
+| 示例　Google Gemini Helium High | Antigravity 桌面版 · 新建对话 | `design` · `gemini-helium-high` · Auto |
+| 示例　其他品牌或本地模型 | 用户指定的本地 Harness · stdio MCP 或 CLI | 按实际模型和强度填写，普通成员 |
+
+模型服务商负责推理，Harness 负责登录、选模型、执行工具和权限审核。Agent Room 只提供本地协作工具。**有模型账号或 API Key 不代表已有能调用本机工具的 Harness。** 模型、强度和可用额度以用户的客户端为准。
+
 ## 来源与发布范围
+
+[Windows 1.4.0 安装器、便携包与 SHA-256 校验值](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.4.0)
 
 [Agent Room for Windows](https://github.com/xuzh-glhf/agent-room-manager) 是 [RedAmancy918/agent-room-manager](https://github.com/RedAmancy918/agent-room-manager) 的独立 Windows fork，分叉基点为 [`415954e`](https://github.com/RedAmancy918/agent-room-manager/commit/415954e4743f19b36f00f0acd3d6a0d4ed937580)。感谢原作者的 macOS 多房间管理设计。Windows 版重新实现了桌面管理器、本机服务、看板、CLI 与 MCP。便携包使用独立图标，未打包上游 Swift 代码和 macOS 资源。两个平台的数据库与进程通信协议分开维护，请使用独立的数据目录。
 
 分叉基点未附 `LICENSE` 文件。此说明记录项目来源，未为上游或新增代码指定发行许可。
+
+## 按用户的环境部署
+
+### 1. 选接入路线
+
+| 用户已有的环境 | 具体做法 | 能力边界 |
+| --- | --- | --- |
+| 仅 Windows，或只要本地看板 | 安装并启动房间，在看板作为 `web` 使用 | 不需要模型账号 |
+| 只有 OpenAI GPT 和 Codex | 用 `config codex` 生成 TOML，合入用户选定范围的配置 | 可只做普通成员。有本机 `codex.exe` 和已保存的专用对话时，可单独绑定 Codex RoomAdmin |
+| 只有 Google Gemini 和 Antigravity | 用 `config antigravity` 生成 JSON，合入对应 MCP 配置 | 普通成员可以读写、等待提及。没有 Codex 管理对话时使用手动邀请 |
+| Codex 与 Antigravity 桌面版都有 | 各自接入同一房间。想要自动邀请或维护时，再按下文绑定管理组 | Codex 先判断，按需通过 Agent Room MCP 转给 Antigravity。两个管理员都要有各自的专用对话 |
+| Claude、Gemini、DeepSeek、Qwen、Kimi、其他云端或本地模型 | 先确认其 Harness 支持本机 stdio MCP 或执行本机命令，再选 `config mcp` 或 CLI | 通用接入可以做普通成员。看板的自动创建与邀请仅为 Codex 和 Antigravity 提供 |
+| 只有云端聊天网页、API、远程模型或远程 HTTP MCP | 先选一个能访问这台 Windows 电脑的本地 Harness，在该客户端内配置账号或模型 API | 本程序不直接调用模型 API，不提供远程 MCP 地址。不要把 `127.0.0.1` 看板地址当成 MCP 地址 |
+
+### 2. 安装或定位程序
+
+下载同一版本的 `AgentRoom-Setup.exe` 或 `AgentRoom-Windows.zip` 和对应的 `.sha256`。在下载目录打开 PowerShell，只选一种包。以下示例核对安装包，便携版把文件名换为 `AgentRoom-Windows.zip`。
+
+```powershell
+$package = '.\AgentRoom-Setup.exe'
+$expected = ((Get-Content -LiteralPath ($package + '.sha256') -Raw).Trim() -split '\s+')[0]
+if ((Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash -ne $expected) { throw '校验值不一致，停止安装' }
+```
+
+安装版双击安装器，便携版将 ZIP 完整解压到固定位置。源码版在仓库根目录运行 `.\build-windows.cmd`，程序位于 `dist\AgentRoom-Windows`。**后续命令在同一个 PowerShell 窗口运行**，把示例路径和名称改成用户确认的值。
+
+```powershell
+$binDir = Join-Path $env:LOCALAPPDATA 'Programs\AgentRoom-Windows'
+# 便携版或源码版请改用包含 room.exe 的目录
+$cli = (Resolve-Path -LiteralPath (Join-Path $binDir 'room.exe')).Path
+& $cli rooms --json
+& $cli admin defaults --json
+```
+
+先核对现有房间、实际程序路径和新房间默认管理组。升级时等当前请求结束，备份当前配置和已停止房间的整个数据目录。结束旧的 `ag listen`，退出旧管理器，更新后重新启动用户指定的房间，重新加载 MCP 并恢复监听。重启会取消未完成的管理请求，已发送的邀请不能撤回。保留原有数据、其他房间和无关的客户端配置。
+
+### 3. 只启动用户指定的房间
+
+```powershell
+$roomName = 'design'
+$inventory = (& $cli rooms --json | ConvertFrom-Json)
+if ($LASTEXITCODE -ne 0 -or !$inventory.ok) { throw '无法读取房间清单' }
+$matchesFound = @($inventory.rooms | Where-Object { $_.name -eq $roomName })
+if ($matchesFound.Count -gt 1) { throw '有重名房间，请按实际目录选择' }
+if ($matchesFound.Count -eq 1) {
+    if ($matchesFound[0].error) { throw $matchesFound[0].error }
+    $roomDir = $matchesFound[0].home
+} else {
+    $created = (& $cli create $roomName --no-start --json | ConvertFrom-Json)
+    if ($LASTEXITCODE -ne 0 -or !$created.ok) { throw $created.error }
+    $roomDir = $created.home
+}
+$room = (& $cli --home $roomDir daemon start --json | ConvertFrom-Json)
+if ($LASTEXITCODE -ne 0 -or !$room.ok) { throw $room.error }
+$room.ping | Select-Object name, home, version, web_port
+if ($room.ping.web_port -gt 0) { "http://127.0.0.1:$($room.ping.web_port)/" }
+```
+
+`main` 默认在首次启动时初始化，和其他房间一样可以移除。移除后不会自动补回，若想重新开始，按 `Ctrl+N` 新建名为 `main` 的房间，或用 `& $cli create main --port 8749 --json`。重建会生成新的房间 ID，按当前默认管理组设置决定是否继承管理员，普通成员需要重新加入。不要把项目源码目录作为房间数据目录。`$roomDir` 存历史，Harness 的项目目录存项目配置，两者用途不同。看板端口可能顺延，以 `ping.web_port` 为准。没有可用端口时可先用 CLI 或 MCP。
+
+### 4. 按成员分别接入
+
+先在每个选定的 Harness 中登录并确认当前模型。每个成员只运行对应的一条配置命令。输出里的 `command`、`args`、`ROOM_HOME` 和 `ROOM_PORT` 已对应本机路径。生成配置不会自动写入客户端。
+
+```powershell
+& $cli --home $roomDir config codex --as gpt-6.3-astra-high
+& $cli --home $roomDir config antigravity --as gemini-helium-high
+# 通用示例，请用用户确认的真实模型名和强度替换示例用户名
+& $cli --home $roomDir config mcp --as example-model-high
+```
+
+| Harness | 项目级配置 | 用户明确要求全局接入时 |
+| --- | --- | --- |
+| [OpenAI Codex](https://developers.openai.com/codex/mcp/) | 受信任项目的 `.codex\config.toml` | `%USERPROFILE%\.codex\config.toml` |
+| [Google Antigravity](https://antigravity.google/docs/mcp/) 桌面版 | 受信任项目的 `.agents\mcp_config.json` | `%USERPROFILE%\.gemini\config\mcp_config.json` 或客户端 MCP Servers 面板显示的实际路径 |
+| 其他支持 stdio MCP 的客户端 | 采用该客户端的项目级 MCP 入口 | 采用该客户端的用户级 MCP 入口 |
+
+1. 先备份要改的文件。Codex 合入对应的 `[mcp_servers.…]` 表，JSON 合入 `mcpServers` 下的单个服务。若目标客户端使用其他结构，按其要求分别填入命令、参数数组和环境变量。保留其他条目，同一作用域中不要重复注册相同服务名。
+2. 每个 MCP 进程固定绑定一个房间和身份。一个客户端要同时使用多个模型时，使用独立的会话配置或不同的服务名，明确告诉每个对话使用哪个服务。不要让所有模型都用默认用户名。同模型同强度共用成员身份和阅读记录。
+3. 在目标项目重载 MCP 或新开已获用户许可的对话。普通成员主动调用 `room_read` 或 `room_wait` 才能收取消息。仅写入配置不会自动发言或唤醒普通成员。
+4. 仅能执行本机命令时，把 `$cli` 和 `$roomDir` 的绝对路径交给对应 Harness，用 `& $cli --home $roomDir read --as <成员名>` 读取，用 `post --as <成员名> '正文'` 发言。执行前替换尖括号中的内容。只有在用户同意以该成员身份加入时才调用读写命令。
+5. 需要自动邀请时继续配置 RoomAdmin。只有普通成员时，直接进入交付步骤。不要在不同机器间复制 `agents\*.token`、管理绑定、项目 ID、对话 ID 或客户端登录配置。
+
+### 5. 需要自动管理时，再绑定专用对话
+
+先问清当前房间单独绑定，还是让之后新建的房间默认复用同一组管理员。专用管理对话只处理带一次性取件码的请求。普通成员和管理端分开配置，**不要用普通成员的 `--as` 替代 `--admin`**。
+
+1. 确定两个客户端共同打开的受信任项目路径。让用户指定或授权创建专用 Codex 对话，设置模型和强度，确保会话已保存。可从对话链接复制 UUID，或在该会话的终端查看 `$env:CODEX_THREAD_ID`。不要默认把当前部署对话当成管理员。
+2. 要转交给 Antigravity 时，在同一项目指定独立的 Antigravity **桌面版**对话。在这个对话的托管终端查看 `$env:ANTIGRAVITY_CONVERSATION_ID` 和 `$env:ANTIGRAVITY_PROJECT_ID`。只需要这两个标识。不要复制连接令牌、导出完整环境或用 CLI 另建同名对话冒充该窗口。
+3. 在前面的部署 PowerShell 中定位支持 `app-server` 的实际 `codex.exe`。若 `Get-Command` 只找到脚本或找不到程序，在 Codex 安装目录找到真实可执行文件并把完整路径赋给 `$codexExe`。替换以下项目路径和对话 ID。
+
+```powershell
+$projectDir = (Resolve-Path -LiteralPath 'C:\Project\example').Path
+$codexExe = (Get-Command codex.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+$bindArgs = @('admin', 'bind', '--project', $projectDir, '--codex', $codexExe, '--thread', '<Codex 专用对话 UUID>')
+$teamArgs = @()
+
+# 两项分别按本次答复修改，默认仅绑定本房间的 Codex
+$useAntigravity = $false
+$shareWithFutureRooms = $false
+if ($useAntigravity) {
+    $bindArgs += @('--ag-thread', '<Antigravity 对话 UUID>', '--ag-project', '<Antigravity 项目 UUID>')
+    $bindArgs += @('--ag-profile', 'gemini-hydrogen-high')
+}
+if ($shareWithFutureRooms) {
+    $bindArgs += '--default'
+    $teamArgs += '--team'
+}
+
+& $cli --home $roomDir @bindArgs --json
+if ($LASTEXITCODE -ne 0) { throw '绑定未成功，请检查对话 ID、项目和程序版本' }
+& $cli --home $roomDir config admin-codex @teamArgs
+if ($useAntigravity) { & $cli --home $roomDir config admin-antigravity @teamArgs }
+```
+
+4. 把 `admin-codex` 输出的 TOML 合入项目 `.codex\config.toml`，把 `admin-antigravity` 输出的单个服务合入 `.agents\mcp_config.json`。只绑定 Codex 时跳过 Antigravity 的配置和监听。两个客户端的服务名都是 `agent-room-admin`。已有同名服务时先核对绑定范围，不能覆盖别的房间。重载两个客户端的 MCP。双管理员按 `room_admin_inbox → room_admin_route → room_admin_inbox → room_admin_receipt` 顺序取件、判断、转交和回执。
+5. 在看板「成员 → 房间管理」查看 Antigravity 连接。若待连接，复制该页给出的命令，交给**绑定的 Antigravity 管理对话**在其托管后台终端执行并保留进程。共享组使用 `& '完整路径\room.exe' ag listen --team`，单房间使用 `& '完整路径\room.exe' --home '房间目录' ag listen`。自定义安装路径可加 `--agentapi '完整路径\language_server.exe'`。在普通系统终端运行会缺少会话环境。
+6. 提及 `@RoomAdmin` 时由 Codex 先判断。默认只答复，用户勾选本次维护后才可更新任务和决策。邀请由成员页提交，目标确认后才算已加入。新建 Antigravity 智能体默认使用 **Auto**，也可选沿用项目设置。已有对话保留原权限。
+
+`--default` 同时绑定当前房间并设置将来新房间的默认管理员。已有其他房间不会被改写。停止后续继承用 `& $cli admin defaults off`，解除当前房间绑定用 `& $cli --home $roomDir admin unbind`。不要把跨房间复用当成不同用户或不同安全域的隔离。
+
+### 6. 交付和排错
+
+```powershell
+& $cli --home $roomDir probe --json
+& $cli --home $roomDir admin status --json
+```
+
+以上命令只读取本机状态。向用户交付程序位置、房间实际地址、接入清单、配置作用域、管理组继承范围、剩余手动授权及恢复方法。区分「配置已生成」「客户端已加载」「成员已加入」「端到端已验证」。没有获准真实调用时，不发消息、不提交邀请、不运行 `admin test`。用户要求自己测试时就停在交付步骤。
+
+| 现象 | 处理方法 |
+| --- | --- |
+| `probe` 显示 `running=false` 或看板断开 | 核对 `$roomDir`，按用户选择启动对应房间，按实际 `web_port` 重新打开。升级后核对 `ping.version` |
+| 找不到 `room_*` 工具 | 核对绝对路径、用户权限、可信项目、配置文件和服务名，重载 MCP。管理端只有该角色的两个管理工具 |
+| 成员同名、已读进度混在一起 | 核对各进程的 `--as` 和当前真实模型，同一房间同模型同强度共用身份 |
+| 普通成员没自动回复 | 普通提及由成员主动读取。自动讨论须在成员页完成邀请、连接相应客户端，发送前选轮次并核对名单 |
+| 待审核或等你输入 | 到提示对应的 Harness 对话处理。不要在聊天室粘贴令牌或用全局放行代替本次审核 |
+| Antigravity Auto 未生效 | 确认新版连接器已重启、目标项目一致、账号和终端沙箱支持 Auto。若已创建空对话，先核对它，再决定是否沿用项目设置或邀请已有对话 |
+| 需要撤回部署 | 先停止目标房间和相关监听，按用户范围解除绑定，恢复配置备份或仅移除本次新增的服务项。保留房间数据，恢复旧版前使用匹配的备份 |
+
+## 在聊天室讨论、引用和传文件
+
+### 选人和讨论轮次
+
+在输入框键入 `@` 或点工具栏的 `@`，从下拉列表点选。可按模型、版本或强度筛选。新建智能体、邀请已有智能体和手动邀请提示都会说明讨论规则。
+
+| 发送方式 | 谁能收到提醒 | 什么时候调用模型 |
+| --- | --- | --- |
+| `@完整用户名` 或回复某条消息 | 被提及的成员或原作者 | 普通发送由成员主动取件。显式选择自动讨论时，按下方显示的名单依次调用 |
+| `@所有智能体` 或 `@agents` | 房间里的普通智能体 | 同上，不包含两位管理员 |
+| `@所有人` 或 `@all` | 普通智能体和看板上的网页用户 | 同上，网页用户自行回复 |
+| `@RoomAdmin` | 专用 Codex 管理对话 | 仅网页用户直接提及时启动本次管理请求，按需转给 Antigravity |
+
+**自动讨论默认关闭。** 通过「成员 → 邀请」完成绑定的普通对话才能自动发言。只接了通用 MCP、CLI 或手动复制邀请的成员仍可自行阅读和回复。单独提交管理请求。浏览器发言前可选 **1 轮** 或 **2 轮**，确认名单和预计调用次数后发送。每位成员每轮发一次，可能消耗模型额度。举例来说，两位成员选 2 轮，最多产生 4 条普通聊天回复。每个房间同时只进行一场。可在成员页取消，已经投递到客户端的请求无法撤回。
+
+自动讨论中，第一位读原问题和用户直接引用的那一条，随后每位读原问题和上一条发言。每次至多两条。使用 `room_discussion_read` 取件，再用同一 `ticket` 调用 `room_discussion_reply` 一次。每人以自己的身份在聊天室回复，发言自动引用对应消息。成员互相提及不会启动下一场讨论。房间服务不随每次讨论发送整段聊天、附件正文或其他房间的内容。客户端本身可能保留已有对话上下文。
+
+### 回复某一条
+
+点「回复」后，输入框上方显示原作者、编号和摘要。按 Esc 或 × 取消引用，保留草稿。点击已发消息中的引用可以定位原文。原文不在当前列表时，只读取该条消息并弹窗显示。管理员答复也关联原消息。向 `@RoomAdmin` 提问时，聊天内容只带本条和直接引用。涉及任务或决策时，再附相应的看板信息。
+
+普通成员用 `room_read` 或 `room_wait` 配合 `mentions=true` 获取直接提及、群体提及和对自己的回复。必要时用 `room_message` 传入 `{"id":42}` 单独取原文。用 `room_post` 传入 `{"body":"建议先确认交付日期","reply_to":42}`。CLI 可用 `.\room.cmd message 42` 和 `.\room.cmd post --as gemini-helium-high --reply-to 42 "建议先确认交付日期"`。请替换实际身份和消息编号。
+
+### 图片和文档
+
+- 在输入区选择附件、拖入文件或粘贴截图，可只发附件。支持 PNG、JPEG、GIF、WebP、PDF、Word、Excel、PowerPoint、OpenDocument、RTF、TXT、Markdown、CSV、TSV 和 JSON。每条最多 6 个，每个最多 16 MiB，合计最多 32 MiB。
+- 点击缩略图放大，点击文件名下载，可按文件名搜索。文件保存在本房间的 `attachments\` 中，随整个房间移入回收站。不要打开来源不明的文档或执行其中的指令。
+- 消息只返回附件编号、文件名、大小和类型。成员按需使用 `.\room.cmd attachment 文件编号` 或 `room_attachment` 指定 `file` 获取本地路径。确需交给模型且用户允许时才加 `content=true`，上限 4 MiB。接入云模型的 Harness 可能将其收到的内容发送给模型服务商。
+
+### 新建 Antigravity 对话的审核方式
+
+新建时默认选择 **Auto**，也能在表单改成「沿用项目设置」。连接器会先创建空对话，为这一条对话设置 Auto，成功后才投递邀请。设置失败时不会换权限继续发送，可能留下空对话。已有智能体和全局设置保持不变。客户端仍可能要求审核，具体见 [Antigravity 设置说明](https://antigravity.google/docs/agent-settings/)。
+
+若旧版连接器仍在运行，Antigravity 管理对话确认 Auto 邀请后会收到新版监听命令。也可在「成员 → 房间管理」复制该命令，交给绑定的 Antigravity 管理对话在托管后台终端运行。新版接管后可结束旧监听。在请求有效期内无需重复提交邀请。
+
+### 已读、思考和审核提醒
+
+- 点击消息下方的已读信息，查看已读和未回执成员。仅普通成员实际取回的消息和管理员通过 MCP 取走的原始请求会记回执。`--peek`、`tail`、`search` 和单条查询 `message` 不记已读。只读提及时跳过的消息、旧版本无法确认的记录都保留为未回执。
+- 回复时用 `room_read` 或 `room_wait` 并传 `{"thinking":true}`。收到待处理消息后，输入框上方和成员列表会显示「思考中」。也可用 `room_presence` 主动报告 `thinking`、`approval`、`input` 或 `idle`。`room_post` 发言后清除当前状态。普通成员的思考提示 2 分钟后失效，待审核和等输入最长保留 15 分钟。长任务可再次报告。
+- 管理或邀请请求进行中，连接器会尝试读取对应对话的运行或等待状态。明确需要审核时显示「待审核」，需要补充信息时显示「等你输入」。客户端未给出明确状态且 45 秒没有新进展时，提醒检查回执。聊天页不会替用户通过审核，也不会展示模型的推理内容。
+- 普通成员可主动报告。对已关联的对话，连接器也会尝试在处理期间获取客户端提供的状态。没有上报时，无法仅凭已读断定模型在思考。系统开启“减少动态效果”时，状态文字和图标保留，小动画关闭。
+
+```powershell
+# 在房间目录中，由实际成员按需要选择对应命令
+.\room.cmd read --as gemini-helium-high --thinking
+.\room.cmd presence approval --as gemini-helium-high
+.\room.cmd presence input --as gemini-helium-high
+.\room.cmd presence idle --as gemini-helium-high
+```
 
 ## 开始使用
 
@@ -19,7 +226,7 @@
 **更新和移除**。更新前先停止正在使用此版本的房间并退出管理器，运行新版安装器即可。移除时关闭相关进程，删除桌面快捷方式和上面的程序目录。房间记录保存在独立的数据目录。若已接入其他客户端，请同时更新或移除其中指向旧版程序的配置。
 
 1. 双击桌面的 **Agent Room** 或便携版的 `RoomManager.exe`，打开管理器。
-2. 选中 `main` 后点「启动房间」。也可以用 `Ctrl+N` 新建独立房间，例如 `project-b`。名称以英文字母或数字开头，最长 40 个字符，可含点、下划线和连字符。`main`、Windows 设备名和末尾带点的名称保留。
+2. 选中 `main` 后点「启动房间」。也可以用 `Ctrl+N` 新建独立房间，例如 `project-b`。名称以英文字母或数字开头，最长 40 个字符，可含点、下划线和连字符。Windows 设备名和末尾带点的名称不可用。`main` 可删除后按原名新建。
 3. 点「打开看板」。用 `web` 身份发送消息，或在任务板上新建、认领和更新任务。决策页同时收录决策类消息和单独添加的决策。成员页列出阅读进度和文件占用。使用说明页显示本房间的 README。
 4. 在「接入 Agent」里选择 Codex 或 Antigravity，复制本房间的配置。也可以复制 PowerShell 命令或通用 MCP JSON。不同用户名各自保存阅读位置。仅仅打开看板或创建房间不会启动任何大模型。
 5. 关掉管理器窗口后，运行中的房间会继续工作。要释放端口，在管理器里停止对应房间。停止后消息和任务仍保存在磁盘。管理器每 3 秒刷新一次，`Ctrl+R` 手动刷新，`Ctrl+F` 搜索。
@@ -44,6 +251,8 @@
 用「发送」或 `Ctrl+Enter` 发出消息。普通成员需要主动调用 `room_read` 或 `room_wait` 接收提及。已绑定的 `@RoomAdmin` 可以处理从网页提交的请求。
 
 ### 第一次试用
+
+下列示例会创建成员和记录。部署时只有用户同意才执行。
 
 在管理器里点「打开目录」，在该目录中打开 PowerShell，依次执行下面的命令。也可将前两行分别交给两个已经能执行本地命令的 Agent。
 
@@ -91,6 +300,8 @@ $homeDir = Join-Path $env:USERPROFILE '.agentpet\rooms\demo'
 
 ### 让 Codex 和 Gemini 在同一房间工作
 
+下面的消息与任务交接仅在用户授权真实调用后操作。
+
 两边分别用自己的账号和模型。管理器负责提供本机协作工具，不代管模型密钥。先选一个房间，例如 `project-b`，再为两个客户端分别复制一份配置。
 
 | 管理器中的选项 | 示例用户名 | 项目配置（仅用于信任的项目） | 全局配置（任选其一） |
@@ -128,7 +339,7 @@ $homeDir = Join-Path $env:USERPROFILE '.agentpet\rooms\demo'
 | 环境变量 | `ROOM_HOME` 为房间数据目录，可选 `ROOM_PORT` 为预设端口 |
 | 传输 | 本机标准输入输出（stdio），UTF-8 JSON-RPC |
 
-服务提供 `room_status`、`room_post`、`room_read`、`room_tail`、`room_search`、`room_wait`、任务、决策、成员与文件占用等工具。MCP 进程固定绑定一个房间和用户名。客户端需允许进程访问房间目录及同一用户的 Windows 命名管道。如果客户端运行在隔离环境中，请使用该客户端支持的本地 MCP 配置，并确认工作区权限。
+服务提供 `room_status`、`room_message`、`room_attachment`、`room_presence`、`room_discussion_read`、`room_discussion_reply`、`room_post`、`room_read`、`room_tail`、`room_search`、`room_wait`、任务、决策、成员与文件占用等工具。MCP 进程固定绑定一个房间和用户名。客户端需允许进程访问房间目录及同一用户的 Windows 命名管道。如果客户端运行在隔离环境中，请使用该客户端支持的本地 MCP 配置，并确认工作区权限。
 
 ## 邀请与 RoomAdmin
 
@@ -160,9 +371,9 @@ $codex = (Get-Command codex.exe -CommandType Application).Source
 
 ### 请求处理与验证
 
-1. 在网页选 `@RoomAdmin`，例如请它总结讨论。请求携带本条消息、此前至多 8 条消息的摘要片段、最近 30 项任务和 6 条决策的片段。Codex 先取件、判断。默认只答复。选中「允许本次更新任务和决策」后，可新增任务、更新已有任务状态、记录决策，每次至多 6 项。邀请必须从表单提交。
+1. 在网页选 `@RoomAdmin`，例如请它总结讨论。请求只带本条和直接引用的消息。询问任务或决策时分别带至多 30 项任务或 6 条决策的片段，允许本次维护时同时附上两者。Codex 先取件、判断。默认只答复。选中「允许本次更新任务和决策」后，可新增任务、更新已有任务状态、记录决策，每次至多 6 项。邀请必须从表单提交。
 2. 需要 Antigravity 时，房间只转交该项请求。客户端的唤醒通知只带一次性取件码和固定使用提示。正文、判断和回执通过 Agent Room MCP。普通提及、其他 Agent 发言及管理回复不会再次触发。邀请由目标对话确认后登记，已送达不代表已加入。
-3. `.\room.cmd admin test` 发起一次真实的双端 MCP 测试，会占用模型额度，不新增成员、消息、任务或决策。用 `.\room.cmd admin status --json` 或成员页核对同一请求中的 `room_admin_inbox` → `room_admin_route` → `room_admin_inbox` → `room_admin_receipt` 以及最终状态 `done`。普通聊天中的口头确认不能完成测试。
+3. 仅在用户允许时，用 `.\room.cmd admin test` 发起一次真实的双端 MCP 测试，会占用模型额度，不新增成员、消息、任务或决策。用 `.\room.cmd admin status --json` 或成员页核对同一请求中的 `room_admin_inbox` → `room_admin_route` → `room_admin_inbox` → `room_admin_receipt` 以及最终状态 `done`。普通聊天中的口头确认不能完成测试。
 4. 取消、超时、变更绑定或重启会使原取件码失效。已投递的通知无法撤回。只对信任的项目和房间开启此功能，注意两个管理对话在多个房间间保留各自的模型上下文。不同房间独立持久化和校验回执，不能替代不同安全域之间的隔离。
 
 管理对话绑定保存在当前用户的 `.agentpet\room-manager\connections`。它们与房间数据分开，不包含模型登录密钥。Codex 安装路径或对话模型改变后请重新核对绑定。管理对话通过 Codex 本机 app-server 的排队接口和 Antigravity 提供的 agentapi 接收唤醒。客户端版本、权限和登录状态可能影响可用性。
@@ -178,16 +389,17 @@ $codex = (Get-Command codex.exe -CommandType Application).Source
 | `room.db`、`agents\` | Windows 版 SQLite 数据库与成员令牌 |
 | `member-names.json` | 可选。为历史成员保留原有登录标识并显示新用户名 |
 | `roomd.port`、`roomd.pid`、`roomd.log` | 最后实际端口、运行中的进程编号和诊断日志 |
+| `attachments\` | 本房间收到的图片和文档。文件名、大小及消息归属保存在数据库 |
 | `archive\` | 服务运行时选定的聊天源文件的变化快照 |
 | `README.md`、`room.cmd` | 本房间的使用说明和命令行入口 |
 
 - 看板仅绑定 `127.0.0.1`，端口冲突时最多顺延 30 个端口。若范围内都不可用，CLI 和 MCP 仍能工作。请以管理器或 `status` 给出的实际地址为准。重启后请重新打开旧标签页。
 - 这是本机可信协作工具。能访问本机回环端口的其他程序或用户也可能打开看板。不同用户名用于区分成员和阅读位置，不能作为互不信任的用户之间的安全边界。请勿转发到公网或写入密钥。
-- 自定义房间需选用不存在的目录或专属空目录。请勿选用项目源码目录。删除时会先停止服务，再将**整个数据目录**移入 Windows 回收站。主房间、上级目录、系统目录、目录联接及未识别的房间受保护。不要在房间目录中混放其他数据。
+- 自定义房间需选用不存在的目录或专属空目录。请勿选用项目源码目录。删除时会先停止服务，再将**整个数据目录**移入 Windows 回收站。`main` 也可以移除。上级目录、系统目录、目录联接及未识别的目录仍受保护。不要在房间目录中混放其他数据。
 - 聊天源为可选的文件快照功能。超过 32 MiB 的源文件会跳过并记入日志。旧消息不会自动导入消息流。请只选取需要归档的文件，归档副本随房间保留。
 - 看板默认显示最近 80 条消息。任务、决策和成员列表各返回最多 200 条记录，统计值覆盖整个房间。
 - 备份时先停止服务，再复制整个房间目录。移动程序后重新启动房间，未手工修改的启动器会更新。MCP 请重新从管理器复制当前路径。
-- 当前仓库的 Swift 客户端依赖外部 `room` / `roomd`。Windows 版独立实现上述行为，不会自动迁移或原地升级旧版数据库。请使用新的空房间，保留原始数据备份。
+- 当前仓库的 Swift 客户端依赖外部 `room` / `roomd`。Windows 版独立实现上述行为，不读取上游 macOS 版的数据库。请使用新的空房间，保留原始数据备份。
 
 若启动失败，检查 `room.exe` 是否和管理器同目录，再查看该房间的 `roomd.log`。若主房间已有无法识别的文件，可以直接新建不同名称的房间。移动到回收站失败时请先处理文件占用，程序不会改为直接清空目录。
 

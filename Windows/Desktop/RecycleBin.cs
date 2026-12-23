@@ -93,7 +93,8 @@ namespace AgentRoom
             {
                 try
                 {
-                    Paths.Validate(path, false);
+                    Paths.Validate(path, Paths.Same(path, Paths.Main));
+                    if (!Catalog.Load(path).Ready) throw new IOException("没有可移除的房间数据。");
                     var drive = new DriveInfo(Path.GetPathRoot(path));
                     if (drive.DriveType != DriveType.Fixed) throw new IOException("请在资源管理器中处理非固定磁盘上的房间。");
                     Guid iid = typeof(IShellItem).GUID;

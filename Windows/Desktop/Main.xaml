@@ -218,10 +218,6 @@
                         <TextBlock Text="移到回收站"/>
                     </StackPanel>
                 </Button>
-                <StackPanel x:Name="Protected" DockPanel.Dock="Right" Orientation="Horizontal" Margin="0,6">
-                    <TextBlock Style="{StaticResource Glyph}" Foreground="{StaticResource Muted}" Text="&#xE72E;" Margin="0,0,7,0" FontSize="13"/>
-                    <TextBlock Style="{StaticResource Subtle}" FontSize="12" Text="主房间受保护"/>
-                </StackPanel>
                 <TextBlock x:Name="LastRefresh" Style="{StaticResource Subtle}" FontSize="12"/>
             </DockPanel>
         </Grid>
