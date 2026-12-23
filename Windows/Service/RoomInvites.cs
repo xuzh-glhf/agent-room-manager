@@ -143,18 +143,24 @@ namespace AgentRoom
             if (mode == "new" && target.Length > 0) throw new ArgumentException("新建智能体不能指定已有对话。");
             if (link == null) return new Map { { "manual", true }, { "prompt", JoinPrompt(member.Name, note) +
                 "如同意加入且模型及强度一致，当前仅运行 read --peek 命令完成登记，不发消息、不启动等待。" } };
+            CheckInvitation(client, mode, member.Name, target, review);
+            return Enqueue("invite", 0, client, mode, member.Name, target, note, 0, review);
+        }
+
+        void CheckInvitation(string client, string mode, string profile, string target, string review)
+        {
+            bool newGemini = client == "antigravity" && mode == "new";
             if (client == "antigravity" && !link.HasDelegate)
                 throw new InvalidOperationException("房间尚未绑定 Antigravity RoomAdmin。");
             if (newGemini && review == "auto" && online && !supportsAuto && !ListenerNeedsUpdate)
                 throw new InvalidOperationException("当前监听器不支持 Auto。请在管理对话的托管终端重新连接，或选择沿用项目设置。");
             if (target.Length > 0 && (Paths.Same(target, link.thread) || Paths.Same(target, link.ag_thread)))
                 throw new ArgumentException("专用管理对话不能作为普通成员邀请。");
-            if (mode == "new" && db.One("SELECT name FROM agents WHERE name=?", names.Login(member.Name)) != null)
+            if (mode == "new" && db.One("SELECT name FROM agents WHERE name=? AND removed_at IS NULL", names.Login(profile)) != null)
                 throw new InvalidOperationException("已有同名成员。请换一个模型或强度，或邀请已有智能体。");
             if (db.One(@"SELECT id FROM room_jobs WHERE ended=0 AND category='invite' AND
-                (profile=? OR (target<>'' AND target=?))", member.Name, target) != null)
+                (profile=? OR (target<>'' AND target=?))", profile, target) != null)
                 throw new InvalidOperationException("相同成员或对话的邀请正在处理。");
-            return Enqueue("invite", 0, client, mode, member.Name, target, note, false, review);
         }
 
         void InviteCodex(CodexLink pinned, Map job)
@@ -181,7 +187,7 @@ namespace AgentRoom
         void AcceptMember(Map job, string token, string thread)
         {
             Atomic(() => {
-                string login = Identify(new Map { { "agent", job.Text("profile") }, { "token", token } }, false);
+                string login = Identify(new Map { { "agent", job.Text("profile") }, { "token", token } }, false, true);
                 db.Query("DELETE FROM room_channels WHERE target=?", thread);
                 db.Query("INSERT OR REPLACE INTO room_channels(reader,client,fingerprint,target) VALUES(?,?,?,?)",
                     login, job.Text("client"), ChannelDigest(login, job.Text("client"), thread), thread);

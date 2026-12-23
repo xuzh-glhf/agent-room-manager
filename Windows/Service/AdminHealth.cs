@@ -9,7 +9,9 @@ namespace AgentRoom
     {
         const int ListenerLifetime = 16000;
         const int CodexLifetime = 30000;
-        static readonly Version Installed = new Version(Shared.Version);
+        // Only changes to the listener protocol require a new managed
+        // terminal and a paid handoff via both admins.
+        static readonly Version MinimumListenerVersion = new Version(1, 5, 0);
         Version listenerRelease;
         string listenerVersion = "", listenerInstance = "";
         long listenerSince;
@@ -19,7 +21,7 @@ namespace AgentRoom
 
         bool ListenerNeedsUpdate
         {
-            get { return online && (listenerRelease == null || listenerRelease < Installed); }
+            get { return online && (listenerRelease == null || listenerRelease < MinimumListenerVersion); }
         }
 
         void ResetAdminHealth()

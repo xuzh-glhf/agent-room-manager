@@ -194,7 +194,7 @@ namespace AgentRoom
                 case "test":
                     return header + "联通验证。请用 decision=report 确认，不创建或邀请成员，不修改任务或决策。";
                 case "invite":
-                    return header + "请判断这一项 Antigravity 邀请。确认后用 decision=approve 授权房间按表单锁定的目标发送邀请。" +
+                    return header + "请判断这一项 Antigravity 邀请。确认后用 decision=approve 授权房间按用户在聊天室或表单锁定的目标发送邀请。" +
                         "数据区\n" + Shared.Json(new { mode = job.Text("mode"), profile = job.Text("profile"), review = job.Text("review"),
                             role = job.Text("note"), target = job.Text("target") });
                 default:

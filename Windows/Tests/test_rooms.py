@@ -374,7 +374,7 @@ class RoomTests(AdminTests, unittest.TestCase):
         state = json.loads(request('/api', {'op': 'board'}, **auth)[1])
         self.assertEqual(state['messages'][-1]['body'], 'CLI to board')
         self.assertEqual({a['name'] for a in state['agents']}, {'web', FIRST})
-        self.assertEqual(len(self.call(room, 'search', '网页用户')['messages']), 1)
+        self.assertEqual(len(self.call(room, 'search', '用户')['messages']), 1)
         self.assertEqual(len(self.call(room, 'search', 'GPT-6.3 Astra')['messages']), 1)
         self.assertNotIn('token', str(state))
         revision = state['revision']

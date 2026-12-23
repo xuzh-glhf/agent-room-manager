@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace AgentRoom
@@ -42,7 +43,7 @@ namespace AgentRoom
                 db.Query(@"INSERT OR IGNORE INTO room_receipts
                     SELECT j.source, CASE e.client WHEN 'codex' THEN 'RoomAdmin' ELSE 'AntigravityRoomAdmin' END, e.created_at
                     FROM room_mcp_events e JOIN room_jobs j ON j.id=e.job_id
-                    WHERE j.source>0 AND e.tool='room_admin_inbox'");
+                    WHERE j.source>0 AND j.category IN ('mention','members') AND e.tool='room_admin_inbox'");
         }
 
         void MarkRead(int id, string name)
@@ -79,6 +80,42 @@ namespace AgentRoom
                 WHERE id=(SELECT reply_to FROM messages WHERE id=?)", id);
         }
 
+        // Null means a public message. An empty set means there is nobody
+        // whose acknowledgement should appear (e.g. an admin answering a user).
+        HashSet<string> ReceiptTargets(Map row, List<string> read)
+        {
+            var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string author = row.Text("agent");
+            if (author == CodexLink.Admin || author == "AntigravityRoomAdmin") return targets;
+            if (row.Text("roster").Length > 0)
+            {
+                foreach (string login in row.Text("roster").Split(',')) targets.Add(names.Display(login));
+                return targets;
+            }
+            var mentions = MemberId.Mention.Matches(row.Text("body")).Cast<Match>()
+                .Select(m => m.Groups[1].Value).ToList();
+            if (author == "web" && mentions.Any(m => Paths.Same(m, CodexLink.Admin)))
+            {
+                // A member named in a management instruction is not an addressee.
+                targets.Add(CodexLink.Admin);
+                if (row.Number("delegated") != 0 || read.Contains("AntigravityRoomAdmin"))
+                    targets.Add("AntigravityRoomAdmin");
+                return targets;
+            }
+            if (mentions.Any(MemberId.Broadcast)) return null;
+            string parent = row.Text("reply_author");
+            if (mentions.Count == 0 && parent == "") return null;
+            if (parent.Length > 0 && mentions.Count == 0) mentions.Add(parent);
+            foreach (string name in mentions)
+            {
+                string login = names.Login(name);
+                if (!Paths.Same(login, author) && !Paths.Same(login, "web") &&
+                    !Paths.Same(login, CodexLink.Admin) && !Paths.Same(login, "AntigravityRoomAdmin"))
+                    targets.Add(names.Display(login));
+            }
+            return targets;
+        }
+
         // Include any visible search hits and older messages in the same board
         // refresh. No N+1 queries and no cursor-based inference.
         void AddReceipts(List<Map> messages, Map request, Map result)
@@ -96,18 +133,34 @@ namespace AgentRoom
                 }
             }
             var readers = new Map();
+            var recipients = new Map();
             if (ids.Count > 0)
             {
-                var query = "SELECT message_id,reader FROM room_receipts WHERE message_id IN (" +
-                    string.Join(",", Enumerable.Repeat("?", ids.Count)) + ") ORDER BY read_at,reader";
-                foreach (var row in db.Query(query, ids.Cast<object>().ToArray()))
+                string parameters = "(" + string.Join(",", Enumerable.Repeat("?", ids.Count)) + ")";
+                object[] values = ids.Cast<object>().ToArray();
+                var query = "SELECT message_id,reader FROM room_receipts WHERE message_id IN " + parameters + " ORDER BY read_at,reader";
+                foreach (var row in db.Query(query, values))
                 {
                     string key = row.Text("message_id");
                     if (!readers.ContainsKey(key)) readers[key] = new List<string>();
                     ((List<string>)readers[key]).Add(names.Display(row.Text("reader")));
                 }
+                foreach (var row in db.Query(@"SELECT m.id,m.agent,m.body,p.agent AS reply_author,
+                    (SELECT note FROM room_jobs j WHERE j.source=m.id AND j.category='discussion' LIMIT 1) AS roster,
+                    EXISTS(SELECT 1 FROM room_jobs j WHERE j.source=m.id AND j.category='mention'
+                        AND j.ended=0 AND j.stage IN ('forwarded','ag_wait','ag_read')) AS delegated
+                    FROM messages m LEFT JOIN messages p ON p.id=m.reply_to WHERE m.id IN " + parameters, values))
+                {
+                    string key = row.Text("id");
+                    var read = readers.ContainsKey(key) ? (List<string>)readers[key] : new List<string>();
+                    var targets = ReceiptTargets(row, read);
+                    if (targets == null) continue;
+                    recipients[key] = targets.ToArray();
+                    readers[key] = read.Where(targets.Contains).ToList();
+                }
             }
             result["read_by"] = readers;
+            result["receipt_to"] = recipients;
         }
 
         static bool ValidActivity(string activity)
@@ -232,7 +285,7 @@ namespace AgentRoom
             {
                 int id = job.Number("id");
                 string stage = job.Text("stage");
-                if (stage == "queued") continue;
+                if (stage == "queued" || stage == "talk_queued" || stage == "codex_ready") continue;
                 bool discussion = job.Text("category") == "discussion";
                 bool target = discussion || stage == "accepting" || stage == "inviting";
                 bool ag = discussion ? job.Text("client") == "antigravity" :

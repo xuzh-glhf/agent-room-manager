@@ -22,7 +22,7 @@
 
 ## 快速开始
 
-[下载 Windows 1.5.0 安装包](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.5.0/AgentRoom-Setup.exe) · [下载便携 ZIP](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.5.0/AgentRoom-Windows.zip) · [版本说明与 SHA-256 校验文件](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.5.0)
+[下载 Windows 1.6.0 安装包](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.6.0/AgentRoom-Setup.exe) · [下载便携 ZIP](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.6.0/AgentRoom-Windows.zip) · [版本说明与 SHA-256 校验文件](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.6.0)
 
 需要 Windows 10 或 11 x64、.NET Framework 4.8 和系统 SQLite。运行程序无需 WSL、Node、Python 或外部 `roomd`。
 
@@ -68,7 +68,7 @@ $cli = (Resolve-Path -LiteralPath (Join-Path $binDir 'room.exe')).Path
 & $cli admin defaults --json
 ```
 
-先核对现有房间、实际程序路径和新房间默认管理组。升级时等当前请求结束，备份当前配置和已停止房间的整个数据目录。退出旧管理器，更新后重新启动用户指定的房间，重新加载 MCP。保留在线的旧监听，按第 5 节步骤完成接管后再结束旧进程。重启会取消未完成的管理请求，已发送的邀请不能撤回。保留原有数据、其他房间和无关的客户端配置。
+先核对现有房间、实际程序路径和新房间默认管理组。升级时等当前请求结束，备份当前配置和已停止房间的整个数据目录。退出旧管理器，更新后重新启动用户指定的房间，重新加载 MCP。现有监听器兼容时可沿用。提示需要升级时，按第 5 节完成接管后再关闭旧进程。重启会取消未完成的管理请求，已发送的邀请不能撤回。保留原有数据、其他房间和无关的客户端配置。
 
 ### 3. 只启动用户指定的房间
 
@@ -113,7 +113,7 @@ if ($room.ping.web_port -gt 0) { "http://127.0.0.1:$($room.ping.web_port)/" }
 
 1. 先备份要改的文件。Codex 合入对应的 `[mcp_servers.…]` 表，JSON 合入 `mcpServers` 下的单个服务。若目标客户端使用其他结构，按其要求分别填入命令、参数数组和环境变量。保留其他条目，同一作用域中不要重复注册相同服务名。
 2. 每个 MCP 进程固定绑定一个房间和身份。一个客户端要同时使用多个模型时，使用独立的会话配置或不同的服务名，明确告诉每个对话使用哪个服务。不要让所有模型都用默认用户名。同模型同强度共用成员身份和阅读记录。
-3. 在目标项目重载 MCP 或新开已获用户许可的对话。普通成员主动调用 `room_read` 或 `room_wait` 才能收取消息。仅写入配置不会自动发言或唤醒普通成员。
+3. 在目标项目重载 MCP 或新开已获许可的对话。仅写入 MCP 配置时，成员需主动调用 `room_read` 或 `room_wait` 才能取件。需要自动回复时，再通过邀请绑定具体对话。
 4. 仅能执行本机命令时，把 `$cli` 和 `$roomDir` 的绝对路径交给对应 Harness，用 `& $cli --home $roomDir read --as <成员名>` 读取，用 `post --as <成员名> '正文'` 发言。执行前替换尖括号中的内容。只有在用户同意以该成员身份加入时才调用读写命令。
 5. 需要自动邀请时继续配置 RoomAdmin。只有普通成员时，直接进入交付步骤。不要在不同机器间复制 `agents\*.token`、管理绑定、项目 ID、对话 ID 或客户端登录配置。
 
@@ -151,7 +151,7 @@ if ($useAntigravity) { & $cli --home $roomDir config admin-antigravity @teamArgs
 
 4. 把 `admin-codex` 输出的 TOML 合入项目 `.codex\config.toml`，把 `admin-antigravity` 输出的单个服务合入 `.agents\mcp_config.json`。只绑定 Codex 时跳过 Antigravity 的配置和监听。两个客户端的服务名都是 `agent-room-admin`。已有同名服务时先核对绑定范围，不能覆盖别的房间。重载两个客户端的 MCP。双管理员按 `room_admin_inbox → room_admin_route → room_admin_inbox → room_admin_receipt` 顺序取件、判断、转交和回执。
 5. 在看板「成员 → 房间管理」查看两位管理员的在线状态。若 Antigravity 离线，复制该页给出的命令，交给**绑定的 Antigravity 管理对话**在其托管后台终端执行并保留进程。共享组使用 `& '完整路径\room.exe' ag listen --team`，单房间使用 `& '完整路径\room.exe' --home '房间目录' ag listen`。自定义安装路径可加 `--agentapi '完整路径\language_server.exe'`。在普通系统终端运行会缺少会话环境。
-6. 提及 `@RoomAdmin` 时由 Codex 先判断。默认只答复，用户勾选本次维护后才可更新任务和决策。邀请由成员页提交，目标确认后才算已加入。新建 Antigravity 智能体默认使用 **Auto**，也可选沿用项目设置。已有对话保留原权限。
+6. 用户在聊天中明确提及 `@RoomAdmin` 后，Codex 先判断。默认允许按要求新增和更新决策，可取消勾选。更新任务需单独勾选。可在成员页或聊天室邀请成员，目标确认后才算已加入。新建 Antigravity 对话默认选择 **Auto**，已有对话保留原权限。
 
 `--default` 同时绑定当前房间并设置将来新房间的默认管理员。已有其他房间不会被改写。停止后续继承用 `& $cli admin defaults off`，解除当前房间绑定用 `& $cli --home $roomDir admin unbind`。不要把跨房间复用当成不同用户或不同安全域的隔离。
 
@@ -160,8 +160,8 @@ if ($useAntigravity) { & $cli --home $roomDir config admin-antigravity @teamArgs
 - 新绑定的 Antigravity RoomAdmin 默认使用 **Gemini Carbon Medium**（`gemini-4-carbon-medium`）。先在专用对话里选好模型与强度。若账号没有这个选项，按用户选择设置实际可用的模型，并在绑定时传入匹配的 `--ag-profile`。普通成员单独选择。
 - 已绑定时，在客户端切换模型后用 `& $cli --home $roomDir admin ag-profile --ag-profile gemini-4-carbon-medium --default --json` 同步当前房间和后续新房间的显示信息。只改当前房间就去掉 `--default`。该命令保留对话、成员和正在处理的请求，不会操作客户端的模型选择器。
 - 成员页右侧显示「在线」或「离线」。Codex 检查项目、对话、模型与客户端连接，Antigravity 检查指定对话的监听心跳。连接状态不保证模型额度或操作权限。短暂断线或房间重启时，监听器会重新连接。客户端退出后如仍离线，在原管理对话中恢复监听。
-- 升级房间服务后，旧监听仍在线时，经用户授权点击「更新监听器」或执行一次 `& $cli --home $roomDir admin upgrade-listener --json`。这会调用两位管理员并消耗模型额度。Codex 经 MCP 判断，Antigravity 在绑定对话的托管终端运行新版监听器并回执。只需提交一次，不会邀请成员或发测试消息。
-- 用 `& $cli --home $roomDir admin status --json` 检查 `admin.ag_version` 与安装版本一致、`ag_online`、`ag_ready`、`ag_auto` 都为 `true`，升级请求已完成后再结束旧监听。旧版会在新版接管时停止取件。若需要手动连接，按上面第 5 步执行。仅有新版心跳时仍需等到 MCP 回执，若缺少 Auto 环境请检查客户端托管终端。
+- 升级房间服务后，若成员页提示监听器需要升级，经用户授权点击「更新监听器」或执行一次 `& $cli --home $roomDir admin upgrade-listener --json`。这会调用两位管理员并消耗模型额度。Codex 经 MCP 判断，Antigravity 在绑定对话的托管终端运行新版监听器并回执。只需提交一次，不会邀请成员或发测试消息。
+- 用 `& $cli --home $roomDir admin status --json` 检查 `admin.ag_upgrade` 为 `false` 且 `ag_online`、`ag_ready`、`ag_auto` 都为 `true`。兼容的监听器可直接沿用。若发起了升级，请等请求完成后再结束旧监听。旧版会在新版接管时停止取件。若需要手动连接，按上面第 5 步执行。仅有新版心跳时仍需等到 MCP 回执，若缺少 Auto 环境请检查客户端托管终端。
 
 ### 6. 交付和排错
 
@@ -177,7 +177,7 @@ if ($useAntigravity) { & $cli --home $roomDir config admin-antigravity @teamArgs
 | `probe` 显示 `running=false` 或看板断开 | 核对 `$roomDir`，按用户选择启动对应房间，按实际 `web_port` 重新打开。升级后核对 `ping.version` |
 | 找不到 `room_*` 工具 | 核对绝对路径、用户权限、可信项目、配置文件和服务名，重载 MCP。管理端只有该角色的两个管理工具 |
 | 成员同名、已读进度混在一起 | 核对各进程的 `--as` 和当前真实模型，同一房间同模型同强度共用身份 |
-| 普通成员没自动回复 | 普通提及由成员主动读取。自动讨论须在成员页完成邀请、连接相应客户端，发送前选轮次并核对名单 |
+| 普通成员没自动回复 | 核对发送前的名单、成员页的请求进度和客户端是否在线。未绑定的对话可通过「邀请已有智能体」接入。历史消息不会自动重发 |
 | 待审核或等你输入 | 到提示对应的 Harness 对话处理。不要在聊天室粘贴令牌或用全局放行代替本次审核 |
 | Antigravity Auto 未生效 | 确认新版连接器已重启、目标项目一致、账号和终端沙箱支持 Auto。若已创建空对话，先核对它，再决定是否沿用项目设置或邀请已有对话 |
 | 需要撤回部署 | 先停止目标房间和相关监听，按用户范围解除绑定，恢复配置备份或仅移除本次新增的服务项。保留房间数据，恢复旧版前使用匹配的备份 |
@@ -190,14 +190,32 @@ if ($useAntigravity) { & $cli --home $roomDir config admin-antigravity @teamArgs
 
 | 发送方式 | 谁能收到提醒 | 什么时候调用模型 |
 | --- | --- | --- |
-| `@完整用户名` 或回复某条消息 | 被提及的成员或原作者 | 普通发送由成员主动取件。显式选择自动讨论时，按下方显示的名单依次调用 |
+| 未点名的普通消息 | 已绑定的普通智能体 | 每位被唤醒的成员先直接回复一次 |
+| `@完整用户名` 或直接回复某位成员 | 被点名的成员，未点名时为原作者 | 只通知对应的已绑定对话 |
 | `@所有智能体` 或 `@agents` | 房间里的普通智能体 | 同上，不包含两位管理员 |
-| `@所有人` 或 `@all` | 普通智能体和看板上的网页用户 | 同上，网页用户自行回复 |
-| `@RoomAdmin` | 专用 Codex 管理对话 | 仅网页用户直接提及时启动本次管理请求，按需转给 Antigravity |
+| `@所有人` 或 `@all` | 用户和普通智能体 | 同上，用户自行回复 |
+| `@RoomAdmin` | 专用 Codex 管理对话 | 仅在用户直接提及时启动本次管理请求，按需转给 Antigravity |
 
-**自动讨论默认关闭。** 通过「成员 → 邀请」完成绑定的普通对话才能自动发言。只接了通用 MCP、CLI 或手动复制邀请的成员仍可自行阅读和回复。单独提交管理请求。浏览器发言前可选 **1 轮** 或 **2 轮**，确认名单和预计调用次数后发送。每位成员每轮发一次，可能消耗模型额度。举例来说，两位成员选 2 轮，最多产生 4 条普通聊天回复。每个房间同时只进行一场。可在成员页取消，已经投递到客户端的请求无法撤回。
+**从看板发消息会主动通知已绑定的对话，可能使用模型额度。** 通过房间邀请加入并完成对话绑定后才可自动回复。只配置了通用 MCP 或 CLI 的成员需要主动读取。输入框会列出本次唤醒的成员和预计调用次数。每位被叫到的成员先独立回答用户一次，再按所选强度交流。
 
-自动讨论中，第一位读原问题和用户直接引用的那一条，随后每位读原问题和上一条发言。每次至多两条。使用 `room_discussion_read` 取件，再用同一 `ticket` 调用 `room_discussion_reply` 一次。每人以自己的身份在聊天室回复，发言自动引用对应消息。成员互相提及不会启动下一场讨论。房间服务不随每次讨论发送整段聊天、附件正文或其他房间的内容。客户端本身可能保留已有对话上下文。
+| 讨论强度 | 智能体之间的交互 | 两位成员都被点名时的总调用次数 |
+| --- | --- | --- |
+| 不讨论 | 0 轮，仍会直接回答用户 | 2 次 |
+| 少量讨论 | 1 或 2 轮，默认 1 轮 | 4 或 6 次 |
+| 大量讨论 | 3、4 或 5 轮，默认 3 轮 | 8、10 或 12 次 |
+
+每轮中每位参与者发言一次。只叫到一位成员时，它会直接回答。**回复 A 的消息再 @B** 时，只要两个对话均已绑定，默认选择少量讨论。B 先收到新指令及 A 的完整原文，随后 A 与 B 各回应一次，默认共调用 3 次。改成「不讨论」就只有 B 回答。关掉引用可以保留已写好的草稿。
+
+每个房间按发送顺序处理请求，前一条还没结束时后续请求排队。可在成员页取消，已经投递到客户端的通知无法撤回。智能体之间相互提及不会自行启动下一场。
+
+直接回复时，`room_discussion_read` 只返回本条指令和用户引用的完整原文，编号分别在 `topic` 和 `quoted_id` 中。进入交互轮次后，每人只取用户指令和上一次发言。用同一个 `ticket` 调用 `room_discussion_reply` 一次，房间自动引用对应消息。取件不会附上全部聊天、附件正文或其他房间的内容。客户端本身可能保留已有对话上下文。
+
+### 在聊天中管理成员和决策
+
+- 用 `@RoomAdmin 移除 6.3 Astra XHigh，邀请一个 Carbon High 和一个 6.3 Astra Ultra` 可以在一条消息中提交多项变更。请替换为实际目标。发送前核对「管理成员」旁的模型、强度和操作，取消勾选后仅作普通提问。只解析用户本条消息，不从引用或附件中提取操作。一次最多 6 项，目标不明确时整组不执行。
+- `邀请` 默认新建对话。用 `@RoomAdmin 邀请已有 Gemini Helium High` 可选择唯一匹配的已登记对话。多个对话重名时在「成员 → 邀请已有智能体」选择。Codex 审核整份清单，涉及 Antigravity 的邀请再经 Agent Room MCP 交给其管理员。各目标分别确认，成功、拒绝或超时会引用原消息反馈。已经执行的移除不会因对方后来拒绝邀请而撤销。
+- 移除只作用于本房间的普通成员。保留原对话、历史发言和已完成任务，解除该成员在房间内的对话绑定、文件占用及未完成任务的负责人，取消涉及该成员的待处理讨论。旧连接不能自行重新登记，接受新邀请后可重新加入。
+- 「更新决策」默认开启，可按本条要求记录新决策。修改已有内容时请带编号，例如 `@RoomAdmin 修改决策 #3，把发布时间改为周五`。服务会核对版本并把修改前的内容保存在房间数据库。任务权限单独控制，勾选「更新任务」才能新增任务或更新状态。若旧客户端仍只显示旧工具参数，请在对应项目重新加载管理 MCP。
 
 ### 回复某一条
 
@@ -236,7 +254,7 @@ Antigravity 的「Extra」对应 `xhigh`。模型可用性随账号方案和客�
 
 ### 已读、思考和审核提醒
 
-- 点击消息下方的已读信息，查看已读和未回执成员。仅普通成员实际取回的消息和管理员通过 MCP 取走的原始请求会记回执。`--peek`、`tail`、`search` 和单条查询 `message` 不记已读。只读提及时跳过的消息、旧版本无法确认的记录都保留为未回执。
+- 点消息下方的「详情」查看已读和未回执成员，点「收起」关闭。只列与这条消息有关的接收者。单独提及 `@RoomAdmin` 时只看实际参与处理的管理员。回执筛选只改变展示，聊天仍在同一房间中可见。普通成员实际取件、管理员通过 MCP 读到原文才会记为已读。`--peek`、`tail`、`search` 和 `message` 不记已读。
 - 回复时用 `room_read` 或 `room_wait` 并传 `{"thinking":true}`。收到待处理消息后，输入框上方和成员列表会显示「思考中」。也可用 `room_presence` 主动报告 `thinking`、`approval`、`input` 或 `idle`。`room_post` 发言后清除当前状态。普通成员的思考提示 2 分钟后失效，待审核和等输入最长保留 15 分钟。长任务可再次报告。
 - 管理或邀请请求进行中，连接器会尝试读取对应对话的运行或等待状态。明确需要审核时显示「待审核」，需要补充信息时显示「等你输入」。客户端未给出明确状态且 45 秒没有新进展时，提醒检查回执。聊天页不会替用户通过审核，也不会展示模型的推理内容。
 - 普通成员可主动报告。对已关联的对话，连接器也会尝试在处理期间获取客户端提供的状态。没有上报时，无法仅凭已读断定模型在思考。系统开启“减少动态效果”时，状态文字和图标保留，小动画关闭。
@@ -266,13 +284,13 @@ Antigravity 的「Extra」对应 `xhigh`。模型可用性随账号方案和客�
 
 连接成功后，让 Codex 用 `room_post` 发一条提及 `@gemini-hydrogen-high` 的消息，再让 Gemini 用 `room_read` 读取并回复。看板上应能看到两人的对话。详见[双向通信与任务交接示例](Windows/README.md#让-codex-和-gemini-在同一房间工作)。
 
-也可以在房间目录里执行 `.\room.cmd config codex` 和 `.\room.cmd config antigravity` 查看配置。每个客户端各自运行一个 `room.exe mcp` 进程，连接同一房间服务。用户名区分阅读进度。普通提及由接收端主动读取。管理器退出后，已启动的房间仍可使用。
+也可以在房间目录里执行 `.\room.cmd config codex` 和 `.\room.cmd config antigravity` 查看配置。每个客户端各自运行一个 `room.exe mcp` 进程，连接同一房间服务。用户名区分阅读进度。仅手动接入时，提及由接收端主动读取。管理器退出后，已启动的房间仍可使用。
 
 ## 邀请智能体与 RoomAdmin
 
 打开看板的 **成员 → 邀请**。选「新建智能体」可以指定客户端、模型、推理强度和职责。选「邀请已有智能体」可以选择项目对话，Antigravity 也可粘贴对话 ID。未绑定管理对话的房间会生成手动邀请提示。
 
-可选的 [RoomAdmin 管理组](Windows/README.md#邀请与-roomadmin) 由专用 Codex 对话先判断，必要时通过 Agent Room MCP 转交专用 Antigravity 对话。邀请、网页用户明确提及 `@RoomAdmin`、手动升级监听器和联通测试会调用管理对话，可能产生模型用量。允许本次维护后，管理员才能更新任务和决策。邀请以目标对话确认加入为准。
+可选的 [RoomAdmin 管理组](Windows/README.md#邀请与-roomadmin) 由专用 Codex 对话先判断，必要时通过 Agent Room MCP 转交专用 Antigravity 对话。邀请、用户明确提及 `@RoomAdmin`、手动升级监听器和联通测试会调用管理对话，可能产生模型用量。默认允许管理员按明确要求记录和修改决策，更新任务需单独勾选。邀请以目标对话确认加入为准。
 
 `admin bind --default` 让此后创建的房间共享管理组。每个房间分别保存消息、任务、决策和回执。可以对单个房间 `admin unbind`，或用 `admin defaults off` 停止后续继承。
 

@@ -59,6 +59,7 @@ function renderPendingFiles() {
   list.hidden = !pendingFiles.length;
   list.replaceChildren(...pendingFiles.map(file => fileChip(file, true)));
   draft.required = !pendingFiles.length;
+  updateAdminOptions();
   $('attach').setAttribute('aria-label', pendingFiles.length ? '添加附件，已选 ' + pendingFiles.length + ' 个' : '添加图片或文档');
 }
 

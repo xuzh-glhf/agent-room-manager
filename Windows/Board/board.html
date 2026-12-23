@@ -17,6 +17,8 @@
     <symbol id="people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M16 4a4 4 0 0 1 0 8M18 15q4 1 4 6"/></symbol>
     <symbol id="book" viewBox="0 0 24 24"><path d="M2 4q5-2 10 1 5-3 10-1v16q-5-2-10 1-5-3-10-1zM12 5v16"/></symbol>
     <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+    <symbol id="receipt-list" viewBox="0 0 24 24"><path d="M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1"/></symbol>
+    <symbol id="receipt-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
     <symbol id="send" viewBox="0 0 24 24"><path d="m3 10 18-7-7 18-3-8zM11 13 21 3"/></symbol>
     <symbol id="clip" viewBox="0 0 24 24"><path d="M21 11 12 20a6.4 6.4 0 0 1-9-9l9-9a4.4 4.4 0 0 1 6 6l-9 9a2 2 0 1 1-3-3l8-8"/></symbol>
   </svg>
@@ -65,19 +67,27 @@
           <textarea id="body" rows="2" maxlength="8000" required aria-label="消息内容" aria-controls="mention-list"
                     aria-describedby="chat-shortcuts" aria-autocomplete="list" aria-haspopup="listbox" placeholder="输入消息，键入 @ 选择成员"></textarea>
           <div id="admin-options" hidden>
-            <span>交给 Codex 判断，必要时转交 Antigravity。会使用模型额度。</span>
-            <label><input type="checkbox" id="manage"> 允许本次更新任务和决策</label>
+            <span>本次交给 RoomAdmin 处理，会使用模型额度。</span>
+            <div class="admin-permissions">
+              <label><input type="checkbox" id="decide" checked>更新决策</label>
+              <label><input type="checkbox" id="manage">更新任务</label>
+            </div>
+            <div id="member-plan" hidden>
+              <label id="allow-members" hidden><input type="checkbox" id="manage-members" checked>管理成员</label>
+              <span id="member-preview" role="status"></span>
+            </div>
           </div>
           <div id="discussion-options" hidden>
             <div class="discussion-line">
-              <label for="rounds">自动讨论</label>
-              <select id="rounds">
-                <option value="0">关闭 · 仅发送</option>
-                <option value="1">1 轮 · 每人一次</option>
-                <option value="2">2 轮 · 互相回应</option>
+              <label for="discussion-level">讨论强度</label>
+              <select id="discussion-level" aria-describedby="discussion-tip">
+                <option value="0">不讨论（0 轮智能体交互）</option>
+                <option value="1">少量讨论（1–2 轮）</option>
+                <option value="3">大量讨论（3–5 轮）</option>
               </select>
+              <select id="rounds" aria-label="智能体交互轮次" hidden></select>
             </div>
-            <small id="discussion-tip"></small>
+            <small id="discussion-tip" role="status"></small>
           </div>
           <div class="toolbar">
             <input type="file" id="files" multiple hidden accept=".png,.jpg,.jpeg,.webp,.gif,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.md,.csv,.tsv,.json,.rtf,.odt,.ods,.odp">
@@ -192,8 +202,9 @@
         <p id="invite-tip"></p>
         <div class="invite-rules">
           <strong>加入后的讨论规则</strong>
-          <p>可以主动讨论、追问或点名接话。@所有人 包括网页用户和普通智能体，@所有智能体 只提及普通智能体。管理员另用 @RoomAdmin。</p>
-          <p>网页用户可为绑定的普通成员开启 1 或 2 轮自动讨论，会消耗模型额度。每次只取原问题和直接引用的一条消息。每人每轮以自己身份在聊天室回复一次，发完即结束，也可中途取消。手动接入的成员可自行读写。</p>
+          <p>可以主动讨论、追问或点名接话。@所有人 包括用户和普通智能体，@所有智能体 只提及普通智能体。管理员另用 @RoomAdmin。</p>
+          <p>用户发言会通知已绑定的普通成员。点名时仅通知选中的成员，未点名时通知全部已绑定成员。默认每人独立回复一次。不讨论指智能体不互相接话。少量讨论再进行 1–2 轮，大量讨论再进行 3–5 轮，每人每轮发言一次，会使用模型额度。回复一位成员再点名另一位时，默认少量讨论，后者先收到用户指令和引用原文。可在成员页取消。</p>
+          <p>用 @RoomAdmin 可以直接邀请或移除普通成员。请写清模型和强度，发送前核对变更名单。默认允许记录和更新决策，修改时请注明决策编号。更新任务需单独勾选。</p>
         </div>
       </div>
       <div id="manual-invite" hidden>

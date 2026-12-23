@@ -25,6 +25,8 @@ namespace AgentRoom
             db = new Database(room);
             try
             {
+                if (!db.Query("PRAGMA table_info(agents)").Any(c => c.Text("name") == "removed_at"))
+                    db.Query("ALTER TABLE agents ADD COLUMN removed_at INTEGER");
                 foreach (string target in names.Targets)
                     if (db.One("SELECT name FROM agents WHERE name = ?", target) != null)
                         throw new InvalidDataException("用户名已存在，不能将其他成员映射到 " + target + "。");
@@ -44,7 +46,7 @@ namespace AgentRoom
         void IndexMember(string login)
         {
             string handle = names.Display(login);
-            string title = "网页用户";
+            string title = "用户";
             if (handle != "web")
             {
                 try { title = MemberId.Parse(handle).Title; }
@@ -56,7 +58,7 @@ namespace AgentRoom
         Map Stats()
         {
             return db.One(@"SELECT (SELECT count(*) FROM messages) AS messages,
-                (SELECT count(*) FROM agents) AS agents, (SELECT count(*) FROM tasks) AS tasks,
+                (SELECT count(*) FROM agents WHERE removed_at IS NULL) AS agents, (SELECT count(*) FROM tasks) AS tasks,
                 (SELECT count(*) FROM tasks WHERE state <> 'done') AS active_tasks,
                 (SELECT count(*) FROM decisions) AS decisions,
                 (SELECT count(*) FROM claims WHERE released_at IS NULL) AS claims");
@@ -77,14 +79,14 @@ namespace AgentRoom
             return limit;
         }
 
-        string Identify(Map request, bool browser)
+        string Identify(Map request, bool browser, bool acceptedInvite = false)
         {
             string name = browser ? "web" : names.Login(Required(request, "agent", MemberId.MaxLength));
             Paths.CheckName(name, true);
             if (!browser && (Paths.Same(name, "web") || Paths.Same(name, CodexLink.Admin)))
                 throw new ArgumentException("这是房间专用用户名。");
             string hash = browser ? "web" : Shared.Digest(Required(request, "token", 128));
-            var found = db.One("SELECT name,token_hash,last_seen FROM agents WHERE name = ?", name);
+            var found = db.One("SELECT name,token_hash,last_seen,removed_at FROM agents WHERE name = ?", name);
             long now = Shared.Now;
             if (found == null)
             {
@@ -97,7 +99,14 @@ namespace AgentRoom
             {
                 if (found.Text("token_hash") != hash) throw new InvalidOperationException("成员令牌不匹配，请恢复原令牌或更换用户名。");
                 name = found.Text("name");
-                if (now - (long)found["last_seen"] > 15000)
+                if (found.Text("removed_at") != "")
+                {
+                    if (!acceptedInvite) throw new InvalidOperationException("你已被移出房间，请先重新接受邀请。");
+                    db.Query(@"UPDATE agents SET removed_at=NULL,created_at=?,last_seen=?,
+                        cursor=(SELECT COALESCE(max(id),0) FROM messages) WHERE name=?", now, now, name);
+                    revision++;
+                }
+                else if (now - (long)found["last_seen"] > 15000)
                 {
                     db.Query("UPDATE agents SET last_seen = ? WHERE name = ?", now, name);
                     revision++;
@@ -110,6 +119,7 @@ namespace AgentRoom
         {
             string op = request.Text("op");
             if (op == "invite.catalog" && browser) return InvitationCatalog();
+            if (op == "admin.plan" && browser) return PreviewMemberPlan(request);
             if (op == "ag.take" && !browser && request.Flag("wait")) delegateReady.WaitOne(4200);
             lock (sync)
             {
@@ -222,8 +232,9 @@ namespace AgentRoom
                                 if (!browser && op == "post") MemberActivity(agent, "idle");
                                 if (browser && op == "post")
                                 {
-                                    if (request.Number("rounds") != 0) StartDiscussion(item, request, result);
-                                    else RouteMention(item, request.Flag("manage"), result);
+                                    var selection = request.ContainsKey("speakers") ? request["speakers"] as System.Collections.IList : null;
+                                    if (request.Number("rounds") != 0 || (selection != null && selection.Count > 0)) StartDiscussion(item, request, result);
+                                    else RouteMention(item, request, result);
                                 }
                                 revision++;
                             }
@@ -262,11 +273,15 @@ namespace AgentRoom
         {
             var agents = db.Query(@"SELECT name,created_at,last_seen,cursor,
                 (SELECT max(message_id) FROM room_receipts r WHERE r.reader=a.name) AS last_read
-                FROM agents a ORDER BY last_seen DESC LIMIT 200");
+                FROM agents a WHERE a.removed_at IS NULL ORDER BY last_seen DESC LIMIT 200");
             foreach (var agent in agents) agent["activity"] = MemberState(agent.Text("name"));
             return agents;
         }
-        List<Map> Decisions() { return db.Query("SELECT * FROM decisions ORDER BY id DESC LIMIT 200"); }
+        List<Map> Decisions()
+        {
+            return db.Query(@"SELECT d.*, (SELECT max(e.edited_at) FROM room_decision_edits e WHERE e.decision_id=d.id) AS edited_at
+                FROM decisions d ORDER BY id DESC LIMIT 200");
+        }
         List<Map> Claims() { return db.Query("SELECT * FROM claims WHERE released_at IS NULL ORDER BY id DESC"); }
 
         void Read(Map req, string agent, Map result)
@@ -346,7 +361,7 @@ namespace AgentRoom
                     if (op == "task.claim")
                     {
                         if (task.Text("state") == "done") throw new InvalidOperationException("该任务已完成。");
-                        if (owner.Length > 0 && owner != agent) throw new InvalidOperationException("已由 " + names.Display(owner) + " 认领。");
+                        if (owner.Length > 0 && owner != agent) throw new InvalidOperationException("已由 " + (owner == "web" ? "用户" : names.Display(owner)) + " 认领。");
                         db.Query("UPDATE tasks SET owner = ?, state = 'doing', updated_at = ? WHERE id = ?", agent, now, id);
                     }
                     else
@@ -355,7 +370,7 @@ namespace AgentRoom
                         if (!States.Contains(state)) throw new ArgumentException("任务状态可选 todo、doing、blocked、done。");
                         if (owner.Length > 0 && owner != agent && task.Text("creator") != agent &&
                             agent != "web" && agent != CodexLink.Admin)
-                            throw new InvalidOperationException("任务由 " + names.Display(owner) + " 负责。");
+                            throw new InvalidOperationException("任务由 " + (owner == "web" ? "用户" : names.Display(owner)) + " 负责。");
                         db.Query("UPDATE tasks SET state = ?, updated_at = ? WHERE id = ?", state, now, id);
                     }
                     return db.One("SELECT * FROM tasks WHERE id = ?", id);

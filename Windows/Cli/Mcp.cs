@@ -59,7 +59,7 @@ namespace AgentRoom
                     case "route": properties[key] = new { type = "string", @enum = new[] { "local", "antigravity", "decline" } }; break;
                     case "decision": properties[key] = new { type = "string", @enum = new[] { "report", "approve", "decline" } }; break;
                     case "actions": properties[key] = new { type = "array", maxItems = 6, items = new { type = "object",
-                        properties = new { op = new { type = "string", @enum = new[] { "task.add", "task.update", "decision.add" } },
+                        properties = new { op = new { type = "string", @enum = new[] { "task.add", "task.update", "decision.add", "decision.update" } },
                             id = new { type = "integer" }, state = new { type = "string" }, title = new { type = "string" },
                             desc = new { type = "string" }, body = new { type = "string" } },
                         required = new[] { "op" }, additionalProperties = false } }; break;

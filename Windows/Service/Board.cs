@@ -14,7 +14,7 @@ namespace AgentRoom
     internal sealed class Board : IDisposable
     {
         static readonly string[] Allowed = { "board", "tail", "message", "search", "post", "task.add", "task.claim", "task.update", "decision.add",
-            "invite.catalog", "invite.add", "request.cancel", "admin.upgrade" };
+            "invite.catalog", "invite.add", "request.cancel", "admin.upgrade", "admin.plan" };
         readonly string session = Shared.Secret();
         readonly Action<string> log;
         readonly SemaphoreSlim slots = new SemaphoreSlim(32);

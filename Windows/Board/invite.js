@@ -50,12 +50,13 @@ function renderAdministration(snapshot) {
     node.tabIndex = -1;
     const heading = el('div', 'job-title');
     const labels = { done: '已完成', joined: '已加入', declined: '未接受', cancelled: '已取消', failed: '未完成',
-      queued: '排队中', reviewing: '待取件', review_read: '判断中', forwarded: '待转交',
+      queued: '排队中', codex_ready: '待邀请', reviewing: '待取件', review_read: '判断中', forwarded: '待转交',
       ag_wait: '已转交', ag_read: '已领取', approved: '已确认', inviting: '邀请中', accepting: '等候加入',
-      talk_ready: '待连接', talk_wait: '待取件', talk_read: '已读', ag_starting: '等待接管' };
+      talk_queued: '排队中', talk_ready: '待连接', talk_wait: '待取件', talk_read: '已读', ag_starting: '等待接管' };
     const subject = job.category === 'test' ? '双端联通测试' :
       job.category === 'connector' ? '更新 Antigravity 监听器' :
-      job.category === 'discussion' ? '自动讨论 · 消息 #' + job.source :
+      job.category === 'discussion' ? (job.mode === 'direct' ? '直接回复' : '自动讨论') + ' · 消息 #' + job.source :
+      job.category === 'members' ? '成员管理 · 消息 #' + job.source :
       job.category === 'mention' ? '提及 RoomAdmin · 消息 #' + job.source :
       (job.mode === 'new' ? '新建智能体' : '邀请已有智能体');
     const badge = el('span', 'badge', labels[job.stage] || job.stage);

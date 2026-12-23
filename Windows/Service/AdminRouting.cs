@@ -44,7 +44,7 @@ namespace AgentRoom
             if (tool == "admin.inbox")
             {
                 data["instructions"] = primary ? reviewText : DelegatePrompt(job);
-                if (job.Number("source") > 0)
+                if (job.Number("source") > 0 && (job.Text("category") == "mention" || job.Text("category") == "members"))
                 {
                     MarkRead(job.Number("source"), primary ? CodexLink.Admin : "AntigravityRoomAdmin");
                     foreach (var parent in DirectParent(job.Number("source")))
