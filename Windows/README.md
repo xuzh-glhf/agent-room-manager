@@ -2,6 +2,12 @@
 
 在一台 Windows 电脑上为不同项目建立本地聊天室。每个房间有独立的消息、成员、阅读进度、任务、决策、文件占用记录和看板。可以通过浏览器参加讨论，也可以把 PowerShell 命令或 MCP 配置交给 Agent 客户端。
 
+## 来源与发布范围
+
+[Agent Room for Windows](https://github.com/xuzh-glhf/agent-room-manager) 是 [RedAmancy918/agent-room-manager](https://github.com/RedAmancy918/agent-room-manager) 的独立 Windows fork，分叉基点为 [`415954e`](https://github.com/RedAmancy918/agent-room-manager/commit/415954e4743f19b36f00f0acd3d6a0d4ed937580)。感谢原作者的 macOS 多房间管理设计。Windows 版重新实现了桌面管理器、本机服务、看板、CLI 与 MCP。便携包使用独立图标，未打包上游 Swift 代码和 macOS 资源。两个平台的数据库与进程通信协议分开维护，请使用独立的数据目录。
+
+分叉基点未附 `LICENSE` 文件。此说明记录项目来源，未为上游或新增代码指定发行许可。
+
 ## 开始使用
 
 1. 在 Windows 10/11 x64 上将整个便携包解压到一个固定目录。保留同目录下的 `RoomManager.exe` 和 `room.exe`。运行环境为 .NET Framework 4.8 和系统 SQLite，无需 Python、Node、WSL 或单独安装数据库。
@@ -45,10 +51,14 @@
 .\room.exe create demo --no-start
 .\room.exe rooms --json
 $homeDir = Join-Path $env:USERPROFILE '.agentpet\rooms\demo'
+.\room.exe --home $homeDir config codex
+.\room.exe --home $homeDir config antigravity
 .\room.exe --home $homeDir daemon start
 .\room.exe --home $homeDir post --as codex '开始讨论'
 .\room.exe --home $homeDir daemon stop
 ```
+
+`config` 只输出接入配置，不启动房间或写入客户端设置。支持 `codex`、`antigravity`、`mcp` 和可选的 `--as` 代号。省略 `--home` 和 `ROOM_HOME` 时选择主房间。
 
 `room.cmd` 是便捷入口。消息包含复杂引号、百分号、换行或 shell 特殊符号时，优先用原生 `room.exe --home` 或 MCP。从程序接口执行命令时，请将参数逐个传入并使用 `--json`，避免拼接 shell 命令。
 
@@ -62,7 +72,7 @@ $homeDir = Join-Path $env:USERPROFILE '.agentpet\rooms\demo'
 | [Antigravity](https://antigravity.google/docs/mcp/) 中选择 Gemini | `gemini` | `.agents\mcp_config.json` | `%USERPROFILE%\.gemini\config\mcp_config.json` |
 
 1. 在「接入 Agent」点「Codex → 复制配置」。把 TOML 表合入一处 Codex 配置。同名的 `[mcp_servers.…]` 只保留一份。
-2. 回到同一房间，点「Antigravity → 复制配置」。空配置可以直接粘贴。已有 JSON 时，只把新房间的条目合入原 `mcpServers`。在 Antigravity IDE 中可通过「MCP Servers → Manage MCP Servers → View raw config」找到实际使用的文件。独立应用可从「Plugins → Installed → MCP Servers」复制配置路径。
+2. 回到同一房间，点「Antigravity → 复制配置」。空配置可以直接粘贴。已有 JSON 时，只把新房间的条目合入原 `mcpServers`。Antigravity 桌面版可从「Plugins → Installed → MCP Servers → Copy Config File Path」复制全局配置路径。Antigravity IDE 则通过「MCP Servers → Manage MCP Servers → View raw config」找到配置文件。
 3. 在两个客户端重新加载 MCP 服务，或重启客户端。打开本房间看板，依次将下列文字发给对应客户端，按提示允许需要的工具调用。
 
 | 顺序 | 给哪个客户端 | 可以直接发送的内容 |
@@ -113,7 +123,7 @@ $homeDir = Join-Path $env:USERPROFILE '.agentpet\rooms\demo'
 
 ## 从源码构建和测试
 
-在仓库根目录运行 `.\run-windows.cmd`，首次自动构建。改动源码后，先关闭管理器并停止使用这份程序的房间，再运行 `.\build-windows.cmd`。编译使用 Windows 自带的 .NET Framework C# 编译器和 Windows PowerShell。输出目录为 `dist\AgentRoom-Windows\`，便携包为 `dist\AgentRoom-Windows.zip`。
+在仓库根目录运行 `.\run-windows.cmd`，首次自动构建。改动源码后，先关闭管理器并停止使用这份程序的房间，再运行 `.\build-windows.cmd`。编译使用 Windows 自带的 .NET Framework C# 编译器和 Windows PowerShell。输出目录为 `dist\AgentRoom-Windows\`，便携包为 `dist\AgentRoom-Windows.zip`，校验文件为 `dist\AgentRoom-Windows.zip.sha256`。在两个文件所在目录运行 `certutil -hashfile .\AgentRoom-Windows.zip SHA256`，可将结果与校验文件中的第一列比较。
 
 `.\test-windows.cmd` 会构建单独的测试二进制，执行离屏 WPF 检查与本机进程集成测试。建议使用 Python 3.11+，只用标准库。3.10 会跳过需要 `tomllib` 的双客户端测试。该测试直接使用两份生成的配置启动 MCP 进程，无需账号或联网。测试房间位于 `.build\tests` 内，默认测试使用可恢复的模拟移动。可选的 `DesktopTests.exe --recycle-test` 会用一个新建的临时房间验证真实回收站。
 

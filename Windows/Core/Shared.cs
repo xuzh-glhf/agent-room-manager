@@ -2,11 +2,16 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Linq;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
+
+[assembly: AssemblyProduct("Agent Room for Windows")]
+[assembly: AssemblyVersion(AgentRoom.Shared.Version)]
+[assembly: AssemblyFileVersion(AgentRoom.Shared.Version + ".0")]
+[assembly: AssemblyInformationalVersion(AgentRoom.Shared.Version)]
 
 namespace AgentRoom
 {

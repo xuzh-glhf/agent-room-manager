@@ -15,17 +15,23 @@ $work = Join-Path $root '.build\windows'
 [void][IO.Directory]::CreateDirectory($outDir)
 [void][IO.Directory]::CreateDirectory($work)
 
-# Repackage the existing PNG frames of the macOS application icon unchanged.
-$icns = [IO.File]::ReadAllBytes((Join-Path $root 'Resources\AppIcon.icns'))
+# The Windows package is built entirely from this directory, without Mac assets.
+Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
+$art = [Windows.Markup.XamlReader]::Parse([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Assets\RoomIcon.xaml')))
 $frames = @{}
-for ($p = 8; $p -lt $icns.Length; $p += $length) {
-    $key = [Text.Encoding]::ASCII.GetString($icns, $p, 4)
-    $length = [Net.IPAddress]::NetworkToHostOrder([BitConverter]::ToInt32($icns, $p+4))
-    if ($length -lt 8 -or $p+$length -gt $icns.Length) { throw 'Invalid ICNS file.' }
-    if ($key -in @('ic11', 'ic12', 'ic07', 'ic08')) {
-        $size = [Net.IPAddress]::NetworkToHostOrder([BitConverter]::ToInt32($icns, $p+24))
-        $frames[$size] = [byte[]]$icns[($p+8)..($p+$length-1)]
-    }
+foreach ($size in @(16, 24, 32, 48, 64, 128, 256)) {
+    $art.Measure([Windows.Size]::new($size, $size))
+    $art.Arrange([Windows.Rect]::new(0, 0, $size, $size))
+    $art.UpdateLayout()
+    $bitmap = [Windows.Media.Imaging.RenderTargetBitmap]::new($size, $size, 96, 96, [Windows.Media.PixelFormats]::Pbgra32)
+    $bitmap.Render($art)
+    $encoder = [Windows.Media.Imaging.PngBitmapEncoder]::new()
+    $encoder.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bitmap))
+    $stream = [IO.MemoryStream]::new()
+    try {
+        $encoder.Save($stream)
+        $frames[$size] = $stream.ToArray()
+    } finally { $stream.Dispose() }
 }
 $icon = Join-Path $work 'AppIcon.ico'
 $png = Join-Path $work 'icon.png'
@@ -75,6 +81,24 @@ if ($Tests) {
     Invoke-RoomCompiler 'DesktopTests' $testOptions
 } else {
     Copy-Item -LiteralPath 'Windows\README.md' -Destination (Join-Path $outDir 'README.md')
-    Compress-Archive -LiteralPath $outDir -DestinationPath ($outDir + '.zip') -Force
+    # Never include user-created files that happen to sit beside the executables.
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    $zipPath = $outDir + '.zip'
+    $folder = Split-Path -Leaf $outDir
+    $stream = [IO.File]::Create($zipPath)
+    try {
+        $zip = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Create)
+        try {
+            foreach ($file in @('RoomManager.exe', 'room.exe', 'README.md')) {
+                [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Join-Path $outDir $file), "$folder/$file")
+            }
+        } finally { $zip.Dispose() }
+    } finally { $stream.Dispose() }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $hash = [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($zipPath))).Replace('-', '').ToLowerInvariant()
+    } finally { $sha.Dispose() }
+    [IO.File]::WriteAllText(($zipPath + '.sha256'), "$hash  $folder.zip" + [Environment]::NewLine, [Text.Encoding]::ASCII)
     Write-Host "Packaged $outDir.zip"
+    Write-Host "SHA256 $hash"
 }

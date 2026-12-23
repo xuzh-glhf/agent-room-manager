@@ -112,6 +112,28 @@ class RoomTests(unittest.TestCase):
         self.assertFalse((home / 'room.db').exists())
         self.assertFalse((home / 'roomd.pid').exists())
 
+    def test_config_only_without_creating_main_or_mutating_rooms(self):
+        codex = self.call(self.main, 'config', 'codex')
+        self.assertIn('[mcp_servers.room-main]', codex['config'])
+        self.assertIn('"--as", "codex"', codex['config'])
+        google = self.call(self.main, 'config', 'antigravity')
+        server = json.loads(google['config'])['mcpServers']['room-main']
+        self.assertEqual(server['args'], ['mcp', '--as', 'gemini'])
+        self.assertEqual(server['env']['ROOM_HOME'], str(self.main))
+        self.assertEqual(server['command'], str(BIN))
+        self.assertEqual(server['timeoutSeconds'], 620)
+        self.call(self.main, 'config', 'unknown', ok=False)
+        self.call(self.main, 'config', 'codex', '--as', 'WEB', ok=False)
+        self.assertFalse(self.main.exists())
+        home, _ = self.create('config-demo', '--no-start')
+        result = self.call(home, 'config', 'mcp', '--as', 'reviewer')
+        other = json.loads(result['config'])['mcpServers']['room-config-demo']
+        self.assertEqual(other['args'][-1], 'reviewer')
+        self.assertEqual(other['env']['ROOM_HOME'], str(home))
+        self.assertNotIn('timeoutSeconds', other)
+        self.assertFalse((home / 'room.db').exists())
+        self.assertFalse(self.call(home, 'probe')['running'])
+
     def test_main_and_custom_room_documentation(self):
         status = self.call(self.main, 'status')
         self.assertEqual(status['ping']['name'], 'main')

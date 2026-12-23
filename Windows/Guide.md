@@ -32,6 +32,8 @@
 .\room.cmd claim list
 .\room.cmd claim release 1 --as codex
 .\room.cmd agent list
+.\room.cmd config codex
+.\room.cmd config antigravity
 .\room.cmd status --json
 .\room.cmd daemon stop
 .\room.cmd daemon start

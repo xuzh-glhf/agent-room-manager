@@ -3,7 +3,6 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text;
 
 namespace AgentRoom
 {
@@ -24,6 +23,7 @@ namespace AgentRoom
   room.exe decision add TITLE TEXT --as NAME
   room.exe claim PATTERN --as NAME | claim release ID --as NAME
   room.exe task list | decision list | agent list | claim list
+  room.exe config codex|antigravity|mcp [--as NAME]    显示接入配置，不启动服务
   room.exe mcp --as NAME                    标准输入输出 MCP 服务
 
 可在命令后添加 --json。使用 --home 或 ROOM_HOME 指定房间，否则使用主房间。";
@@ -88,6 +88,19 @@ namespace AgentRoom
                 case "probe":
                     args.Require(1);
                     return Lifecycle.Probe(Catalog.Load(Paths.Current)) ?? new Map { { "running", false } };
+                case "config":
+                    args.Require(2);
+                    string client = args.Word(1).ToLowerInvariant();
+                    if (client != "codex" && client != "antigravity" && client != "mcp")
+                        throw new ArgumentException("config 支持 codex、antigravity 或 mcp。");
+                    string alias = args.Has("as") ? args.Get("as") :
+                        client == "codex" ? "codex" : client == "antigravity" ? "gemini" : "agent";
+                    Paths.CheckName(alias, true);
+                    if (Paths.Same(alias, "web")) throw new ArgumentException("web 是看板专用代号。");
+                    var roomConfig = Catalog.Load(Paths.Current);
+                    string snippet = client == "codex" ? RoomDocs.Codex(roomConfig, alias) :
+                        RoomDocs.Mcp(roomConfig, alias, client == "antigravity");
+                    return new Map { { "client", client }, { "agent", alias }, { "config", snippet } };
                 case "daemon":
                     args.Require(2);
                     var current = Catalog.Load(Paths.Current);
@@ -150,6 +163,7 @@ namespace AgentRoom
 
         static string Display(Map result)
         {
+            if (result.ContainsKey("config")) return result.Text("config");
             if (result.ContainsKey("ping"))
             {
                 Map p = result.Child("ping"), s = result.Child("stats");

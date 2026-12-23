@@ -1,0 +1,19 @@
+<Viewbox xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+    <Canvas Width="128" Height="128">
+        <!-- Open room with two connected participants. Drawn directly at each icon size. -->
+        <Path Data="M 58,6 Q 64,3 70,6 L 111,29 Q 117,32 117,40 L 117,87 Q 117,94 111,98 L 70,121 Q 64,124 58,121 L 17,98 Q 11,94 11,87 L 11,40 Q 11,32 17,29 Z">
+            <Path.Fill>
+                <LinearGradientBrush StartPoint="0.12,0" EndPoint="0.8,1">
+                    <GradientStop Color="#646FFF" Offset="0"/>
+                    <GradientStop Color="#4231BC" Offset="1"/>
+                </LinearGradientBrush>
+            </Path.Fill>
+        </Path>
+        <Path Fill="#81E0E7" Data="M 58,6 Q 64,3 70,6 L 111,29 Q 114,30.5 115.5,33 L 64,62 L 12.5,33 Q 14,30.5 17,29 Z"/>
+        <Path Fill="#5160E6" Data="M 64,21 L 89,35 L 64,49 L 39,35 Z"/>
+        <Path Fill="#4231BC" Opacity=".65" Data="M 64,62 L 115.5,33 Q 117,35 117,40 L 117,87 Q 117,94 111,98 L 70,121 Q 67,122.5 64,122.5 Z"/>
+        <Path Data="M 37,67 L 64,83 L 91,67" Stroke="White" StrokeThickness="7" StrokeLineJoin="Round"/>
+        <Ellipse Canvas.Left="26" Canvas.Top="56" Width="22" Height="22" Fill="White"/>
+        <Ellipse Canvas.Left="80" Canvas.Top="56" Width="22" Height="22" Fill="White"/>
+    </Canvas>
+</Viewbox>

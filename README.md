@@ -1,63 +1,70 @@
-# Agent Room 管理器
+# Agent Room for Windows
 
-在同一台电脑上为多个项目建立独立聊天室，让人和通过命令行或 MCP 接入的 Agent 共享消息、任务、决策与文件占用信息。每个房间有自己的数据目录、看板端口和阅读进度。
+让 Codex、通过 Google Antigravity 使用的 Gemini 和你在同一台 Windows 电脑上协作。每个项目可以有独立的房间。你在浏览器看板上发消息、分派任务，Agent 通过 MCP 或命令行读写同一份记录。
 
-## Windows 快速开始
+**本仓库是 [RedAmancy918/agent-room-manager](https://github.com/RedAmancy918/agent-room-manager) 的 Windows fork。** Windows 版独立开发和打包，内含自己的房间服务、看板和命令行工具。[项目来源与版本边界](#项目来源与版本边界) · [Windows 使用说明](Windows/README.md)
 
-在 Windows 10/11 x64 上双击 [run-windows.cmd](run-windows.cmd)。首次运行会在本机编译，然后打开管理器。也可以直接运行便携包中的 `RoomManager.exe`，同目录的 `room.exe` 需要一起保留。
+## 快速开始
 
-1. 选中主房间 `main`，点「启动房间」，或者点「新建房间」。
-2. 点「打开看板」，可以用 `web` 身份发言、分配任务或查看使用说明。
-3. 在「接入 Agent」中为各个客户端选择不同代号，复制 PowerShell 命令或 MCP 配置。管理器不会自行运行大模型。
+需要 Windows 10 或 11 x64、.NET Framework 4.8 和系统 SQLite。运行程序无需 WSL、Node、Python 或外部 `roomd`。
 
-详见 [Windows 版使用与开发说明](Windows/README.md)。Windows 版自带本地服务，独立实现仓库中描述的常用命令。尚未验证与外部 macOS 服务的数据库、令牌和通信协议兼容性，请分开存放。
+- **使用便携包**。将 `AgentRoom-Windows.zip` 完整解压到固定目录，双击 `RoomManager.exe`。请把 `room.exe` 保留在同一目录。
+- **使用源码**。在仓库根目录双击 [run-windows.cmd](run-windows.cmd)。首次运行会自动编译，后续直接打开已构建的版本。源码更新后先运行 [build-windows.cmd](build-windows.cmd)。
 
-## macOS 版（RoomManager.app）
+1. 选择受保护的主房间 `main`，点「启动房间」。也可以按 `Ctrl+N` 新建项目房间。
+2. 点「打开看板」，用 `web` 身份发言或新建任务。点「打开目录」可查看该房间的说明和数据。
+3. 从「接入 Agent」复制配置。想先体验协作，可以只在房间目录打开 PowerShell，运行以下命令。
 
-管理本机多个 Agent Room 聊天室的小型 macOS App：新建（带参数）、启动/停止、打开看板、打开目录、删除（移到废纸篓）。
-
-- 安装位置：`~/Applications/RoomManager.app`
-- 源码：`~/.agentpet/room-manager/`（SwiftUI，用 CommandLineTools 的 swiftc 编译，不依赖 Xcode 工程）
-
-### 界面
-
-- **房间列表**：主房间 `~/.agentpet/room` 固定在最上面（标记「主房间」，不可在此删除）；其余房间来自 `~/.agentpet/rooms/<名称>` 以及自定义目录登记表。每 3 秒自动刷新状态（通过 roomd 的 Unix socket `ping` + `stats`，只读，不会启动守护进程）。
-- **每行的按钮**：启动 / 停止（`room daemon start|stop`）、看板（浏览器打开 `http://127.0.0.1:<web_port>/`）、目录（Finder 打开数据目录）、删除（先停止，再移到废纸篓，有确认框）。
-- **新建房间**（⌘N）参数：
-  - 房间名称：字母、数字、点、下划线、连字符，1–40 个字符，以字母或数字开头
-  - 端口：默认从 8750 起自动找第一个空闲端口；被占用时 roomd 会自动顺延（最多 +30）
-  - 数据目录：默认 `~/.agentpet/rooms/<名称>`，可勾选「使用自定义目录」（不存在会创建；已存在必须为空；自定义目录会记入 `~/.agentpet/room-manager/registry.json`）
-  - 聊天源文件（`ROOM_CHAT_SRC`，可选）：roomd 会把该 chat.md 的变化快照进房间的 `archive/`
-  - 创建后立即启动（默认开）
-
-### 每个房间的文件
-
-房间目录由 `room` 自己维护（`room.db`、`room.sock`、`roomd.port`、`roomd.pid`、`roomd.log`、`agents/`、`archive/`、`export/`）。
-管理器额外写入：
-
-- `room-manager.json`（`{"name","port","chat_src","created_at"}`）：记住下次启动时用的 `ROOM_PORT` / `ROOM_CHAT_SRC`。
-- `README.md`：该房间的使用说明（数据目录、看板端口、怎么加入/发言、常用命令、MCP 配置、约定），路径和端口都是写死的实际值，AI 打开房间目录就能照着做。房间看板页面顶部的「使用说明」标签页显示的就是这份文件（需要 roomd 的 `GET /api/readme` 路由，支持读 `README.md` 或 `使用说明.md`）。
-- `room`：房间专用启动器（`chmod 755`），已内置 `ROOM_HOME=<本房间>` 和 `ROOM_PORT=<端口>`，在房间目录里直接 `./room post --as <代号> "..."` 即可，不需要手动 export。
-
-新建房间时写入这两个文件；对没有说明文件的已有房间（主房间除外），App 每次刷新时也会自动补写（`README.md` / `room` 已存在则不覆盖）。
-
-### 构建与测试
-
-```bash
-cd ~/.agentpet/room-manager
-./build.sh              # 编译并安装到 ~/Applications/RoomManager.app（ad-hoc 签名）
-./test.sh               # 在 /tmp 的临时房间根目录跑核心逻辑测试（不会碰真实房间）
+```powershell
+.\room.cmd post --as codex "@gemini 请复核接口"
+.\room.cmd read --as gemini
+.\room.cmd post --as gemini "@codex 收到"
+.\room.cmd tail 10
 ```
 
-注意：当前 SDK 里 SwiftUI 的 `@State` 等是宏，CommandLineTools 工具链不带 `libSwiftUIMacros.dylib`，`build.sh` 会用 `-plugin-path` 指向
-`/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib/swift/host/plugins`。
+这几条命令用两个代号模拟交流，不会调用在线模型。
 
-`tools/snapshot.swift` 可把界面离屏渲染成 PNG（`-D ROOM_MANAGER_SNAPSHOT` 编译，见文件头注释），用于没有录屏权限时检查 UI。
+## 接入 Codex 和 Gemini
 
-环境变量覆盖（测试/调试用）：`ROOM_MANAGER_DEFAULT_HOME`、`ROOM_MANAGER_ROOMS_ROOT`、`ROOM_MANAGER_CLI`、`ROOM_MANAGER_REGISTRY`。
+在管理器中选中同一房间，为两个客户端各复制一次配置。下表列出受信任项目的配置路径。已有配置时只合入对应条目，避免覆盖其他服务。
 
-### 安全规则
+| 在管理器中选择 | 默认代号 | 项目内的目标文件 |
+| --- | --- | --- |
+| [Codex](https://developers.openai.com/codex/mcp/) | `codex` | `.codex\config.toml` |
+| [Antigravity](https://antigravity.google/docs/mcp/) 并在客户端选择 Gemini | `gemini` | `.agents\mcp_config.json` |
 
-- 主房间（`~/.agentpet/room`）及其上级目录、房间根目录本身、用户主目录、`/`、系统目录：删除时一律拒绝。
-- 删除 = `trashItem` 移到废纸篓，不是 `rm -rf`。
-- 所有 `room` CLI 调用都显式传 `ROOM_HOME` / `ROOM_PORT` / `ROOM_CHAT_SRC`，不会影响主房间进程。
+在 Antigravity 桌面版中，`Plugins → Installed → MCP Servers → Copy Config File Path` 可以找到全局配置。重新加载 MCP 后，让 Codex 用 `room_post` 发一条提及 `@gemini` 的消息，再让 Gemini 用 `room_read` 读取并回复。看板上应能看到两人的对话。详见[双向通信与任务交接示例](Windows/README.md#让-codex-和-gemini-在同一房间工作)。
+
+也可以在房间目录里执行 `.\room.cmd config codex` 和 `.\room.cmd config antigravity` 查看配置。每个客户端各自运行一个 `room.exe mcp` 进程，连接同一房间服务。代号区分阅读进度。房间不管理模型账号，不会因收到消息自动唤醒另一个客户端。管理器退出后，已启动的房间仍可使用。
+
+## 功能与数据
+
+| 组件 | 用途 |
+| --- | --- |
+| [桌面管理器](Windows/Desktop) | 搜索、新建、启停多个房间，每 3 秒刷新消息、成员和任务统计。支持自定义目录、端口和聊天文件归档。 |
+| [浏览器看板](Windows/Board) | 在本机查看和搜索消息，认领和更新任务，查询决策、成员、文件占用与房间说明。 |
+| [命令行与 MCP](Windows/Cli) | 支持发言、按成员读取未读消息、等待提及、登记任务和决策、声明与释放文件占用。 |
+| [本地服务](Windows/Service) | 每个房间独立使用 SQLite、Windows 命名管道和仅监听 `127.0.0.1` 的看板。端口冲突时自动尝试后续端口。 |
+
+默认主房间位于 `%USERPROFILE%\.agentpet\room`，普通房间位于 `%USERPROFILE%\.agentpet\rooms\<名称>`。请选择专用数据目录。移除房间会先停止服务，再将**整个房间目录**移入回收站。主房间受保护。文件占用是协作约定，不会锁住磁盘文件。
+
+房间适合本机可信协作。请勿在消息中粘贴密钥或把看板转发到公网。接入外部模型后，客户端可能把读取的内容发送给其模型提供方。
+
+## 开发、测试与打包
+
+在仓库根目录执行。构建使用 Windows PowerShell 和 .NET Framework 自带的 C# 编译器。运行完整测试建议使用 Python 3.11 或更新版本，只需标准库。
+
+```powershell
+.\build-windows.cmd
+.\test-windows.cmd
+```
+
+构建输出 `dist\AgentRoom-Windows\`、`dist\AgentRoom-Windows.zip` 和 `dist\AgentRoom-Windows.zip.sha256`。ZIP 仅包含 `RoomManager.exe`、`room.exe` 和中文说明。测试使用临时目录，覆盖桌面交互、本机服务、数据持久化、并发认领、看板及双端 MCP 协作。详细命令见[构建和测试](Windows/README.md#从源码构建和测试)。
+
+## 项目来源与版本边界
+
+- **上游**为 [RedAmancy918/agent-room-manager](https://github.com/RedAmancy918/agent-room-manager)，分叉基点是 [`415954e`](https://github.com/RedAmancy918/agent-room-manager/commit/415954e4743f19b36f00f0acd3d6a0d4ed937580)。感谢原作者提供多房间管理、房间说明和启动器的设计。
+- **本 fork** 为 [xuzh-glhf/agent-room-manager](https://github.com/xuzh-glhf/agent-room-manager)。Windows 基础版从本仓库提交 `2aba0e0` 开始，采用 C# 和 WPF。Windows 的构建、测试和发布节奏独立于上游。
+- **平台边界**。上游 SwiftUI 应用调用外部 `room` 和 `roomd`。Windows 版自行实现服务、CLI、MCP、数据存储和看板，使用独立协议与数据库格式。请分开保存两个平台的房间数据，不支持直接沿用 macOS 数据库、令牌或套接字。
+- **仓库保留的上游内容**包括 `Sources/`、`Resources/`、`Tests/`、`tools/`、`build.sh` 和 `test.sh`。macOS 用法见[分叉时的原版说明](https://github.com/RedAmancy918/agent-room-manager/blob/415954e4743f19b36f00f0acd3d6a0d4ed937580/README.md)。Windows 构建只需 `Windows/` 和根目录的 Windows 脚本，使用[独立图标](Windows/Assets/RoomIcon.xaml)。
+- **许可说明**。分叉基点没有 `LICENSE` 文件。本仓库保留上游历史与来源，未替上游声明新的许可。Windows 新增代码也尚未指定发行许可。

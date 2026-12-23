@@ -250,7 +250,7 @@ namespace AgentRoom
                 else if (snippetTab == "AntigravityTab")
                 {
                     text = RoomDocs.Mcp(room, agent, true);
-                    tip = @"在 Antigravity 选择 Gemini。将 mcpServers 中的条目合入项目的 .agents\mcp_config.json，或从 MCP Servers 打开全局配置。";
+                    tip = @"在 Antigravity 选择 Gemini。项目配置放入 .agents\mcp_config.json。全局路径见 Plugins → Installed → MCP Servers → Copy Config File Path。";
                 }
                 else if (snippetTab == "McpTab")
                 {
