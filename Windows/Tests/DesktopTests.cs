@@ -209,7 +209,16 @@ namespace AgentRoom
             try
             {
                 System.Threading.SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+                CodexLink.SetDefault(new CodexLink {
+                    inherit = true, team = Guid.NewGuid().ToString("N"), project = sandbox, key = Guid.NewGuid().ToString("N"),
+                    thread = Guid.NewGuid().ToString(), profile = "gpt-6.3-astra-high", title = "Test RoomAdmin",
+                    ag_thread = Guid.NewGuid().ToString(), ag_profile = "gemini-hydrogen-high", ag_title = "Test delegate"
+                });
+                Check(CodexLink.Load(room) == null, "existing room keeps its previous settings");
                 var dialog = new CreateView(new[] { room.port });
+                Check(dialog.Label("DefaultAdmins").Visibility == Visibility.Visible &&
+                    dialog.Label("DefaultAdmins").Text.Contains("GPT-6.3 Astra") &&
+                    dialog.Label("DefaultAdmins").Text.Contains("Gemini Hydrogen"), "new-room dialog shows default administrators");
                 dialog.Input("RoomName").Text = "ui-check";
                 var created = dialog.CreateAsync();
                 Pump(created);
@@ -219,6 +228,8 @@ namespace AgentRoom
                 {
                     Check(Paths.Same(dialog.Created.Home, Path.Combine(Paths.Root, "ui-check")) &&
                         Lifecycle.Probe(dialog.Created) != null, "new-room path and live status");
+                    Check(Ipc.Call(dialog.Created, new Map { { "op", "admin.status" } }).Child("admin").Flag("shared"),
+                        "desktop-created room starts with shared RoomAdmin binding");
                 }
                 finally { Lifecycle.Stop(dialog.Created); }
                 var offline = new CreateView(new[] { room.port, dialog.Created.port });
@@ -229,6 +240,9 @@ namespace AgentRoom
                 Pump(saved);
                 Check(saved.Result && offline.Created.Home == offline.Input("Folder").Text &&
                     !File.Exists(offline.Created.FileAt("room.db")), "new-room custom path and no autostart");
+                var local = CodexLink.Load(offline.Created);
+                Check(local != null && local.team == CodexLink.Default().team && local.key != CodexLink.Load(dialog.Created).key,
+                    "custom offline room inherits administrators but has its own binding key");
                 Pump(manager.RefreshAsync());
                 Check(manager.Find<ListBox>("Rooms").Items.Count == 4, "discover form-created rooms on refresh");
                 Pump(manager.ToggleAsync());

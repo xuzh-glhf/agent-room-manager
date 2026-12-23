@@ -1,0 +1,81 @@
+// Network-free contract fixture. Compiled only by test_admin.py, into a
+// disposable test folder. Neither model client is used by the test suite.
+using System;
+using System.Collections.Generic;
+using System.Collections;
+using System.IO;
+using System.Text;
+using System.Web.Script.Serialization;
+
+static class MockClient
+{
+    const string Primary = "00000000-0000-4000-8000-000000000001";
+    const string Member = "00000000-0000-4000-8000-000000000002";
+    const string Fresh = "00000000-0000-4000-8000-000000000003";
+    static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
+    static readonly Encoding Utf8 = new UTF8Encoding(false);
+    static string clientId = "";
+
+    static object Thread(string id)
+    {
+        return new { id, name = id == Primary ? "Admin" : "已保存的对话",
+            cwd = id == "00000000-0000-4000-8000-000000000099" ? Path.GetTempPath() : Environment.CurrentDirectory,
+            ephemeral = false, model = "gpt-6.3-astra", reasoningEffort = id == Primary ? "high" : "ultra" };
+    }
+
+    static void Record(string file, object value)
+    {
+        File.AppendAllText(file, Json.Serialize(value) + "\n", Utf8);
+    }
+
+    static object Answer(string method, Dictionary<string, object> args)
+    {
+        switch (method)
+        {
+            case "model/list":
+                return new { data = new[] { new { model = "gpt-6.3-astra", supportedReasoningEfforts = new[] {
+                    new { reasoningEffort = "high" }, new { reasoningEffort = "ultra" }, new { reasoningEffort = "persistent" } } } } };
+            case "thread/read": return new { thread = Thread((string)args["threadId"]) };
+            case "thread/list": return new { data = new[] { Thread(Primary), Thread(Member), Thread("00000000-0000-4000-8000-000000000099") } };
+            case "thread/start": return new { thread = Thread(Fresh), model = args["model"] };
+            case "turn/start":
+            case "thread/queue/add":
+                clientId = (string)args["clientUserMessageId"];
+                Record("codex.jsonl", args);
+                return new {};
+            case "thread/turns/list":
+                var items = new object[] { new { type = "userMessage", clientId },
+                    new { type = "agentMessage", phase = "final_answer", text = "{\"joined\":true}" } };
+                return new { data = new[] { new { items, status = "completed" } } };
+            default: return new {};
+        }
+    }
+
+    static void Main(string[] args)
+    {
+        Console.OutputEncoding = Utf8;
+        if (args[0] == "agentapi")
+        {
+            if (args[1] == "get-conversation-metadata")
+                Console.WriteLine(Json.Serialize(new { response = new { conversationMetadata = new {
+                    metadata = new { projectId = "00000000-0000-4000-8000-000000000004" } } } }));
+            else
+            {
+                Record("antigravity.jsonl", args);
+                Console.WriteLine("{\"response\":{}}");
+            }
+            return;
+        }
+        using (var input = new StreamReader(Console.OpenStandardInput(), Utf8))
+        {
+            string line;
+            while ((line = input.ReadLine()) != null)
+            {
+                var message = Json.Deserialize<Dictionary<string, object>>(line);
+                if (!message.ContainsKey("id")) continue;
+                var response = Answer((string)message["method"], (Dictionary<string, object>)message["params"]);
+                Console.WriteLine(Json.Serialize(new { jsonrpc = "2.0", id = message["id"], result = response }));
+            }
+        }
+    }
+}

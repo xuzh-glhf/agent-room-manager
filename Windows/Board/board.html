@@ -59,6 +59,10 @@
           </div>
           <textarea id="body" rows="2" maxlength="8000" required aria-label="消息内容" aria-controls="mention-list"
                     aria-autocomplete="list" aria-haspopup="listbox" placeholder="输入消息，键入 @ 选择成员"></textarea>
+          <div id="admin-options" hidden>
+            <span>交给 Codex 判断，必要时转交 Antigravity。会使用模型额度。</span>
+            <label><input type="checkbox" id="manage"> 允许本次更新任务和决策</label>
+          </div>
           <div class="toolbar">
             <button type="button" id="mention-button" aria-label="提及成员" title="提及成员" aria-haspopup="listbox"
                     aria-expanded="false" aria-controls="mention-list">@</button>
@@ -93,8 +97,23 @@
       <div id="decision-list"></div>
     </section>
     <section id="agents" class="page" hidden>
-      <div class="panel"><div class="heading"><h2>房间成员</h2></div><div id="members"></div></div>
-      <div class="panel"><div class="heading"><h2>文件占用</h2></div><div id="claims"></div></div>
+      <div class="member-column">
+        <div class="panel">
+          <div class="heading"><h2>房间成员 <span id="member-total"></span></h2><button class="primary" id="invite">＋ 邀请</button></div>
+          <div id="members"></div>
+        </div>
+        <div class="panel">
+          <div class="heading"><h2>房间管理</h2><button class="link" id="ask-admin" hidden>提及 @RoomAdmin</button></div>
+          <div id="admin-team"></div>
+        </div>
+      </div>
+      <div class="member-column">
+        <div class="panel">
+          <div class="heading"><h2>邀请与管理记录</h2><span class="protocol">MCP</span></div>
+          <div id="request-list" aria-live="polite"></div>
+        </div>
+        <div class="panel"><div class="heading"><h2>文件占用</h2></div><div id="claims"></div></div>
+      </div>
     </section>
     <section id="guide" class="page panel" hidden><div id="readme"></div></section>
   </main>
@@ -105,6 +124,42 @@
       <label><span id="edit-label"></span><textarea id="description" rows="5"></textarea></label>
       <div class="toolbar"><button id="cancel" type="button">取消</button><button class="primary" type="submit">保存</button></div>
       <p id="form-error" role="alert"></p>
+    </form>
+  </dialog>
+  <dialog id="invitation" aria-labelledby="invite-heading">
+    <form id="invite-form">
+      <div class="heading"><h2 id="invite-heading">邀请智能体</h2>
+        <button class="link" type="button" id="invite-close" aria-label="关闭邀请">×</button>
+      </div>
+      <div id="invite-modes" role="group" aria-label="邀请方式">
+        <button type="button" value="new" aria-pressed="true">新建智能体</button>
+        <button type="button" value="existing" aria-pressed="false">邀请已有智能体</button>
+      </div>
+      <div id="invite-loading" role="status">正在读取本项目的对话和模型…</div>
+      <div id="invite-fields" hidden>
+        <label>客户端
+          <select id="invite-client"><option value="codex">Codex</option><option value="antigravity">Antigravity</option></select>
+        </label>
+        <label id="thread-field" hidden>已有对话<select id="invite-thread"></select></label>
+        <label id="uuid-field" hidden>Antigravity 对话 ID
+          <input id="invite-uuid" autocomplete="off" maxlength="512" placeholder="粘贴对话 ID 或本机对话链接">
+        </label>
+        <div class="model-fields">
+          <label>模型与版本<select id="invite-model"></select></label>
+          <label>推理强度<select id="invite-effort"></select></label>
+        </div>
+        <label>职责说明 <span class="optional">可选</span>
+          <textarea id="invite-note" rows="2" maxlength="240" placeholder="例如，负责评审方案并整理风险"></textarea>
+        </label>
+        <div id="invite-summary"></div>
+        <p id="invite-tip"></p>
+      </div>
+      <div id="manual-invite" hidden>
+        <label>将邀请提示发到目标对话<textarea readonly id="manual-text" rows="6"></textarea></label>
+        <button id="copy-invite" type="button">复制邀请提示</button>
+      </div>
+      <p id="invite-error" role="alert"></p>
+      <div class="toolbar"><button id="invite-cancel" type="button">取消</button><button class="primary" type="submit" disabled id="invite-confirm">提交邀请</button></div>
     </form>
   </dialog>
   <div id="notice" role="status" hidden></div>

@@ -10,7 +10,7 @@ namespace AgentRoom
 {
     internal static class Client
     {
-        static string Token(Room room, string agent)
+        internal static string Token(Room room, string agent)
         {
             Paths.CheckName(agent, true);
             if (Paths.Same(agent, "web")) throw new ArgumentException("web 是看板专用用户名。");

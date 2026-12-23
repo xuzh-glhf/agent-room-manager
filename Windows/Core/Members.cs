@@ -83,7 +83,7 @@ namespace AgentRoom
             {
                 Paths.CheckName(pair.Key, true);
                 string name = MemberId.Parse(pair.Value as string).Name;
-                if (Paths.Same(pair.Key, "web") || Paths.Same(pair.Key, name) || keys.ContainsKey(pair.Key) ||
+                if (Paths.Same(pair.Key, "web") || Paths.Same(pair.Key, "RoomAdmin") || Paths.Same(pair.Key, name) || keys.ContainsKey(pair.Key) ||
                     names.ContainsKey(name) || names.ContainsKey(pair.Key) || keys.ContainsKey(name))
                     throw new InvalidDataException("member-names.json 中存在重复、保留或相互引用的用户名。");
                 keys.Add(name, pair.Key);

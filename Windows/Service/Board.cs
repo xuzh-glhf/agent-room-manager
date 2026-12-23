@@ -13,7 +13,8 @@ namespace AgentRoom
     // connection, no URL-to-file mapping, no forwarding and no daemon controls.
     internal sealed class Board : IDisposable
     {
-        static readonly string[] Allowed = { "board", "tail", "search", "post", "task.add", "task.claim", "task.update", "decision.add" };
+        static readonly string[] Allowed = { "board", "tail", "search", "post", "task.add", "task.claim", "task.update", "decision.add",
+            "invite.catalog", "invite.add", "request.cancel" };
         readonly string session = Shared.Secret();
         readonly Action<string> log;
         readonly SemaphoreSlim slots = new SemaphoreSlim(32);
@@ -48,7 +49,7 @@ namespace AgentRoom
             this.store = store;
             if (listener == null) return;
             assets["/"] = Shared.Utf8.GetBytes(Shared.Resource("board.html").Replace("{{session}}", session));
-            assets["/board.js"] = Shared.Utf8.GetBytes(Shared.Resource("board.js"));
+            assets["/board.js"] = Shared.Utf8.GetBytes(Shared.Resource("board.js") + "\n" + Shared.Resource("invite.js"));
             assets["/board.css"] = Shared.Utf8.GetBytes(Shared.Resource("board.css"));
             using (var stream = typeof(Board).Assembly.GetManifestResourceStream("icon.png"))
             using (var reader = new BinaryReader(stream)) assets["/icon.png"] = reader.ReadBytes((int)stream.Length);

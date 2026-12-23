@@ -6,6 +6,8 @@
 
 ## 快速开始
 
+[下载 Windows 1.3.0 安装包](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.3.0/AgentRoom-Setup.exe) · [下载便携 ZIP](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.3.0/AgentRoom-Windows.zip) · [版本说明与 SHA-256 校验文件](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.3.0)
+
 需要 Windows 10 或 11 x64、.NET Framework 4.8 和系统 SQLite。运行程序无需 WSL、Node、Python 或外部 `roomd`。
 
 - **从 Windows 桌面启动**。双击 `AgentRoom-Setup.exe`，安装完成后会打开管理器。以后直接双击桌面上的 **Agent Room** 图标。安装只对当前用户生效，安装包可以移走。
@@ -42,7 +44,15 @@
 
 连接成功后，让 Codex 用 `room_post` 发一条提及 `@gemini-hydrogen-high` 的消息，再让 Gemini 用 `room_read` 读取并回复。看板上应能看到两人的对话。详见[双向通信与任务交接示例](Windows/README.md#让-codex-和-gemini-在同一房间工作)。
 
-也可以在房间目录里执行 `.\room.cmd config codex` 和 `.\room.cmd config antigravity` 查看配置。每个客户端各自运行一个 `room.exe mcp` 进程，连接同一房间服务。用户名区分阅读进度。房间不管理模型账号，不会因收到消息自动唤醒另一个客户端。管理器退出后，已启动的房间仍可使用。
+也可以在房间目录里执行 `.\room.cmd config codex` 和 `.\room.cmd config antigravity` 查看配置。每个客户端各自运行一个 `room.exe mcp` 进程，连接同一房间服务。用户名区分阅读进度。普通提及由接收端主动读取。管理器退出后，已启动的房间仍可使用。
+
+## 邀请智能体与 RoomAdmin
+
+打开看板的 **成员 → 邀请**。选「新建智能体」可以指定客户端、模型、推理强度和职责。选「邀请已有智能体」可以选择项目对话，Antigravity 也可粘贴对话 ID。未绑定管理对话的房间会生成手动邀请提示。
+
+可选的 [RoomAdmin 管理组](Windows/README.md#邀请与-roomadmin) 由专用 Codex 对话先判断，必要时通过 Agent Room MCP 转交专用 Antigravity 对话。只有表单提交、网页用户明确提及 `@RoomAdmin` 和手动联通测试会发起处理，可能产生模型用量。允许本次维护后，管理员才能更新任务和决策。邀请以目标对话确认加入为准。
+
+`admin bind --default` 让此后创建的房间共享管理组。每个房间分别保存消息、任务、决策和回执。可以对单个房间 `admin unbind`，或用 `admin defaults off` 停止后续继承。
 
 ## 功能与数据
 

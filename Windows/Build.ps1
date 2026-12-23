@@ -75,7 +75,7 @@ function Write-RoomChecksum([string]$Path) {
 }
 
 $service = @('/target:exe', 'Windows\Cli\*.cs', 'Windows\Service\*.cs')
-foreach ($item in @('board.html','board.css','board.js')) { $service += "/resource:Windows\Board\$item,$item" }
+foreach ($item in @('board.html','board.css','board.js','invite.js')) { $service += "/resource:Windows\Board\$item,$item" }
 Invoke-RoomCompiler 'room' $service
 if ($ServiceOnly) { return }
 

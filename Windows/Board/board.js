@@ -58,6 +58,7 @@ function empty(symbol, title, detail = '') {
 
 // Keep the exact handle for routing, and show the effort below the model.
 function memberLabel(name) {
+  if (/^roomadmin$/i.test(name)) return { title: 'RoomAdmin', effort: 'Codex · 房间管理' };
   const id = /^([a-z0-9]+(?:[-_.][a-z0-9]+)*)-([a-z][a-z0-9_]*)$/i.exec(name);
   if (!id) return { title: name === 'web' ? '网页用户' : name, effort: '' };
   const cap = word => word.charAt(0).toUpperCase() + word.slice(1);
@@ -76,6 +77,7 @@ function member(name) {
 }
 
 function avatar(name) {
+  if (/^roomadmin$/i.test(name)) return el('span', 'avatar admin-avatar', 'R');
   if (/^gpt-/i.test(name)) return el('span', 'avatar gpt', 'GPT');
   if (/^gemini-/i.test(name)) return el('span', 'avatar gemini', 'G');
   if (name === 'web') return el('span', 'avatar a1', '我');
@@ -90,6 +92,18 @@ const menu = $('mention-popup');
 const options = $('mention-list');
 let selectedIndex = 0;
 
+function mentionable() {
+  const agents = (state.snapshot?.agents || []).filter(a => a.name !== 'web');
+  if (state.snapshot?.admin?.bound) agents.unshift({ name: 'RoomAdmin' });
+  return agents;
+}
+
+function updateAdminOptions() {
+  const active = state.snapshot?.admin?.bound && /(?<![a-z0-9_.-])@roomadmin(?![a-z0-9_-]|\.[a-z0-9_-])/i.test(draft.value);
+  $('admin-options').hidden = !active;
+  if (!active) $('manage').checked = false;
+}
+
 function mentionFragment() {
   if (draft.selectionStart !== draft.selectionEnd) return null;
   const caret = draft.selectionStart;
@@ -97,7 +111,7 @@ function mentionFragment() {
   if (!match) return null;
   // Editing an existing mention in the middle must not leave a stale suffix.
   const token = /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*/i.exec(draft.value.slice(match.index + 1))?.[0];
-  const known = token && state.snapshot?.agents.some(a => a.name.toLowerCase() === token.toLowerCase());
+  const known = token && mentionable().some(a => a.name.toLowerCase() === token.toLowerCase());
   const end = known ? Math.max(caret, match.index + 1 + token.length) : caret;
   return { start: match.index, end, query: match[1].toLowerCase() };
 }
@@ -129,15 +143,17 @@ function insertMention(name) {
     return;
   }
   draft.setRangeText(value, start, end, 'end');
+  updateAdminOptions();
   closeMentions();
   draft.focus();
 }
 
 function showMentions(preserve = false) {
+  updateAdminOptions();
   const fragment = mentionFragment();
   if (!fragment || document.activeElement !== draft) { closeMentions(); return; }
   const previous = preserve ? options.children[selectedIndex]?.dataset.name : '';
-  const agents = (state.snapshot?.agents || []).filter(a => a.name !== 'web');
+  const agents = mentionable();
   const matches = agents.filter(a => a.name.toLowerCase().includes(fragment.query));
   const rows = matches.map(({ name }, index) => {
     const row = el('div');
@@ -202,6 +218,7 @@ function messageNode(message) {
     meta.append(action('回复', () => {
       const input = $('body');
       input.value = '@' + message.agent + ' ' + input.value;
+      updateAdminOptions();
       input.focus();
     }, 'link reply'));
   }
@@ -340,6 +357,7 @@ function renderMembers(snapshot) {
   if (!claims.length) claims.push(empty('check', '目前没有文件占用'));
   $('members').replaceChildren(...members);
   $('claims').replaceChildren(...claims);
+  renderAdministration(snapshot);
 }
 
 async function copyCode(code) {
@@ -424,6 +442,7 @@ function render(snapshot, force) {
   if (!previous || force || JSON.stringify(previous.tasks) !== JSON.stringify(snapshot.tasks)) renderTasks(snapshot.tasks);
   if (!previous || snapshot.stats.decisions !== previous.stats.decisions) renderDecisions(snapshot.decisions);
   renderMembers(snapshot);
+  updateAdminOptions();
   if (!menu.hidden) showMentions(true);
 }
 
@@ -501,8 +520,12 @@ $('compose').onsubmit = async event => {
   if (button.disabled || !text.trim()) return;
   button.disabled = true;
   try {
-    await api('post', { body: text.trim(), kind: $('kind').value });
+    const result = await api('post', { body: text.trim(), kind: $('kind').value,
+      manage: !$('admin-options').hidden && $('manage').checked });
+    $('manage').checked = false;
+    if (result.request) notify('已提交给 RoomAdmin，可在成员页查看进度');
     if ($('body').value === text) $('body').value = '';
+    updateAdminOptions();
     $('query').value = '';
     state.query = '';
     ++state.searchVersion;
@@ -555,6 +578,7 @@ let searchTimer;
 $('query').oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 250); };
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 window.addEventListener('hashchange', () => switchView(location.hash.slice(1)));
+setupInvitations();
 switchView(location.hash.slice(1));
 refresh();
 setInterval(() => { if (!document.hidden) refresh(); }, 2500);

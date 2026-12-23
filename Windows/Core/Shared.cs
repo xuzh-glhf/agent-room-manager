@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -48,6 +49,17 @@ namespace AgentRoom
             return child == null ? new Map() : new Map(child);
         }
 
+        public IEnumerable<Map> Rows(string key)
+        {
+            object value;
+            if (!TryGetValue(key, out value) || value is string || !(value is IEnumerable)) yield break;
+            foreach (object row in (IEnumerable)value)
+            {
+                var map = row as IDictionary<string, object>;
+                if (map != null) yield return new Map(map);
+            }
+        }
+
         public static Map Parse(string data)
         {
             var parsed = Shared.Serializer().Deserialize<Dictionary<string, object>>(data);
@@ -58,7 +70,7 @@ namespace AgentRoom
 
     internal static class Shared
     {
-        public const string Version = "1.2.0";
+        public const string Version = "1.3.0";
         public const int MaxBytes = 16 * 1024 * 1024;
         public static readonly Encoding Utf8 = new UTF8Encoding(false);
 

@@ -58,6 +58,19 @@ namespace AgentRoom
         public CreateView(int[] reserved) : base("Create.xaml")
         {
             this.reserved = reserved;
+            var preset = CodexLink.Default();
+            if (preset != null && preset.inherit)
+            {
+                var primary = MemberId.Parse(preset.profile);
+                string names = primary.Title + " · " + primary.Subtitle;
+                if (preset.HasDelegate)
+                {
+                    var secondary = MemberId.Parse(preset.ag_profile);
+                    names += " 和 " + secondary.Title + " · " + secondary.Subtitle;
+                }
+                Label("DefaultAdmins").Text = "自动关联 RoomAdmin　" + names;
+                Show("DefaultAdmins", true);
+            }
             Input("RoomName").TextChanged += delegate { UpdateFolder(); Validate(); };
             Input("Folder").TextChanged += delegate { if (!setting) custom = true; Validate(); };
             Input("Chat").TextChanged += delegate { Validate(); };

@@ -24,7 +24,17 @@ namespace AgentRoom
   room.exe claim PATTERN --as NAME | claim release ID --as NAME
   room.exe task list | decision list | agent list | claim list
   room.exe config codex|antigravity|mcp [--as NAME]    显示接入配置，不启动服务
+  room.exe config admin-codex|admin-antigravity       显示管理端的独立 MCP 配置
   room.exe mcp --as NAME                    标准输入输出 MCP 服务
+  room.exe mcp --admin codex|antigravity    仅提供限本次请求的管理工具
+  room.exe mcp-call --admin ROLE [--team] inbox TICKET
+  room.exe mcp-call --admin codex [--team] route TICKET local|antigravity|decline TEXT [--actions JSON]
+  room.exe mcp-call --admin antigravity [--team] receipt TICKET report|approve|decline [TEXT]
+  room.exe admin bind --project PATH --codex EXE --thread UUID [--ag-thread UUID --ag-profile NAME --ag-project UUID]
+  room.exe admin status|test|unbind          检查、联通测试或解除管理对话绑定
+  room.exe admin defaults [on|off]          查看或切换新房间继承。admin bind --default 设置默认管理组
+  room.exe ag listen [--team]               在管理对话的后台终端中保持连接
+  room.exe invite accept CODE --as NAME      仅在受邀 Antigravity 对话内确认
 
 NAME 格式为 模型与版本-强度，例如 gpt-6.3-astra-ultra。
 可在命令后添加 --json。使用 --home 或 ROOM_HOME 指定房间，否则使用主房间。";
@@ -43,6 +53,12 @@ NAME 格式为 模型与版本-强度，例如 gpt-6.3-astra-ultra。
                 if (options.Word(0) == "mcp")
                 {
                     options.Require(1);
+                    if (options.Has("admin"))
+                    {
+                        if (options.Has("as")) throw new ArgumentException("不能同时使用 --as 和 --admin。");
+                        Mcp.Run(null, AdminMcp.Role(options.Get("admin")), options.Has("team"));
+                        return 0;
+                    }
                     var agent = MemberId.Parse(options.Get("as")).Name;
                     Mcp.Run(agent);
                     return 0;
@@ -65,6 +81,10 @@ NAME 格式为 模型与版本-强度，例如 gpt-6.3-astra-ultra。
             string action = args.Word(0);
             switch (action)
             {
+                case "admin": return AdminCommand.Run(args);
+                case "mcp-call": return McpToolClient.Run(args);
+                case "ag":
+                case "invite": return AntigravityClient.Run(args);
                 case "rooms":
                     args.Require(1);
                     var list = Catalog.Discover().Select(room => new Map {
@@ -91,6 +111,12 @@ NAME 格式为 模型与版本-强度，例如 gpt-6.3-astra-ultra。
                 case "config":
                     args.Require(2);
                     string client = args.Word(1).ToLowerInvariant();
+                    if (client == "admin-codex" || client == "admin-antigravity")
+                    {
+                        if (args.Has("as")) throw new ArgumentException("管理端不能冒用成员身份。");
+                        return new Map { { "client", client }, { "config",
+                            RoomDocs.Administrator(Catalog.Load(Paths.Current), client.Substring(6), args.Has("team")) } };
+                    }
                     if (client != "codex" && client != "antigravity" && client != "mcp")
                         throw new ArgumentException("config 支持 codex、antigravity 或 mcp。");
                     string alias = args.Has("as") ? MemberId.Parse(args.Get("as")).Name :
@@ -210,10 +236,13 @@ NAME 格式为 模型与版本-强度，例如 gpt-6.3-astra-ultra。
                 var key = arg.Substring(2);
                 switch (key)
                 {
-                    case "json": case "peek": case "mentions": case "no-start":
+                    case "json": case "peek": case "mentions": case "no-start": case "default": case "team":
                         options[key] = true; break;
                     case "as": case "home": case "kind": case "timeout": case "since": case "limit":
                     case "desc": case "state": case "dir": case "port": case "chat-src":
+                    case "project": case "codex": case "thread": case "ag-thread": case "ag-project":
+                    case "ag-profile": case "ag-title": case "ag-existing": case "existing-profile": case "existing-title":
+                    case "agentapi": case "admin": case "actions":
                         if (++i >= args.Length) throw new ArgumentException("缺少参数：" + arg);
                         options[key] = args[i]; break;
                     default: throw new ArgumentException("未知选项：" + arg);

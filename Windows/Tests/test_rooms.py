@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 import unittest
+from test_admin import AdminTests
 
 try:
     import tomllib
@@ -48,7 +49,9 @@ class BoardMarkup(HTMLParser):
             self.session = attr['content']
 
 
-class RoomTests(unittest.TestCase):
+class RoomTests(AdminTests, unittest.TestCase):
+    room_bin = BIN
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix='测试 room ', dir=BIN.parent)
         self.root = Path(tmp.name)

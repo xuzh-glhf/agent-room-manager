@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 
 namespace AgentRoom
 {
-    internal sealed class RoomStore : IDisposable
+    internal sealed partial class RoomStore : IDisposable
     {
         static readonly string[] Kinds = { "msg", "status", "proposal", "question", "decision", "artifact" };
         static readonly string[] States = { "todo", "doing", "blocked", "done" };
@@ -32,6 +32,7 @@ namespace AgentRoom
                 // original login is still used in messages. Rebuild on every restart.
                 db.Query("CREATE TEMP TABLE member_labels(login TEXT PRIMARY KEY COLLATE NOCASE, handle TEXT, title TEXT)");
                 foreach (var row in db.Query("SELECT name FROM agents")) IndexMember(row.Text("name"));
+                InitializeRouting();
             }
             catch { db.Dispose(); throw; }
             ping = new Map { { "home", room.Home }, { "name", room.name }, { "pid", pid }, { "web_port", port },
@@ -78,7 +79,8 @@ namespace AgentRoom
         {
             string name = browser ? "web" : names.Login(Required(request, "agent", MemberId.MaxLength));
             Paths.CheckName(name, true);
-            if (!browser && Paths.Same(name, "web")) throw new ArgumentException("web 是看板专用用户名。");
+            if (!browser && (Paths.Same(name, "web") || Paths.Same(name, CodexLink.Admin)))
+                throw new ArgumentException("这是房间专用用户名。");
             string hash = browser ? "web" : Shared.Digest(Required(request, "token", 128));
             var found = db.One("SELECT name,token_hash,last_seen FROM agents WHERE name = ?", name);
             long now = Shared.Now;
@@ -104,11 +106,16 @@ namespace AgentRoom
 
         public Map Execute(Map request, bool browser = false)
         {
+            string op = request.Text("op");
+            if (op == "invite.catalog" && browser) return InvitationCatalog();
+            if (op == "ag.take" && !browser && request.Flag("wait")) delegateReady.WaitOne(4200);
             lock (sync)
             {
                 if (closed) throw new IOException("房间正在关闭。");
-                string op = request.Text("op");
                 var result = new Map();
+                if (op == "board" || op == "request.cancel" || op == "invite.add" || op == "post" ||
+                    op.StartsWith("admin.") || op.StartsWith("ag.") || op == "invite.accept")
+                    ExpireRequests();
                 switch (op)
                 {
                     case "status":
@@ -125,7 +132,24 @@ namespace AgentRoom
                         result["decisions"] = Decisions();
                         result["agents"] = Agents();
                         result["claims"] = Claims();
+                        AddRoutingStatus(result);
                         break;
+                    case "invite.add":
+                    case "request.cancel":
+                        if (!browser) throw new ArgumentException("请从房间看板提交。");
+                        if (op == "invite.add") result["request"] = Invite(request);
+                        else CancelRequest(request.Number("id"));
+                        break;
+                    case "admin.reload":
+                    case "admin.status":
+                    case "admin.test":
+                    case "admin.mcp":
+                    case "admin.hello":
+                    case "ag.take":
+                    case "ag.failed":
+                    case "invite.accept":
+                        if (browser) throw new ArgumentException("仅限本机客户端。");
+                        return LocalRequest(op, request);
                     case "readme": result["readme"] = RoomDocs.ReadGuide(room); break;
                     case "agent.list": result["agents"] = Agents(); break;
                     case "claim.list": result["claims"] = Claims(); break;
@@ -155,7 +179,9 @@ namespace AgentRoom
                             if (op == "read") Read(request, agent, result);
                             else
                             {
-                                result["item"] = Update(op, request, agent);
+                                var item = Update(op, request, agent);
+                                result["item"] = item;
+                                if (browser && op == "post") RouteMention(item, request.Flag("manage"), result);
                                 revision++;
                             }
                             db.Query("COMMIT");
@@ -252,7 +278,8 @@ namespace AgentRoom
                     {
                         string state = req.Text("state");
                         if (!States.Contains(state)) throw new ArgumentException("任务状态可选 todo、doing、blocked、done。");
-                        if (owner.Length > 0 && owner != agent && task.Text("creator") != agent && agent != "web")
+                        if (owner.Length > 0 && owner != agent && task.Text("creator") != agent &&
+                            agent != "web" && agent != CodexLink.Admin)
                             throw new InvalidOperationException("任务由 " + names.Display(owner) + " 负责。");
                         db.Query("UPDATE tasks SET state = ?, updated_at = ? WHERE id = ?", state, now, id);
                     }
@@ -293,7 +320,7 @@ namespace AgentRoom
 
         public void Dispose()
         {
-            lock (sync) { closed = true; db.Dispose(); }
+            lock (sync) { closed = true; delegateReady.Set(); db.Dispose(); }
         }
     }
 }

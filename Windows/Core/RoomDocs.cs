@@ -34,6 +34,19 @@ namespace AgentRoom
                 "tool_timeout_sec = 620";
         }
 
+        public static string Administrator(Room room, string role, bool team)
+        {
+            const string server = "agent-room-admin";
+            var args = team ? new[] { "mcp", "--admin", role, "--team" } : new[] { "mcp", "--admin", role };
+            if (role == "codex")
+                return "[mcp_servers." + server + "]\ncommand = " + Shared.Json(Paths.Cli) +
+                    "\nargs = " + Shared.Json(args) + (team ? "" : "\nenv = { ROOM_HOME = " + Shared.Json(room.Home) + " }") +
+                    "\ntool_timeout_sec = 30";
+            return Shared.Json(new { mcpServers = new Map { { server, new {
+                command = Paths.Cli, args, timeoutSeconds = 30, env = team ? new Map() : new Map { { "ROOM_HOME", room.Home } }
+            } } } });
+        }
+
         public static string Join(Room room, string agent)
         {
             return "Set-Location -LiteralPath " + Quote(room.Home) + "\r\n" +

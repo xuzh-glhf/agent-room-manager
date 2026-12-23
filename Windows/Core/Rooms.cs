@@ -267,6 +267,7 @@ namespace AgentRoom
                 Shared.Write(room.FileAt(MetaFile), Shared.Json(room), false);
                 written.Add(room.FileAt(MetaFile));
                 RoomDocs.Ensure(room, written);
+                CodexLink.Inherit(room, written);
                 Register(room, false);
             }
             catch
