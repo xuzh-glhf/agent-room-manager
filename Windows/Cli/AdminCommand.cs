@@ -44,6 +44,11 @@ namespace AgentRoom
                 case "unbind": break;
                 case "ag-profile": return SetDelegateProfile(room, args);
                 case "upgrade-listener": return Ipc.Call(room, new Map { { "op", "admin.upgrade" } });
+                case "verify-invite":
+                    return Ipc.Call(room, new Map { { "op", "invite.verify" }, { "id", args.Int("confirm-id") } });
+                case "resume-invite":
+                    return Ipc.Call(room, new Map { { "op", "admin.resume" }, { "id", args.Int("confirm-id") },
+                        { "target", args.Get("thread") }, { "profile", MemberId.Parse(args.Get("as")).Name } });
                 case "test": return Ipc.Call(room, new Map { { "op", "admin.test" } });
                 case "status":
                     if (Lifecycle.Probe(room) != null) return Ipc.Call(room, new Map { { "op", "admin.status" } });

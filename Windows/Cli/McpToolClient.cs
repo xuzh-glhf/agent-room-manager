@@ -31,12 +31,20 @@ namespace AgentRoom
                 if (args.Count == 5) input["reply"] = args.Word(4);
             }
             else throw new ArgumentException("此管理角色不支持该 MCP 工具。");
+            return Call(null, role, args.Has("team"), tool, input);
+        }
+
+        // Room-owned transport. Only the local process supplies the ticket.
+        // The model supplies a decision, never a command line or a room path.
+        public static Map Call(Room room, string role, bool team, string tool, Map input)
+        {
             string name = "room_admin_" + tool;
             var start = new ProcessStartInfo(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "room.exe"),
-                "mcp --admin " + role + (args.Has("team") ? " --team" : "")) {
+                "mcp --admin " + AdminMcp.Role(role) + (team ? " --team" : "")) {
                 UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardOutputEncoding = Shared.Utf8, StandardErrorEncoding = Shared.Utf8 };
+            if (room != null) start.EnvironmentVariables["ROOM_HOME"] = room.Home;
             using (var child = Process.Start(start))
             {
                 try

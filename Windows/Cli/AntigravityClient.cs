@@ -199,8 +199,11 @@ namespace AgentRoom
             req["listener"] = instance;
             req["auto"] = !string.IsNullOrWhiteSpace(Shared.Env("ANTIGRAVITY_CSRF_TOKEN"));
             req["observe"] = true;
+            RefreshModels();
+            req["models"] = verifiedModels;
             var response = Ipc.Call(destination, req, 2500);
             if (busy || response.Flag("standby")) return;
+            if (response.Text("usage") != "") ReportUsage(destination, local, response.Text("usage"));
             var work = response.Child("dispatch");
             if (work.Count == 0)
             {
@@ -212,13 +215,9 @@ namespace AgentRoom
                 try { Send(destination, local, work); }
                 catch (Exception ex)
                 {
-                    var failed = Message("ag.failed");
-                    failed["binding"] = local.key;
-                    failed["code"] = work.Text("code");
-                    if (ex is AutoPresetException) failed["reason"] = "auto";
-                    else if (ex is ArgumentException && work.Text("mode") == "new") failed["reason"] = "model";
-                    try { Ipc.Call(destination, failed); }
-                    catch (Exception) { } // The room may have restarted or already consumed the receipt.
+                    var failure = ex as DeliveryException;
+                    ReportFailure(destination, local, work, failure != null ? failure.Reason :
+                        ex is AutoPresetException ? "auto" : ex is ArgumentException ? "model" : "transport");
                 }
                 finally { sending = false; }
             });
@@ -226,31 +225,15 @@ namespace AgentRoom
 
         void Send(Room destination, CodexLink local, Map work)
         {
-            string title = "--title=" + work.Text("title");
-            if (work.Text("mode") == "new")
+            if (work.Text("native") == "task" || work.Text("native") == "invite")
             {
-                string model = GeminiModel.LaunchId(MemberId.Parse(work.Text("profile")));
-                if (work.Text("review", "auto") == "auto")
-                {
-                    string target = CreateAutoConversation(work.Text("title"), model);
-                    RegisterTarget(destination, local, work, target);
-                    AgentApi("send-message", title, target, work.Text("prompt"));
-                }
-                else
-                {
-                    var created = AgentApi("new-conversation", "--model=" + model, title, work.Text("prompt"));
-                    Guid id;
-                    if (Guid.TryParseExact(created.Text("conversationId", created.Text("cascadeId")), "D", out id))
-                        RegisterTarget(destination, local, work, id.ToString());
-                }
+                SendNative(destination, local, work);
+                return;
             }
-            else
-            {
-                Guid target;
-                if (!Guid.TryParseExact(work.Text("target"), "D", out target) || target == Guid.Empty)
-                    throw new ArgumentException("无效的目标对话。");
-                AgentApi("send-message", title, target.ToString(), work.Text("prompt"));
-            }
+            // Only admin MCP wake-ups travel as agent notifications.
+            if (work.Text("mode") != "existing" || !Paths.Same(work.Text("target"), local.ag_thread))
+                throw new DeliveryException("version");
+            AgentApi("send-message", "--title=" + work.Text("title"), local.ag_thread, work.Text("prompt"));
         }
     }
 }

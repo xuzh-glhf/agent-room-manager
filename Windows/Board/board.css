@@ -101,6 +101,7 @@ h3 { font-size: 15px }
 .tag.decision { background: #e1f5ef; color: #08765f }
 .tag.question { background: #fff0dc; color: #9b5c10 }
 .tag.status { background: #e9f2fc; color: #356691 }
+.tag.assignment { background: #ebeaff; color: #4b48aa }
 .message p, .task p, .record p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.75; margin-top: 5px }
 .message p { font-size: 15px }
 .receipt { margin-top: 6px; width: fit-content; max-width: 100%; font-size: 12px; color: var(--muted) }
@@ -223,6 +224,16 @@ a.file-name:hover, a.file-name:focus-visible { text-decoration: underline; color
 #mention-empty { padding: 12px 9px 15px; color: var(--muted); font-size: 13px }
 #body { padding: 4px 0; font-size: 15px; width: 100%; min-height: 55px; resize: none; border: 0; outline: 0 }
 #compose:focus-within { border-top-color: #a0a6ff }
+#quota-open { white-space: nowrap; font-size: 13px; font-weight: 600; flex-shrink: 0 }
+#quota-panel { padding: 12px 20px 14px; border-bottom: 1px solid var(--line); background: #fbfcff; max-height: 32vh; overflow: auto }
+#quota-panel h3 small { font-size: 11px; font-weight: 400; color: var(--muted); margin-left: 5px }
+#quota-results { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(230px,100%),1fr)); gap: 8px; margin-top: 8px }
+.quota-row { border: 1px solid var(--line); padding: 9px 12px; border-radius: 10px; background: white; font-size: 13px }
+.quota-row small { color: var(--muted) }
+.quota-row p { margin: 4px 0 0; white-space: pre-line; font-variant-numeric: tabular-nums; line-height: 1.65; overflow-wrap: anywhere }
+#quota-mode { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; font-size: 12px; color: #265d54; padding: 8px 11px; margin-bottom: 9px; background: #edf8f5; border-radius: 8px }
+#quota-mode button { font-size: 12px }
+@media(max-width:500px) { #compose .toolbar { flex-wrap: wrap } #compose .toolbar select { max-width: 96px } #quota-panel { padding: 10px 12px } }
 .toolbar { display: flex; align-items: center; gap: 12px; justify-content: flex-end }
 .toolbar select, .task select { color: var(--muted); padding: 6px; font-size: 13px }
 .toolbar small { margin-left: auto; color: var(--muted) }
@@ -257,6 +268,9 @@ aside { display: grid; gap: 16px }
 .task { padding: 14px; border-radius: 10px; margin-top: 10px }
 .task h3, .record h3 { margin-top: 8px; overflow-wrap: anywhere }
 .task p { color: var(--muted); font-size: 13px }
+.task .dispatch-error { color: #94431c; font-size: 12px; line-height: 1.55 }
+.task-links { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin-top: 12px }
+.task-links button { font-size: 12px }
 .task .heading { margin-top: 15px; gap: 6px; flex-wrap: wrap; font-size: 13px; overflow-wrap: anywhere }
 .task .heading select { max-width: 100% }
 .task .heading span { color: var(--muted) }

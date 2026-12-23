@@ -39,6 +39,8 @@ namespace AgentRoom
   room.exe admin bind --project PATH --codex EXE --thread UUID [--ag-thread UUID --ag-project UUID [--ag-profile NAME]]
   room.exe admin ag-profile --ag-profile NAME [--default]    同步管理对话已选择的模型和强度，默认 Gemini Carbon Medium
   room.exe admin status|test|unbind          检查、联通测试或解除管理对话绑定
+  room.exe admin resume-invite --confirm-id ID --thread UUID --as NAME   恢复已审核的空会话邀请
+  room.exe admin verify-invite --confirm-id ID   只读核对原邀请回执，不再次发送
   room.exe admin upgrade-listener           通过双管理员 MCP 升级在线的 Antigravity 监听器，会使用模型额度
   room.exe admin defaults [on|off]          查看或切换新房间继承。admin bind --default 设置默认管理组
   room.exe ag listen [--team]               在管理对话的后台终端中保持连接

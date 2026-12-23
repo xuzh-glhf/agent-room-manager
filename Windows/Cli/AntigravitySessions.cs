@@ -17,7 +17,7 @@ namespace AgentRoom
 
         // Both values come from the dedicated conversation's own terminal.
         // Never take an address, HTTP method, header or preset from room text.
-        static Map LocalCall(string service, string method, object payload)
+        static Map LocalCall(string service, string method, object payload, int timeout = 3500)
         {
             Uri address;
             string token = Shared.Env("ANTIGRAVITY_CSRF_TOKEN");
@@ -30,7 +30,7 @@ namespace AgentRoom
             request.Method = "POST";
             request.Proxy = null;
             request.AllowAutoRedirect = false;
-            request.Timeout = request.ReadWriteTimeout = 3500;
+            request.Timeout = request.ReadWriteTimeout = timeout;
             request.ContentType = "application/json";
             request.Headers["Connect-Protocol-Version"] = "1";
             request.Headers[service == Conversations ? "x-antigravity-csrf-token" : "x-codeium-csrf-token"] = token;
@@ -58,7 +58,7 @@ namespace AgentRoom
             }
         }
 
-        string CreateAutoConversation(string title, string model)
+        string CreateMemberConversation(string title, string model, bool auto)
         {
             // The desktop agentapi launcher has no --mode. Create an empty
             // conversation and apply only that conversation's annotation before
@@ -76,13 +76,18 @@ namespace AgentRoom
                     target.ToString() == thread || target.ToString() == link.thread ||
                     !Paths.Same(conversation.Child("metadata").Text("projectId"), project.ToString()))
                     throw new InvalidOperationException();
-                LocalCall(LanguageServer, "UpdateConversationAnnotations", new {
-                    cascadeId = target.ToString(), mergeAnnotations = true,
-                    annotations = new { permissionPreset = "AGENT_PERMISSION_PRESET_AUTO" }
-                });
+                if (auto)
+                    LocalCall(LanguageServer, "UpdateConversationAnnotations", new {
+                        cascadeId = target.ToString(), mergeAnnotations = true,
+                        annotations = new { permissionPreset = "AGENT_PERMISSION_PRESET_AUTO" }
+                    });
                 return target.ToString();
             }
-            catch (Exception) { throw new AutoPresetException(); }
+            catch (Exception)
+            {
+                if (auto) throw new AutoPresetException();
+                throw new DeliveryException("create");
+            }
         }
 
         void RegisterTarget(Room destination, CodexLink local, Map work, string target)

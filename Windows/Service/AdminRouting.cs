@@ -6,23 +6,21 @@ namespace AgentRoom
     {
         // A wake-up contains no room data or requested action. It can redeem
         // just one random ticket, with a different one for each administrator.
-        string WakePrompt(CodexLink pinned, string role, string ticket)
+        string DelegateWake(CodexLink pinned, string ticket)
         {
             if (pinned.SharedTeam) ticket = room.id + ticket;
-            string tool = role == "codex" ? "room_admin_route" : "room_admin_receipt";
-            string cli = (pinned.SharedTeam ? "& " + PowerShellString(Paths.Cli) : CliPrefix()) +
-                " mcp-call --admin " + role + (pinned.SharedTeam ? " --team" : "");
-            string answer = role == "codex" ? "route TICKET <local|antigravity|decline> '简短判断' [--actions 'JSON数组']" :
-                "receipt TICKET <report|approve|decline> ['简短答复']";
-            return "Agent Room MCP 取件通知。你是此项目专用的 " + (role == "codex" ? "Codex" : "Antigravity") +
-                " RoomAdmin。本次允许并需要使用房间管理 MCP 工具，取代之前只回复文本的初始化要求。" +
-                "请立即调用 agent-room-admin 的 room_admin_inbox，参数 ticket 为 " + ticket +
-                "。读取后用同一个 ticket 调用 " + tool + " 完成处理。仅通过这两个 MCP 工具通信，勿用普通聊天、其他房间、" +
-                "文件或界面代替。若工具按需加载，使用 call_mcp_tool 指定 ServerName=agent-room-admin，" +
-                "或在可用的 MCP 工具目录中查找。不要在回复中重复取件码。\n" +
-                "若当前对话尚未加载工具，请用下列内置 MCP 客户端完成同样两次 tools/call。通过正常的本机授权流程运行。用上面的取件码替换 TICKET，" +
-                "从尖括号中选择一项，方括号为可选项。请用 PowerShell 参数传递答复，不拼接或执行房间数据。\n" +
-                cli + " inbox TICKET\n" + cli + " " + answer;
+            return "本机用户有一项已通过 Codex 审核的房间请求。通过 agent-room-admin 的 room_admin_inbox 取件，" +
+                "再用 room_admin_receipt 回执。两次使用同一 ticket " + ticket +
+                "。按需加载时请在 MCP 工具目录查找。不要用命令行收发、转述取件码或自行另发邀请。";
+        }
+
+        void MarkAdminRead(Map job, string reader)
+        {
+            int source = job.Number("source");
+            if (source == 0 || (job.Text("category") != "mention" && job.Text("category") != "members")) return;
+            MarkRead(source, reader);
+            foreach (var parent in DirectParent(source))
+                if (!Paths.Same(parent.Text("agent"), reader)) MarkRead(parent.Number("id"), reader);
         }
 
         Map AdminCall(Map request)
@@ -44,14 +42,11 @@ namespace AgentRoom
             if (tool == "admin.inbox")
             {
                 data["instructions"] = primary ? reviewText : DelegatePrompt(job);
-                if (job.Number("source") > 0 && (job.Text("category") == "mention" || job.Text("category") == "members"))
-                {
-                    MarkRead(job.Number("source"), primary ? CodexLink.Admin : "AntigravityRoomAdmin");
-                    foreach (var parent in DirectParent(job.Number("source")))
-                        if (!Paths.Same(parent.Text("agent"), primary ? CodexLink.Admin : "AntigravityRoomAdmin"))
-                            MarkRead(parent.Number("id"), primary ? CodexLink.Admin : "AntigravityRoomAdmin");
-                }
-                Stage(job, read, primary ? "Codex 已通过 MCP 取件，正在判断" : "Antigravity 已通过 MCP 取件，等待回执", code);
+                // The local MCP client picks up on Codex's behalf. Only the
+                // correlated native user item proves delivery to that thread.
+                if (!primary) MarkAdminRead(job, "AntigravityRoomAdmin");
+                Stage(job, primary ? "review_dispatch" : read,
+                    primary ? "房间已通过 MCP 取件，等待 Codex 会话接收" : "Antigravity 已通过 MCP 取件，等待回执", code);
             }
             else
             {

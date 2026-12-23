@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="room-session" content="{{session}}">
+  <meta name="room-identity" content="{{identity}}">
+  <meta name="room-version" content="{{version}}">
   <title>Agent Room</title>
   <link rel="icon" href="/icon.png">
   <link rel="stylesheet" href="/board.css">
@@ -49,7 +51,14 @@
             <input id="query" type="search" placeholder="搜索消息、成员或附件" aria-label="搜索消息、成员或附件" maxlength="200">
           </form>
         </div>
-        <div class="attention-wrap"><div id="attention" role="status" aria-live="polite" aria-atomic="true" hidden></div></div>
+        <div class="attention-wrap">
+          <div id="attention" role="status" aria-live="polite" aria-atomic="true" hidden></div>
+          <div id="quota-panel" hidden>
+            <div class="heading"><h3>账号额度 <small>仅在本机显示 · 不写入聊天记录</small></h3>
+              <button type="button" class="link" id="quota-close">收起</button></div>
+            <div id="quota-results" role="status" aria-live="polite"></div>
+          </div>
+        </div>
         <div id="feed" tabindex="0" aria-label="消息记录">
           <button id="older" class="link" hidden>查看更早消息</button>
           <div id="conversation"></div>
@@ -65,7 +74,8 @@
             <p id="mention-empty" role="status" hidden></p>
           </div>
           <textarea id="body" rows="2" maxlength="8000" required aria-label="消息内容" aria-controls="mention-list"
-                    aria-describedby="chat-shortcuts" aria-autocomplete="list" aria-haspopup="listbox" placeholder="输入消息，键入 @ 选择成员"></textarea>
+                    aria-describedby="chat-shortcuts" aria-autocomplete="list" aria-haspopup="listbox" placeholder="输入任务或消息，键入 @ 选择执行者"></textarea>
+          <div id="quota-mode" hidden><span>直接查询客户端额度，不发给模型。</span><button type="button" id="quota-normal" class="link">改为派给智能体</button></div>
           <div id="admin-options" hidden>
             <span>本次交给 RoomAdmin 处理，会使用模型额度。</span>
             <div class="admin-permissions">
@@ -95,10 +105,11 @@
             <button type="button" id="mention-button" aria-label="提及成员" title="提及成员" aria-haspopup="listbox"
                     aria-expanded="false" aria-controls="mention-list">@</button>
             <select id="kind" aria-label="消息类型">
-              <option value="msg">普通消息</option><option value="status">进度</option>
+              <option value="msg">普通消息</option><option value="task">派发任务</option><option value="status">进度</option>
               <option value="proposal">提案</option><option value="question">问题</option>
               <option value="decision">决策</option><option value="artifact">产物</option>
             </select>
+            <button type="button" id="quota-open" class="link" title="直接查询当前客户端账号，不发送模型请求">查额度</button>
             <small id="chat-shortcuts">Enter 发送 · Ctrl+Enter 换行</small>
             <button class="primary" type="submit" aria-keyshortcuts="Enter" title="Enter 发送 · Ctrl+Enter 换行"><svg><use href="#send"/></svg>发送</button>
           </div>

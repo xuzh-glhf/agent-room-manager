@@ -14,7 +14,7 @@ namespace AgentRoom
     internal sealed class Board : IDisposable
     {
         static readonly string[] Allowed = { "board", "tail", "message", "search", "post", "task.add", "task.claim", "task.update", "decision.add",
-            "invite.catalog", "invite.add", "request.cancel", "admin.upgrade", "admin.plan" };
+            "invite.catalog", "invite.add", "invite.verify", "request.cancel", "admin.upgrade", "admin.plan", "usage.read" };
         readonly string session = Shared.Secret();
         readonly Action<string> log;
         readonly SemaphoreSlim slots = new SemaphoreSlim(32);
@@ -48,7 +48,8 @@ namespace AgentRoom
         {
             this.store = store;
             if (listener == null) return;
-            assets["/"] = Shared.Utf8.GetBytes(Shared.Resource("board.html").Replace("{{session}}", session));
+            assets["/"] = Shared.Utf8.GetBytes(Shared.Resource("board.html").Replace("{{session}}", session)
+                .Replace("{{identity}}", store.BoardIdentity).Replace("{{version}}", Shared.Version));
             assets["/board.js"] = Shared.Utf8.GetBytes(Shared.Resource("files.js") + "\n" +
                 Shared.Resource("board.js") + "\n" + Shared.Resource("invite.js"));
             assets["/board.css"] = Shared.Utf8.GetBytes(Shared.Resource("board.css"));

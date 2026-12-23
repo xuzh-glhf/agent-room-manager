@@ -38,12 +38,14 @@ namespace AgentRoom
             db.Query(@"CREATE TABLE IF NOT EXISTS room_channels (
                 reader TEXT COLLATE NOCASE PRIMARY KEY, client TEXT NOT NULL, fingerprint TEXT NOT NULL, target TEXT NOT NULL)");
             // The old cursor may have skipped messages via --mentions or --since.
-            // Only known MCP inbox calls can be reconstructed without guessing.
+            // An automatic Codex inbox call alone does not prove delivery.
             if (db.One("SELECT name FROM sqlite_master WHERE type='table' AND name='room_mcp_events'") != null)
                 db.Query(@"INSERT OR IGNORE INTO room_receipts
                     SELECT j.source, CASE e.client WHEN 'codex' THEN 'RoomAdmin' ELSE 'AntigravityRoomAdmin' END, e.created_at
                     FROM room_mcp_events e JOIN room_jobs j ON j.id=e.job_id
-                    WHERE j.source>0 AND j.category IN ('mention','members') AND e.tool='room_admin_inbox'");
+                    WHERE j.source>0 AND j.category IN ('mention','members') AND
+                    ((e.client='antigravity' AND e.tool='room_admin_inbox') OR
+                    (e.client='codex' AND e.tool='room_admin_route'))");
         }
 
         void MarkRead(int id, string name)
@@ -146,7 +148,7 @@ namespace AgentRoom
                     ((List<string>)readers[key]).Add(names.Display(row.Text("reader")));
                 }
                 foreach (var row in db.Query(@"SELECT m.id,m.agent,m.body,p.agent AS reply_author,
-                    (SELECT note FROM room_jobs j WHERE j.source=m.id AND j.category='discussion' LIMIT 1) AS roster,
+                    (SELECT group_concat(note, ',') FROM room_jobs j WHERE j.source=m.id AND j.category='discussion') AS roster,
                     EXISTS(SELECT 1 FROM room_jobs j WHERE j.source=m.id AND j.category='mention'
                         AND j.ended=0 AND j.stage IN ('forwarded','ag_wait','ag_read')) AS delegated
                     FROM messages m LEFT JOIN messages p ON p.id=m.reply_to WHERE m.id IN " + parameters, values))
@@ -289,7 +291,7 @@ namespace AgentRoom
                 bool discussion = job.Text("category") == "discussion";
                 bool target = discussion || stage == "accepting" || stage == "inviting";
                 bool ag = discussion ? job.Text("client") == "antigravity" :
-                    stage != "inviting" && stage != "reviewing" && stage != "review_read";
+                    stage != "inviting" && stage != "reviewing" && stage != "review_dispatch" && stage != "review_read";
                 string actor = target ? job.Text("profile") : ag ? "AntigravityRoomAdmin" : CodexLink.Admin;
                 Signal signal;
                 bool observed = jobSignals.TryGetValue(id, out signal) && signal.Stage == stage;

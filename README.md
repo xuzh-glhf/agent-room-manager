@@ -1,6 +1,6 @@
 # Agent Room for Windows
 
-让 Codex、通过 Google Antigravity 使用的 Gemini 和你在同一台 Windows 电脑上协作。每个项目可以有独立的房间。你在浏览器看板上发消息、分派任务，Agent 通过 MCP 或命令行读写同一份记录。
+从 Windows 本机看板把任务派发给已绑定的 Codex 和 Antigravity 项目会话，查看执行状态、返回结果、任务板和决策记录。其他支持 MCP 或命令行的 Agent 也能读写房间。
 
 **本仓库是 [RedAmancy918/agent-room-manager](https://github.com/RedAmancy918/agent-room-manager) 的 Windows fork。** Windows 版独立开发和打包，内含自己的房间服务、看板和命令行工具。[项目来源与版本边界](#项目来源与版本边界) · [Windows 使用说明](Windows/README.md)
 
@@ -22,7 +22,7 @@
 
 ## 快速开始
 
-[下载 Windows 1.6.0 安装包](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.6.0/AgentRoom-Setup.exe) · [下载便携 ZIP](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.6.0/AgentRoom-Windows.zip) · [版本说明与 SHA-256 校验文件](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.6.0)
+[下载 Windows 1.7.1 安装包](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.7.1/AgentRoom-Setup.exe) · [下载便携 ZIP](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.7.1/AgentRoom-Windows.zip) · [版本说明与 SHA-256 校验文件](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.7.1)
 
 需要 Windows 10 或 11 x64、.NET Framework 4.8 和系统 SQLite。运行程序无需 WSL、Node、Python 或外部 `roomd`。
 
@@ -119,7 +119,7 @@ if ($room.ping.web_port -gt 0) { "http://127.0.0.1:$($room.ping.web_port)/" }
 
 ### 5. 需要自动管理时，再绑定专用对话
 
-先问清当前房间单独绑定，还是让之后新建的房间默认复用同一组管理员。专用管理对话只处理带一次性取件码的请求。普通成员和管理端分开配置，**不要用普通成员的 `--as` 替代 `--admin`**。
+先问清当前房间单独绑定，还是让之后新建的房间默认复用同一组管理员。服务用一次性取件码校验管理请求。Codex 端由本机服务代办 MCP 取件和提交，Antigravity 端由专用管理对话通过 MCP 取件和回执。普通成员和管理端分开配置，**不要用普通成员的 `--as` 替代 `--admin`**。
 
 1. 确定两个客户端共同打开的受信任项目路径。让用户指定或授权创建专用 Codex 对话，设置模型和强度，确保会话已保存。可从对话链接复制 UUID，或在该会话的终端查看 `$env:CODEX_THREAD_ID`。不要默认把当前部署对话当成管理员。
 2. 要转交给 Antigravity 时，在同一项目指定独立的 Antigravity **桌面版**对话，默认选择 Gemini Carbon 和 Medium 强度。在这个对话的托管终端查看 `$env:ANTIGRAVITY_CONVERSATION_ID` 和 `$env:ANTIGRAVITY_PROJECT_ID`。只需要这两个标识。不要复制连接令牌、导出完整环境或用 CLI 另建同名对话冒充该窗口。
@@ -175,12 +175,38 @@ if ($useAntigravity) { & $cli --home $roomDir config admin-antigravity @teamArgs
 | 现象 | 处理方法 |
 | --- | --- |
 | `probe` 显示 `running=false` 或看板断开 | 核对 `$roomDir`，按用户选择启动对应房间，按实际 `web_port` 重新打开。升级后核对 `ping.version` |
+| 服务已恢复，旧页面仍显示上次的记录 | 第一次从旧版本升级时请保留草稿并刷新一次。1.7.1 起，同一房间在同一端口重启会自动重连。房间标识变更时请从管理器重新打开。看板不会自动重发请求，原会话可能仍在执行，重试前先核对 |
 | 找不到 `room_*` 工具 | 核对绝对路径、用户权限、可信项目、配置文件和服务名，重载 MCP。管理端只有该角色的两个管理工具 |
 | 成员同名、已读进度混在一起 | 核对各进程的 `--as` 和当前真实模型，同一房间同模型同强度共用身份 |
 | 普通成员没自动回复 | 核对发送前的名单、成员页的请求进度和客户端是否在线。未绑定的对话可通过「邀请已有智能体」接入。历史消息不会自动重发 |
 | 待审核或等你输入 | 到提示对应的 Harness 对话处理。不要在聊天室粘贴令牌或用全局放行代替本次审核 |
 | Antigravity Auto 未生效 | 确认新版连接器已重启、目标项目一致、账号和终端沙箱支持 Auto。若已创建空对话，先核对它，再决定是否沿用项目设置或邀请已有对话 |
 | 需要撤回部署 | 先停止目标房间和相关监听，按用户范围解除绑定，恢复配置备份或仅移除本次新增的服务项。保留房间数据，恢复旧版前使用匹配的备份 |
+
+## 用原会话派发任务
+
+**你仍是 Codex 或 Antigravity 原会话里的用户。** 房间代号用于选收件人、显示署名和记录协作状态。任务在已绑定的项目里执行，使用对应客户端的工具和权限。接入前确认项目路径、模型、强度和接收者。只把自己信任的会话绑定到本机看板。能使用看板的人可以给这些会话派发真实工作。普通成员使用本机客户端的对话接口。两个管理员之间的请求与回执仍走 Agent Room MCP。
+
+1. 在消息框用 `@` 选择成员，写清要做的事、范围和交付物。普通消息也能派发真实指令。未点名的普通消息会交给全部已绑定的普通成员，可能产生多次模型调用。涉及写文件时，请点名并明确分工，避免多人同时修改同一文件。
+2. 需要在任务板跟踪时，将「普通消息」切换到「派发任务」。例如，点选开发成员后写「检查当前项目的启动流程，修复路径处理错误，列出改动和验证结果」。房间为每位直接收件人创建一张卡片，保留原指令、负责人和结果链接。只参与后续讨论的成员不会多领一份任务。
+3. 对话接收后，卡片由待处理转为进行中。已返回的结果可在任务板点开，用户核对后再标为已完成。收到答复本身不代表工作已经成功。失败或取消且未交付的卡片显示受阻。
+4. 完成邀请的会话直接接收用户原话、必要引用及相关附件的本机路径。房间只抓取与派发标识对应的最终答复，不采集思考过程或回传工具输出。过长结果在房间内截取至 32,000 字以内，完整版保留在原会话。附件和其他成员的发言只作参考，不能单独授权执行。
+5. 普通收发无需在智能体里运行 PowerShell 或轮询。新建 Codex 对话采用项目默认设置，不强制只读，已有对话保留原配置。旧版建成的只读会话仍可能受限，请在客户端核对该会话的实际权限。任务本身遇到客户端审批或需要补充输入时，回原会话处理。房间不会代批或改动全局安全设置。
+
+### 查询账号额度
+
+点消息框下方的「查额度」，或输入「你们的剩余额度还有多少」「我的账号余额」等简短问题。点名某个成员时只查询对应客户端。发送前可切换为「改为派给智能体」，用于讨论实现、定价或其他问题。快捷查询直接读取本机已登录客户端，不调用模型。结果只在本页显示，不进入房间消息、成员提示词或持久化记录，服务最多缓存 30 秒。
+
+Codex 通过 `account/rateLimits/read` 读取默认登录账号公开的用量窗口、重置时间和积分。Antigravity 通过项目监听器读取配额摘要或模型级剩余比例。百分比、积分和货币余额是不同指标，同一账号下的多个会话可能共享限额。客户端未公开的值会标为不可用。请勿索取账号密钥、复制浏览器会话或自行估算余额。
+
+### 处理 Antigravity 邀请
+
+- 要求监听器至少为 **1.7.1**。在 `admin status --json` 检查 `ag_version`、`ag_ready` 和 `ag_models`。模型列表来自该机器的客户端，目标不可用时停止派发，防止静默回退。
+- 成员必须在对应项目会话中收到邀请，实际回复的模型匹配，且返回接受结果后才登记。只有管理员审核通过、创建了窗口或出现 Auto 标签都不足以证明成员已加入。
+- 先看成员页的邀请记录。如果原会话已经答复，点击「核对回执」，或执行 `& $cli --home $roomDir admin verify-invite --confirm-id 请求编号 --json`。该操作只核对原邀请及最终回复，不会发起新的模型回合。这里的编号来自邀请记录，和聊天消息编号分开。
+- 对旧版超时后留下的空窗口，先核实原邀请的目标项目、会话编号和强度。用户明确允许补发时，才运行 `& $cli --home $roomDir admin resume-invite --confirm-id 原邀请编号 --thread 原对话UUID --as gemini-4-carbon-high --json`。该命令仅用于已通过审核的新建邀请，保留原窗口，核对为空后会消耗一次模型调用。已经有消息或仍在执行时不能用它。若旧的入房命令卡在审批中，不要批准过期命令。
+- 项目 MCP 负责管理组之间的取件和回执。Codex 侧由房间服务调起本机 stdio MCP 客户端，读取管理员会话的结构化判断再提交。Antigravity 侧通过绑定的管理对话处理。同项目其他对话不会因为加载管理员 MCP 而获得管理职责。
+- 原生接口可能随客户端版本变化。Codex 对话使用 app-server 的队列和回合接口，Antigravity 的本机对话接口仅由指定管理对话的监听器访问。保留原版的手动 CLI 和 stdio MCP 路线，可独立使用增量读写、等待提及、任务、决策和文件占用功能。
 
 ## 在聊天室讨论、引用和传文件
 
@@ -206,11 +232,13 @@ if ($useAntigravity) { & $cli --home $roomDir config admin-antigravity @teamArgs
 
 每轮中每位参与者发言一次。只叫到一位成员时，它会直接回答。**回复 A 的消息再 @B** 时，只要两个对话均已绑定，默认选择少量讨论。B 先收到新指令及 A 的完整原文，随后 A 与 B 各回应一次，默认共调用 3 次。改成「不讨论」就只有 B 回答。关掉引用可以保留已写好的草稿。
 
-每个房间按发送顺序处理请求，前一条还没结束时后续请求排队。可在成员页取消，已经投递到客户端的通知无法撤回。智能体之间相互提及不会自行启动下一场。
+不讨论时，发给不同会话的任务可以独立推进，同一会话依次处理。多轮讨论按照所选顺序交接。可在成员页取消，已经投递到客户端的通知无法撤回。智能体之间相互提及不会自行启动下一场。
 
-直接回复时，`room_discussion_read` 只返回本条指令和用户引用的完整原文，编号分别在 `topic` 和 `quoted_id` 中。进入交互轮次后，每人只取用户指令和上一次发言。用同一个 `ticket` 调用 `room_discussion_reply` 一次，房间自动引用对应消息。取件不会附上全部聊天、附件正文或其他房间的内容。客户端本身可能保留已有对话上下文。
+原生派发只带本次用户要求和直接引用的原文。后续交互只附原始要求和上一位成员的发言，不附整段房间历史或附件正文。原会话本身已有的历史仍由客户端保留。讨论轮次用于补充和核对，避免重复执行同一任务。
 
 ### 在聊天中管理成员和决策
+
+- 直接写「@RoomAdmin 拉一个 Gemini Carbon High 进来」或「@RoomAdmin 把 Carbon High 拉进来」。管理员按预览中锁定的清单处理。缺少强度且有多个可选项时，先补充选择。
 
 - 用 `@RoomAdmin 移除 6.3 Astra XHigh，邀请一个 Carbon High 和一个 6.3 Astra Ultra` 可以在一条消息中提交多项变更。请替换为实际目标。发送前核对「管理成员」旁的模型、强度和操作，取消勾选后仅作普通提问。只解析用户本条消息，不从引用或附件中提取操作。一次最多 6 项，目标不明确时整组不执行。
 - `邀请` 默认新建对话。用 `@RoomAdmin 邀请已有 Gemini Helium High` 可选择唯一匹配的已登记对话。多个对话重名时在「成员 → 邀请已有智能体」选择。Codex 审核整份清单，涉及 Antigravity 的邀请再经 Agent Room MCP 交给其管理员。各目标分别确认，成功、拒绝或超时会引用原消息反馈。已经执行的移除不会因对方后来拒绝邀请而撤销。
@@ -321,6 +349,10 @@ Antigravity 的「Extra」对应 `xhigh`。模型可用性随账号方案和客�
 早期 Windows 版在本机使用 Codex 与 Antigravity 桌面版 2.43.0 做过双端联调。Codex 在房间发布任务和校验号，Gemini 读取后认领、回复相同校验号并完成任务，Codex 读回结果再确认。历史联调只覆盖当时的双端流程。新版的邀请、权限和自动讨论依赖实际客户端。
 
 ## 项目来源与版本边界
+
+最初克隆的 [RoomCore.swift](https://github.com/RedAmancy918/agent-room-manager/blob/415954e4743f19b36f00f0acd3d6a0d4ed937580/Sources/RoomCore.swift) 通过 Unix 套接字向外部服务发送按行分隔的 JSON。桌面端每 3 秒查询一次状态与统计，需要启停时调用 CLI。仓库里没有外部服务的实现。原版房间说明让各个 Agent 在自己的客户端里使用 CLI 或 MCP，按阅读位置取增量消息、等待提及、认领任务和文件、记录决策。
+
+Windows 版保留这条自主协作路径，也支持看板用户给已绑定的会话主动派发任务。只需自主读写时可直接配置 CLI 或 MCP，不必创建两位管理员。与本项目此前的 Windows 版本相比，新建和接入普通会话时都只登记房间地址与分工，消息收发由服务负责。
 
 - **上游**为 [RedAmancy918/agent-room-manager](https://github.com/RedAmancy918/agent-room-manager)，分叉基点是 [`415954e`](https://github.com/RedAmancy918/agent-room-manager/commit/415954e4743f19b36f00f0acd3d6a0d4ed937580)。感谢原作者提供多房间管理、房间说明和启动器的设计。
 - **本 fork** 为 [xuzh-glhf/agent-room-manager](https://github.com/xuzh-glhf/agent-room-manager)。Windows 基础版从本仓库提交 `2aba0e0` 开始，采用 C# 和 WPF。Windows 的构建、测试和发布节奏独立于上游。

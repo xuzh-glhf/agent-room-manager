@@ -15,6 +15,7 @@ namespace AgentRoom
         readonly MemberNames names;
         readonly Room room;
         readonly Map ping;
+        public string BoardIdentity { get { return Shared.Digest(room.id + "\n" + room.Home.ToUpperInvariant()); } }
         int revision;
         bool closed;
 
@@ -132,6 +133,10 @@ namespace AgentRoom
                     ExpireRequests();
                 switch (op)
                 {
+                    case "usage.read":
+                        if (!browser) throw new ArgumentException("仅供本机用户查看。");
+                        ExpireAdminHealth(Shared.Now);
+                        return AccountUsage(request.Text("client"));
                     case "status":
                         result["ping"] = ping;
                         result["stats"] = Stats();
@@ -164,7 +169,12 @@ namespace AgentRoom
                     case "admin.upgrade":
                         result["request"] = RequestListenerUpgrade();
                         break;
+                    case "invite.verify":
+                        ExpireRequests();
+                        result["request"] = VerifyInvitation(request.Number("id"));
+                        break;
                     case "admin.reload":
+                    case "admin.resume":
                     case "admin.profile":
                     case "admin.status":
                     case "admin.test":
@@ -175,6 +185,9 @@ namespace AgentRoom
                     case "ag.started":
                     case "ag.activity":
                     case "ag.failed":
+                    case "ag.usage":
+                    case "ag.delivery":
+                    case "ag.result":
                     case "invite.accept":
                         if (browser) throw new ArgumentException("仅限本机客户端。");
                         return LocalRequest(op, request);
@@ -268,7 +281,13 @@ namespace AgentRoom
                 ORDER BY id DESC LIMIT ?) ORDER BY id", before, before, limit);
         }
 
-        List<Map> Tasks() { return db.Query("SELECT * FROM tasks ORDER BY (state = 'done'), updated_at DESC, id DESC LIMIT 200"); }
+        List<Map> Tasks()
+        {
+            return db.Query(@"SELECT t.*,d.source AS message_id,d.result AS result_id,j.stage AS dispatch_stage,
+                CASE WHEN d.result IS NULL AND j.stage IN ('failed','cancelled') THEN j.detail END AS dispatch_error
+                FROM tasks t LEFT JOIN room_dispatches d ON d.task_id=t.id LEFT JOIN room_jobs j ON j.id=d.job_id
+                ORDER BY (t.state='done'), t.updated_at DESC,t.id DESC LIMIT 200");
+        }
         List<Map> Agents()
         {
             var agents = db.Query(@"SELECT name,created_at,last_seen,cursor,
@@ -327,7 +346,7 @@ namespace AgentRoom
             result["cursor"] = cursor;
         }
 
-        Map Update(string op, Map req, string agent, bool hasFiles = false)
+        Map Update(string op, Map req, string agent, bool hasFiles = false, bool nativeReply = false)
         {
             long now = Shared.Now;
             int id = req.Number("id");
@@ -335,8 +354,14 @@ namespace AgentRoom
             {
                 case "post":
                     string kind = req.Text("kind", "msg");
-                    string body = hasFiles && req.Text("body") == "" ? "" : Required(req, "body", 8000);
-                    if (!Kinds.Contains(kind)) throw new ArgumentException("未知消息类型。");
+                    string body = hasFiles && req.Text("body") == "" ? "" : Required(req, "body", nativeReply ? 32000 : 8000);
+                    if (kind == "task" && agent == "web")
+                    {
+                        if (!req.ContainsKey("speakers") || !(req["speakers"] is System.Collections.IList) ||
+                            ((System.Collections.IList)req["speakers"]).Count == 0)
+                            throw new ArgumentException("请为任务选择已关联的执行者。");
+                    }
+                    else if (!Kinds.Contains(kind)) throw new ArgumentException("未知消息类型。");
                     int parent = req.Number("reply_to");
                     if (req.ContainsKey("reply_to") && (parent <= 0 || db.One("SELECT id FROM messages WHERE id=?", parent) == null))
                         throw new ArgumentException("回复的消息不在当前房间中。");

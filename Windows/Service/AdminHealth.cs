@@ -11,9 +11,10 @@ namespace AgentRoom
         const int CodexLifetime = 30000;
         // Only changes to the listener protocol require a new managed
         // terminal and a paid handoff via both admins.
-        static readonly Version MinimumListenerVersion = new Version(1, 5, 0);
+        static readonly Version MinimumListenerVersion = new Version(1, 7, 1);
         Version listenerRelease;
         string listenerVersion = "", listenerInstance = "";
+        string listenerModels = "";
         long listenerSince;
         bool listenerReady, codexOnline;
         long codexSeen, watchUntil, nextWatch;
@@ -29,6 +30,7 @@ namespace AgentRoom
             online = supportsAuto = listenerReady = codexOnline = false;
             listenerRelease = null;
             listenerInstance = listenerVersion = "";
+            listenerModels = "";
             codexSeen = watchUntil = nextWatch = 0;
             watcher = null;
         }
@@ -132,6 +134,11 @@ namespace AgentRoom
                     listenerInstance != "" && listenerInstance != instance && supportsAuto == auto)) return false;
             }
             lastContact = Shared.Now;
+            if (req.Text("models") != listenerModels)
+            {
+                listenerModels = Short(req.Text("models"), 1024);
+                revision++;
+            }
             if (!online || listenerRelease != incoming || listenerInstance != instance || supportsAuto != auto)
             {
                 online = true;

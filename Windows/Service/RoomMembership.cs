@@ -19,11 +19,26 @@ namespace AgentRoom
         }
 
         readonly Dictionary<string, MemberPlan> memberPlans = new Dictionary<string, MemberPlan>();
-        const string RemoveVerbs = "移除|移出|踢出|踢掉|删除|请出|移走|remove|kick";
-        const string InviteVerbs = "邀请|新建|添加|新增|拉入|拉进|invite|add";
-        static readonly Regex MemberVerb = new Regex(@"^(?:(?:请|麻烦|帮我|帮忙|先|请你|分别|帮我把)\s*)*(?:(?<remove>" +
+        const string RemoveVerbs = "移除|移出|踢出|踢掉|删除|请出|移走|踢|remove|kick";
+        const string InviteVerbs = "邀请|新建|添加|新增|拉入|拉进来?|拉上|拉来|叫上|叫来|加入|加上|请来|请进|拉(?!取)|叫|喊|找|加|invite|add|bring";
+        const string Courtesy = @"^(?:(?:请你|请帮我|麻烦你|麻烦|帮我|帮忙|给我|替我|能否|能不能|可以|可不可以|先|分别|现在|请(?!出|来|进))\s*)+";
+        static readonly Regex MemberVerb = new Regex(@"^(?:(?<remove>" +
             RemoveVerbs + @")|(?<invite>" + InviteVerbs + @"))\s*[:：]?\s*", RegexOptions.IgnoreCase,
             TimeSpan.FromMilliseconds(100));
+
+        static string MemberPhrase(string part)
+        {
+            string text = Regex.Replace(part.Trim().Trim('：', ':').Trim(), Courtesy, "", RegexOptions.IgnoreCase,
+                TimeSpan.FromMilliseconds(80));
+            text = Regex.Replace(text, @"(?:一下|吧|呀|啊|嘛|吗|可以吗|谢谢|[？?。.!！])+$", "").Trim();
+            // Normalize 把 X 拉进来 and X 加入房间 before resolving the exact
+            // profile. Unknown words, negations and examples are never dropped.
+            var after = Regex.Match(text, @"^(?:(?:把|将|让)\s*)?(?<target>.+?)\s*(?<verb>拉进来|拉进(?:这个|当前|本)?(?:房间|群聊|群)|加进来|加到(?:这个|当前|本)?(?:房间|群聊|群)|加入(?:这个|当前|本)?(?:房间|群聊|群)|叫进来|请进来|进群|踢出去|移出房间|踢出群|移除|踢掉|移走|请出去)$",
+                RegexOptions.None, TimeSpan.FromMilliseconds(80));
+            if (after.Success && !MemberVerb.IsMatch(text))
+                text = (Regex.IsMatch(after.Groups["verb"].Value, "^(踢|移|请出)") ? "移除 " : "邀请 ") + after.Groups["target"].Value;
+            return text;
+        }
 
         static string MemberTitle(string name)
         {
@@ -38,6 +53,10 @@ namespace AgentRoom
             if (key.EndsWith("mid", StringComparison.Ordinal)) key = key.Substring(0, key.Length - 3) + "medium";
             if (key.EndsWith("middle", StringComparison.Ordinal)) key = key.Substring(0, key.Length - 6) + "medium";
             if (key.EndsWith("extra", StringComparison.Ordinal)) key = key.Substring(0, key.Length - 5) + "xhigh";
+            key = Regex.Replace(key, "(?:超高|极高)(?:强度|档)?$", "xhigh");
+            key = Regex.Replace(key, "高(?:强度|档)?$", "high");
+            key = Regex.Replace(key, "中(?:等)?(?:强度|档)?$", "medium");
+            key = Regex.Replace(key, "低(?:强度|档)?$", "low");
             return key;
         }
 
@@ -96,7 +115,7 @@ namespace AgentRoom
             var profiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (string part in Regex.Split(request.Trim(), @"[，,、;；。！!\r\n]+|以及|还有|然后|同时|再|并且|并|和|及|\band\b", RegexOptions.IgnoreCase))
             {
-                string target = part.Trim().Trim('：', ':').Trim();
+                string target = MemberPhrase(part);
                 if (target.Length == 0) continue;
                 var verb = MemberVerb.Match(target);
                 if (verb.Success)
@@ -104,17 +123,27 @@ namespace AgentRoom
                     operation = verb.Groups["remove"].Success ? "remove" : "new";
                     target = target.Substring(verb.Length).Trim();
                 }
-                if (operation == "") throw new ArgumentException("请直接写移除或邀请，并注明模型和强度。");
+                if (operation == "") throw new ArgumentException("未确定你要添加还是移除哪位成员。");
                 if (operation != "remove" && Regex.IsMatch(target, @"已有|现有|existing", RegexOptions.IgnoreCase))
                     operation = "existing";
                 else if (operation == "existing" && target.StartsWith("新建")) operation = "new";
                 target = Regex.Replace(target,
-                    @"^(?:(?:现在的|当前的|现有的?|已有的?|原来的|房间里的|这个|那个|分别|新建|一个|一位|一名|1个|1名|普通|智能体|成员|对话|模型|existing)\s*)+",
+                    @"^(?:(?:现在的|当前的|现有的?|已有的?|原来的|房间里的|这个|那个|分别|新建|一下|[一1]?[个名位]|普通|智能体|成员|对话|模型|existing|an?\b|new\b|agent\b)\s*)+",
                     "", RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(100));
-                target = Regex.Replace(target, @"(?:加入房间|进房间|入群|进群|入房|智能体|成员|对话|吧)[。.]?$", "").Trim().TrimEnd('.');
+                target = Regex.Replace(target, @"(?:\s*(?:加入(?:当前|这个|本)?(?:房间|群聊|群)?|(?:进|到)(?:当前|这个|本)?(?:房间|群聊|群)(?:里|来)?|进来|过来|入群|入房|来帮忙|来|智能体|成员|对话|模型|的|agent\b|in\b))+$",
+                    "", RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(100)).Trim().TrimEnd('.');
                 string key = MemberKey(target);
                 if (key.Length < 2) throw new ArgumentException("请补全每位成员的模型和强度。");
-                var matches = MemberOptions(operation, catalog).Where(c => MatchesMember(c.Text("profile"), key)).Take(2).ToList();
+                var options = MemberOptions(operation, catalog).ToList();
+                var matches = options.Where(c => MatchesMember(c.Text("profile"), key)).Take(2).ToList();
+                if (matches.Count == 0)
+                {
+                    var choices = options.Where(c => MatchesMember(c.Text("profile"), key + MemberId.Parse(c.Text("profile")).Effort)).ToList();
+                    if (choices.Count == 1) matches = choices;
+                    else if (choices.Count > 1)
+                        throw new ArgumentException("「" + Short(target, 48) + "」有多个选项，请补充强度或版本。" +
+                            string.Join("、", choices.Take(8).Select(c => MemberTitle(c.Text("profile")))));
+                }
                 if (matches.Count > 1) throw new ArgumentException("匹配到多个目标，请写完整模型名，或从成员页选择已有对话。");
                 if (matches.Count == 0)
                 {
@@ -158,7 +187,7 @@ namespace AgentRoom
                 return new Map { { "hint", "请在简短的 @RoomAdmin 消息中单独说明需要邀请或移除的成员。" } };
             // Catalog lookup may contact the local app-server. Never hold the
             // room lock while it runs and never send a draft to the model.
-            bool invites = Regex.IsMatch(body, InviteVerbs, RegexOptions.IgnoreCase);
+            bool invites = Regex.IsMatch(body, InviteVerbs + "|进群", RegexOptions.IgnoreCase);
             Map catalog = invites ? InvitationCatalog() : null;
             lock (sync)
             {
@@ -238,7 +267,7 @@ namespace AgentRoom
             foreach (string login in removed) memberSignals.Remove(login);
             // Retire affected queues before the active turn so cancelling one
             // cannot accidentally dispatch to a removed member.
-            foreach (var session in queuedDiscussions.Concat(new[] { discussion }).ToArray())
+            foreach (var session in queuedDiscussions.Concat(activeDiscussions.Values).ToArray())
                 if (session != null && session.Members.Any(m => removed.Contains(m.Text("reader"))))
                     CancelRequest(session.Id);
             ClearCatalog();

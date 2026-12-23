@@ -73,6 +73,8 @@ namespace AgentRoom
         readonly Process child;
         readonly CodexLink link;
         int sequence;
+        string unsettledId;
+        long unsettledSince;
 
         public CodexConnection(CodexLink link)
         {
@@ -213,7 +215,7 @@ namespace AgentRoom
         public string Create(MemberId member, string title)
         {
             var result = Request("thread/start", new { cwd = link.project, model = member.Model,
-                sandbox = "read-only", approvalPolicy = "on-request", ephemeral = false,
+                ephemeral = false,
                 config = new { model_reasoning_effort = member.Effort } });
             var thread = result.Child("thread");
             Guid id;
@@ -237,18 +239,36 @@ namespace AgentRoom
             Request("thread/queue/add", new { threadId = threadId, clientUserMessageId = requestId, input = input });
         }
 
-        public string Reply(string threadId, string requestId)
+        // Match the native user item, never the newest assistant text. A
+        // desktop session can contain manual turns and multiple queued items.
+        public string Reply(string threadId, string requestId, out bool read)
         {
-            var page = Request("thread/turns/list", new { threadId = threadId, limit = 10, itemsView = "full", sortDirection = "desc" });
+            read = false;
+            var page = Request("thread/turns/list", new { threadId = threadId, limit = 6, itemsView = "full",
+                deferImages = true, sortDirection = "desc" });
             foreach (var turn in page.Rows("data"))
             {
                 var items = turn.Rows("items").ToList();
                 if (!items.Any(m => m.Text("type") == "userMessage" && m.Text("clientId") == requestId)) continue;
+                if (items.Any(m => m.Text("type") == "userMessage" && m.Text("clientId") != requestId))
+                    throw new InvalidOperationException("该回合还包含其他用户输入，为保护会话内容，结果仅保留在 Codex。");
+                read = true;
                 if (turn.Text("status") == "inProgress") return null;
-                if (turn.Text("status") != "completed") throw new InvalidOperationException("对话已中断或执行失败。");
                 var answer = items.LastOrDefault(m => m.Text("type") == "agentMessage" &&
                     (m.Text("phase") == "final_answer" || m.Text("phase") == ""));
-                if (answer == null) throw new InvalidOperationException("对话未返回可用的答复。");
+                // A reader in another app-server sees an incomplete rollout
+                // as "interrupted" while the desktop writer is still running.
+                // An unfinished snapshot is not evidence of cancellation.
+                if (turn.Text("status") != "completed" || answer == null)
+                {
+                    if (turn.Text("status") == "interrupted" && turn.Text("completedAt") == "" &&
+                        turn.Child("error").Count == 0) return null;
+                    if (unsettledId != requestId) { unsettledId = requestId; unsettledSince = Shared.Now; }
+                    if (Shared.Now - unsettledSince < 12000) return null;
+                    if (turn.Text("status") == "completed")
+                        throw new InvalidOperationException("该回合没有可用的最终答复，请查看原会话。");
+                    throw new InvalidOperationException("Codex 回合已中断或执行失败，请查看原会话。");
+                }
                 return answer.Text("text").Trim();
             }
             return null;

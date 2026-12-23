@@ -50,22 +50,22 @@ function renderAdministration(snapshot) {
     node.tabIndex = -1;
     const heading = el('div', 'job-title');
     const labels = { done: '已完成', joined: '已加入', declined: '未接受', cancelled: '已取消', failed: '未完成',
-      queued: '排队中', codex_ready: '待邀请', reviewing: '待取件', review_read: '判断中', forwarded: '待转交',
+      queued: '排队中', codex_ready: '待邀请', reviewing: '待取件', review_dispatch: '待接收', review_read: '判断中', forwarded: '待转交',
       ag_wait: '已转交', ag_read: '已领取', approved: '已确认', inviting: '邀请中', accepting: '等候加入',
-      talk_queued: '排队中', talk_ready: '待连接', talk_wait: '待取件', talk_read: '已读', ag_starting: '等待接管' };
+      talk_queued: '排队中', talk_ready: '待连接', talk_wait: '待接收', talk_read: '已读', ag_starting: '等待接管', reconciling: '核对回执' };
     const subject = job.category === 'test' ? '双端联通测试' :
       job.category === 'connector' ? '更新 Antigravity 监听器' :
       job.category === 'discussion' ? (job.mode === 'direct' ? '直接回复' : '自动讨论') + ' · 消息 #' + job.source :
       job.category === 'members' ? '成员管理 · 消息 #' + job.source :
       job.category === 'mention' ? '提及 RoomAdmin · 消息 #' + job.source :
-      (job.mode === 'new' ? '新建智能体' : '邀请已有智能体');
+      (job.mode === 'new' ? '新建智能体' : job.mode === 'resume' ? '恢复空会话邀请' : '邀请已有智能体');
     const badge = el('span', 'badge', labels[job.stage] || job.stage);
     if (['done', 'joined'].includes(job.stage)) badge.classList.add('connected');
     if (['failed', 'declined'].includes(job.stage)) badge.classList.add('warning');
     const signal = snapshot.activity?.find(item => item.job === job.id);
     heading.append(el('strong', '', subject), signal && signal.state !== 'waiting' ? activityBadge(signal.state) : badge);
     node.append(heading);
-    if (job.profile && !(job.category === 'discussion' && job.ended)) {
+    if (job.profile) {
       const target = el('div', 'job-target');
       target.append(member(job.profile), el('span', '', job.client === 'codex' ? 'Codex' :
         'Antigravity' + (job.review === 'auto' ? ' · Auto' : job.review === 'inherit' ? ' · 沿用项目设置' : '')));
@@ -81,6 +81,16 @@ function renderAdministration(snapshot) {
     }
     const foot = el('div', 'job-foot');
     foot.append(el('time', '', '#' + job.id + ' · ' + time(job.updated_at)));
+    if (job.can_verify) {
+      const verify = action('核对回执', async () => {
+        verify.disabled = true;
+        try { await api('invite.verify', { id: job.id }); await refresh(true); }
+        catch (error) { notify(error.message); }
+        finally { verify.disabled = false; }
+      });
+      verify.title = '只核对原邀请和模型，不重新发送';
+      foot.append(verify);
+    }
     if (!job.ended) {
       const cancel = action('取消请求', async () => {
         cancel.disabled = true;
@@ -137,6 +147,8 @@ function setupInvitations() {
     const existing = mode === 'existing';
     $('review-field').hidden = review.disabled = !ag || existing || catalog.manual;
     const profile = model.value + '-' + effort.value;
+    const available = !catalog.manual && ag && state.snapshot.admin.ag_online && !state.snapshot.admin.ag_upgrade &&
+      state.snapshot.admin.ag_models;
     const present = state.snapshot?.agents.some(a => a.name === profile);
     let issue = '';
     if (!catalog.manual && ag && !state.snapshot.admin.delegate) issue = '请先关联 Antigravity RoomAdmin。';
@@ -147,6 +159,8 @@ function setupInvitations() {
     else if (!catalog.manual && existing && !currentTarget())
       issue = ag ? '请提供有效的对话 ID。' : thread.options.length > 1 ? '请选择要邀请的对话。' : '此项目中还没有可邀请的 Codex 对话。';
     else if (!model.value || !effort.value) issue = '请确认模型和推理强度。';
+    else if (available && available !== 'unavailable' && !chosen && !available.split(',').includes(profile))
+      issue = '当前 Antigravity 账号没有列出这个模型和强度。请核对客户端的模型列表。';
     else if (!existing && present && !catalog.manual) issue = '已有同名成员。请换一个模型或强度，或邀请已有智能体。';
     summary.replaceChildren();
     summary.hidden = !model.value || !effort.value;

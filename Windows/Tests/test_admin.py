@@ -11,6 +11,8 @@ import subprocess
 import tempfile
 import time
 
+from mock_antigravity import LocalAntigravity
+
 
 PRIMARY = '00000000-0000-4000-8000-000000000001'
 MEMBER = '00000000-0000-4000-8000-000000000002'
@@ -40,7 +42,11 @@ class AdminTests:
         self.session = re.search(r'name="room-session" content="([^"]+)"', html)[1]
         self.assertIn('邀请已有智能体', html)
         self.assertIn('新建智能体', html)
-        self.agent_env = dict(ANTIGRAVITY_CONVERSATION_ID=SECONDARY, ANTIGRAVITY_LS_ADDRESS='test-only')
+        self.native = LocalAntigravity(PROJECT)
+        self.addCleanup(self.native.close)
+        self.agent_env = dict(ANTIGRAVITY_CONVERSATION_ID=SECONDARY,
+                              ANTIGRAVITY_LS_ADDRESS=self.native.address,
+                              ANTIGRAVITY_CSRF_TOKEN='local-only')
         self.bind = ['admin', 'bind', '--codex', self.codex, '--project', self.root, '--thread', PRIMARY,
                      '--ag-thread', SECONDARY, '--ag-profile', 'gemini-hydrogen-high', '--ag-project', PROJECT,
                      '--ag-existing', GUEST, '--existing-profile', 'gemini-helium-medium']
@@ -111,18 +117,40 @@ class AdminTests:
         message = self.delivered(role, index)
         if role == 'codex':
             self.assertEqual(message['threadId'], PRIMARY)
-            wake = message['input'][0]['text']
-        else:
-            self.assertEqual(message[1], 'send-message')
-            self.assertEqual(message[-2], SECONDARY)
-            wake = message[-1]
+            prompt = message['input'][0]['text']
+            self.assertNotIn('mcp-call', prompt)
+            self.assertNotIn('PowerShell', prompt)
+            self.assertNotRegex(prompt, TICKET)
+            self.assertNotIn('sandbox', message)
+            self.assertNotIn('approvalPolicy', message)
+            if forbidden:
+                self.assertNotIn(forbidden, prompt)
+            # The room delivers only the MCP instructions. The app-server
+            # correlation id is intentionally useless as an MCP ticket.
+            data = json.loads(prompt.split('\n数据区\n', 1)[1])
+            return message['clientUserMessageId'], dict(category=data['operation'], request_id=data['id'],
+                                                       instructions=prompt, room=data['room'], data=data)
+        self.assertEqual(message[1], 'send-message')
+        self.assertEqual(message[-2], SECONDARY)
+        wake = message[-1]
         self.assertIn('room_admin_inbox', wake)
         if forbidden:
             self.assertNotIn(forbidden, wake)
         ticket = re.search(TICKET, wake)[0]
         self.assertNotIn(ticket, json.dumps(self.board()))
-        inbox = self.mcp_admin(role, 'inbox', ticket=ticket)
-        return ticket, inbox
+        return ticket, self.mcp_admin(role, 'inbox', ticket=ticket)
+
+    def judge(self, code, route='local', reply='同意', **extra):
+        tmp = self.root / ('partial-' + code)
+        tmp.write_text(json.dumps(dict(route=route, reply=reply, **extra)), encoding='utf-8')
+        tmp.replace(self.root / ('reply-' + code + '.txt'))
+
+    def finished(self, job_id, stage):
+        def check():
+            return next((row for row in self.board()['requests'] if row['id'] == job_id and row['ended']), None)
+        row = self.eventually(check, seconds=20)
+        self.assertEqual(row['stage'], stage, row)
+        return row
 
     def listen(self, team=False):
         proc = subprocess.Popen([self.room_bin, '--home', self.home, 'ag', 'listen', '--agentapi', self.ag,
@@ -134,7 +162,7 @@ class AdminTests:
                 proc.terminate()
             proc.wait(timeout=6)
         self.addCleanup(stop)
-        self.eventually(lambda: self.board()['admin']['ag_online'])
+        self.eventually(lambda: self.board()['admin']['ag_ready'], seconds=18)
 
     def test_two_roomadmins_use_mcp(self):
         self.setup_admin()
@@ -147,7 +175,7 @@ class AdminTests:
         self.mcp_admin('codex', 'receipt', True, decision='report', ticket=admin)
         self.mcp_admin('codex', 'route', True, ticket=admin, route='local', reply='改道')
         self.assertFalse((self.root / 'antigravity.jsonl').exists())
-        self.mcp_admin('codex', 'route', ticket=admin, route='antigravity', reply='同意')
+        self.judge(admin, 'antigravity')
         self.mcp_admin('codex', 'inbox', True, ticket=admin)
         secondary, info = self.pickup('antigravity')
         self.assertNotEqual(secondary, admin)
@@ -172,31 +200,41 @@ class AdminTests:
         self.board('post', body='a@RoomAdmin @RoomAdmin1 @roomadmin.extra')
         self.assertFalse(self.board()['requests'])
         self.board('post', body='@RoomAdmin 只读问题')
-        code, data = self.pickup(forbidden='只读问题')
+        code, data = self.pickup(forbidden='不得触发')
         self.assertIn('只读问题', data['instructions'])
-        self.mcp_admin('codex', 'route', True, ticket=code, route='local', reply='x',
-                       actions=[dict(op='task.add', title='越权')])
-        self.mcp_admin('codex', 'route', ticket=code, route='local', reply='只读答复 @RoomAdmin')
-        self.board('post', body='@roomadmin 请记录任务和决策', manage=True)
-        code, _ = self.pickup(index=1)
-        self.mcp_admin('codex', 'route', True, ticket=code, route='local', reply='失败回滚',
-                       actions=[dict(op='task.add', title='回滚'), dict(op='claim', pattern='x')])
+        self.judge(code, actions=[dict(op='task.add', title='越权')])
+        self.finished(data['request_id'], 'failed')
         self.assertFalse(self.board()['tasks'])
-        self.mcp_admin('codex', 'route', ticket=code, route='local', reply='已处理', actions=[
+
+        self.board('post', body='@roomadmin 请记录任务和决策', manage=True)
+        code, data = self.pickup(index=1)
+        self.judge(code, actions=[dict(op='task.add', title='回滚'), dict(op='claim', pattern='x')])
+        self.finished(data['request_id'], 'failed')
+        self.assertFalse(self.board()['tasks'])
+
+        self.board('post', body='@roomadmin 请记录任务和决策', manage=True)
+        code, data = self.pickup(index=2)
+        self.judge(code, reply='已处理 @RoomAdmin', actions=[
             dict(op='task.add', title='设计评审'), dict(op='decision.add', title='方案', body='A')])
+        self.finished(data['request_id'], 'done')
         board = self.board()
-        self.assertEqual(len(board['requests']), 2)
+        self.assertEqual(len(board['requests']), 3)
         self.assertEqual(board['tasks'][0]['title'], '设计评审')
         self.assertEqual(board['decisions'][0]['agent'], 'RoomAdmin')
         self.assertEqual(board['messages'][-1]['agent'], 'RoomAdmin')
         self.board('post', body='@RoomAdmin 更新任务', manage=True)
-        code, _ = self.pickup(index=2)
+        code, data = self.pickup(index=3)
         self.board('task.update', id=1, state='doing')
-        self.mcp_admin('codex', 'route', True, ticket=code, reply='过期更新', route='local',
-                       actions=[dict(op='task.update', id=1, state='done')])
+        self.judge(code, actions=[dict(op='task.update', id=1, state='done')])
+        self.finished(data['request_id'], 'failed')
         self.assertEqual(self.board()['tasks'][0]['state'], 'doing')
-        self.board('request.cancel', id=3)
-        self.mcp_admin('codex', 'route', True, ticket=code, reply='迟到', route='local')
+
+        self.board('post', body='@RoomAdmin 更新决策 #1')
+        code, data = self.pickup(index=4)
+        self.board('request.cancel', id=data['request_id'])
+        self.judge(code, actions=[dict(op='decision.update', id=1, body='迟到')])
+        self.finished(data['request_id'], 'cancelled')
+        self.assertEqual(self.board()['decisions'][0]['body'], 'A')
 
     def test_invite_modes_and_acknowledgement(self):
         self.setup_admin()
@@ -212,7 +250,7 @@ class AdminTests:
         self.board('invite.add', 409, **invite)
         self.assertFalse(self.board()['agents'])
         code, _ = self.pickup()
-        self.mcp_admin('codex', 'route', ticket=code, route='local', reply='允许')
+        self.judge(code)
         self.assertEqual(self.delivered('codex', 1)['threadId'], MEMBER)
         self.eventually(lambda: self.board()['requests'][0]['stage'] == 'joined')
         self.assertEqual(self.board()['agents'][0]['name'], 'gpt-6.3-astra-ultra')
@@ -221,10 +259,14 @@ class AdminTests:
         invite.update(effort='high')
         self.board('invite.add', **invite)
         code, _ = self.pickup(index=2)
-        self.mcp_admin('codex', 'route', ticket=code, route='local', reply='允许')
+        self.judge(code)
         fresh = self.delivered('codex', 3)
         self.assertEqual(fresh['effort'], 'high')
         self.assertNotEqual(fresh['threadId'], PRIMARY)
+        start = self.delivered('start')
+        self.assertNotIn('sandbox', start)
+        self.assertNotIn('approvalPolicy', start)
+        self.assertNotIn('room.exe', fresh['input'][0]['text'])
         self.eventually(lambda: len(self.board()['agents']) == 2)
         invite.update(client='antigravity', model='gemini-helium', effort='medium', mode='existing',
                       target=GUEST, session=self.board('invite.catalog')['session'])
@@ -232,32 +274,93 @@ class AdminTests:
         self.board('invite.add', 400, **{**invite, 'effort': 'high'})
         self.board('invite.add', **invite)
         code, _ = self.pickup(index=4)
-        self.mcp_admin('codex', 'route', ticket=code, route='antigravity', reply='同意邀请')
+        self.judge(code, 'antigravity')
         secondary, data = self.pickup('antigravity')
         self.assertIn('gemini-helium-medium', data['instructions'])
         self.mcp_admin('antigravity', 'receipt', ticket=secondary, decision='approve')
-        sent = self.delivered('antigravity', 1)
-        self.assertEqual(sent[-2], GUEST)
-        self.assertEqual(len(self.board()['agents']), 2)
-        ticket = re.search(TICKET, sent[-1])[0]
-        cmd = ['invite', 'accept', ticket, '--as', 'gemini-helium-medium']
-        self.call(self.home, *cmd, env=self.agent_env, ok=False)
-        env = dict(self.agent_env, ANTIGRAVITY_CONVERSATION_ID=GUEST)
-        self.call(self.home, *cmd, env=env)
-        self.call(self.home, *cmd, env=env, ok=False)
-        self.assertEqual(len(self.board()['agents']), 3)
+        self.eventually(lambda: self.native.deliveries)
+        sent = self.native.deliveries[0]
+        self.assertEqual(sent['cascadeId'], GUEST)
+        self.assertEqual(sent['cascadeConfig']['plannerConfig']['planModel'], 'MODEL_HELIUM_MEDIUM')
+        self.assertNotIn('invite accept', sent['items'][0]['text'])
+        self.assertNotIn('UpdateConversationAnnotations', [method for method, _ in self.native.calls])
+        self.eventually(lambda: len(self.board()['agents']) == 3)
         invite.update(model='gemini-hydrogen', effort='high', mode='new', target='', review='inherit')
-        self.board('invite.add', **invite)
+        job = self.board('invite.add', **invite)['request']
         code, _ = self.pickup(index=5)
-        self.mcp_admin('codex', 'route', ticket=code, route='antigravity', reply='同意')
-        secondary, _ = self.pickup('antigravity', 2)
+        self.judge(code, 'antigravity')
+        secondary, _ = self.pickup('antigravity', 1)
+        self.native.actual_model = 'MODEL_CARBON_MEDIUM'
         self.mcp_admin('antigravity', 'receipt', ticket=secondary, decision='approve')
-        sent = self.delivered('antigravity', 3)
-        self.assertEqual(sent[1:3], ['new-conversation', '--model=gemini-4-hydrogen-high'])
+        self.finished(job['id'], 'failed')
+        self.assertEqual(self.native.deliveries[1]['cascadeConfig']['plannerConfig']['planModel'],
+                         'MODEL_HYDROGEN_HIGH')
         self.assertEqual(len(self.board()['agents']), 3)
-        self.board('request.cancel', id=self.board()['requests'][0]['id'])
-        self.call(self.home, 'invite', 'accept', re.search(TICKET, sent[-1])[0],
-                  '--as', 'gemini-hydrogen-high', ok=False, env=env)
+        self.assertEqual(len(self.native.deliveries), 2)
+
+    def test_private_quota_bypasses_models_and_history(self):
+        self.setup_admin()
+        self.listen()
+        def read_usage():
+            rows = self.board('usage.read', client='all')['usage']
+            return rows if len(rows) == 2 and all(row['at'] for row in rows) else None
+        rows = self.eventually(read_usage)
+        self.assertIn('75%', rows[0]['text'])
+        self.assertIn('5.5', rows[0]['text'])
+        self.assertIn('75%', rows[1]['text'])
+        self.assertFalse(self.native.deliveries)
+        self.assertFalse((self.root / 'codex.jsonl').exists())
+        for key in ('messages', 'requests', 'tasks', 'agents'):
+            self.assertFalse(self.board()[key])
+
+    def test_chat_invitation_and_native_task_delivery(self):
+        self.setup_admin()
+        self.listen()
+        for phrase in ('把 Gemini Carbon High 拉进来', '帮我叫个 Carbon 高', '拉一个gemini carbon high进来'):
+            body = '@RoomAdmin ' + phrase
+            plan = self.board('admin.plan', body=body)
+            self.assertIn('Gemini Carbon', plan['summary'])
+            self.assertIn('High', plan['summary'])
+        self.assertFalse(self.board()['requests'])
+        self.board('post', 409, body=body + ' 改成别的', member_plan=plan['plan'])
+        self.board('post', body=body, member_plan=plan['plan'])
+        code, data = self.pickup()
+        self.assertEqual(data['category'], 'members')
+        self.assertEqual(data['data']['changes'][0]['profile'], 'gemini-4-carbon-high')
+        self.judge(code)
+        ticket, _ = self.pickup('antigravity', forbidden=body)
+        self.mcp_admin('antigravity', 'receipt', ticket=ticket, decision='approve')
+        name = 'gemini-4-carbon-high'
+        self.eventually(lambda: any(row['name'] == name for row in self.board()['speakers']), seconds=20)
+        annotations = [req for method, req in self.native.calls if method == 'UpdateConversationAnnotations']
+        self.assertEqual(annotations[0]['annotations']['permissionPreset'], 'AGENT_PERMISSION_PRESET_AUTO')
+        self.assertEqual(len(self.native.deliveries), 1)
+        invite = self.native.deliveries[0]
+        self.assertEqual(invite['cascadeConfig']['plannerConfig']['planModel'], 'MODEL_CARBON_HIGH')
+        self.assertNotIn('room.exe', invite['items'][0]['text'])
+        self.native.reply = '核对结果'
+        first = self.board('post', body='原文' * 100)['item']
+        work = self.board('post', body='@' + name + ' 核对这条消息', reply_to=first['id'],
+                          speakers=[name], kind='task', rounds=0)
+        self.finished(work['request']['id'], 'done')
+        self.assertEqual(len(self.native.deliveries), 2)
+        task = self.native.deliveries[1]
+        self.assertEqual(task['cascadeId'], invite['cascadeId'])
+        prompt = task['items'][0]['text']
+        self.assertNotIn(body, prompt)
+        content = json.loads(prompt.split('\n', 1)[1])
+        self.assertEqual(content['user_request']['author'], '用户')
+        self.assertEqual(content['user_request']['text'], work['item']['body'])
+        self.assertEqual(content['reference']['text'], first['body'])
+        board = self.board()
+        result = board['messages'][-1]
+        self.assertEqual((result['agent'], result['body'], result['reply_to']),
+                         (name, '核对结果', work['item']['id']))
+        card = board['tasks'][0]
+        self.assertEqual((card['state'], card['owner'], card['message_id'], card['result_id']),
+                         ('doing', name, work['item']['id'], result['id']))
+        self.board('task.update', id=card['id'], state='done')
+        self.assertEqual(self.board()['tasks'][0]['state'], 'done')
 
     def test_unbound_and_cancel_on_rebind(self):
         self.setup_admin(bind=False)
@@ -298,19 +401,16 @@ class AdminTests:
         self.assertTrue(status['admin']['shared'])
         self.assertFalse(self.call(before, 'admin', 'status')['admin']['bound'])
         self.call(new, 'admin', 'test')
-        wake = self.delivered('codex')['input'][0]['text']
-        code = re.search(TICKET, wake)[0]
+        correlation, data = self.pickup()
+        self.assertEqual(data['room'], 'after')
+        self.judge(correlation, 'antigravity')
+        code = re.search(TICKET, self.delivered('antigravity')[-1])[0]
         self.assertEqual(len(code), 64)
         self.assertTrue(code.startswith(status['room_id']))
         other_id = self.call(self.home, 'admin', 'status')['room_id']
-        self.mcp_admin('codex', 'inbox', True, team=True, ticket=other_id + code[32:])
-        self.mcp_admin('codex', 'inbox', True, ticket=code)
-        data = self.call(None, 'mcp-call', '--admin', 'codex', '--team', 'inbox', code)
-        self.assertEqual(data['room'], 'after')
-        self.assertEqual(data['mcp_tool'], 'room_admin_inbox')
-        self.call(None, 'mcp-call', '--admin', 'codex', '--team', 'route', code, 'antigravity', '转交')
-        code = re.search(TICKET, self.delivered('antigravity')[-1])[0]
-        self.assertEqual(len(code), 64)
+        self.mcp_admin('antigravity', 'inbox', True, team=True, ticket=other_id + code[32:])
+        self.mcp_admin('antigravity', 'inbox', True, ticket=code)
+        self.mcp_admin('codex', 'inbox', True, team=True, ticket=code)
         self.assertEqual(self.call(None, 'mcp-call', '--admin', 'antigravity', '--team', 'inbox', code)['room'], 'after')
         self.call(None, 'mcp-call', '--admin', 'antigravity', '--team', 'receipt', code, 'report')
         self.assertEqual(self.call(new, 'admin', 'status')['requests'][0]['stage'], 'done')

@@ -16,7 +16,7 @@ function fixture(manual = false) {
       this.children = [];
       this.dataset = {};
       this.value = value;
-      this.classList = { add() {}, remove() {} };
+      this.classList = { add() {}, remove() {}, toggle() {} };
       this.maxLength = 8000;
     }
     append(...children) { this.children.push(...children); }
@@ -41,6 +41,8 @@ function fixture(manual = false) {
   for (const match of source('board.html').matchAll(/<([a-z0-9]+)[^>]*\bid="([^"]+)"[^>]*>/gi))
     nodes[match[2]] = new Element(match[1]);
   nodes['invite-client'].value = 'codex';
+  nodes.kind.value = 'msg';
+  nodes['invite-review'].value = 'auto';
   const modes = [new Element('button', 'new'), new Element('button', 'existing')];
   nodes['invite-modes'].append(...modes);
   Object.assign(doc, {
@@ -140,4 +142,66 @@ test('RoomAdmin is selectable, write permission is optional and resets on remova
   n.body.oninput({});
   assert.equal(n['admin-options'].hidden, true);
   assert.equal(n.manage.checked, false);
+});
+
+test('ordinary quota questions stay local, work requests retain their target', () => {
+  const { nodes: n, context, calls } = fixture();
+  vm.runInContext("state.snapshot.speakers=[{name:'gemini-4-carbon-high',client:'antigravity'}]", context);
+  for (const [body, client] of [
+    ['你们好，你们现在的剩余额度还有多少', 'all'],
+    ['@所有智能体 你们的剩余额度还有多少', 'all'],
+    ['我的账号余额', 'all'],
+    ['@gemini-4-carbon-high 还剩多少额度？', 'antigravity'],
+    ['Codex 当前用量', 'codex'],
+    ['帮我修复查额度功能', ''],
+    ['查一下余额，然后更新决策', ''],
+  ]) {
+    n.body.value = body;
+    assert.equal(vm.runInContext('quotaIntent()', context), client);
+  }
+  n.body.value = '我的账号余额';
+  n['quota-normal'].onclick();
+  assert.equal(vm.runInContext('quotaIntent()', context), '');
+  n.kind.value = 'task';
+  n.body.value = '额度';
+  assert.equal(vm.runInContext('quotaIntent()', context), '');
+  assert.equal(calls.length, 0);
+});
+
+test('reply to another agent starts with one exchange unless turned off', () => {
+  const { nodes: n, context } = fixture();
+  vm.runInContext("state.snapshot.speakers=[{name:'a-high',client:'codex'}," +
+    "{name:'b-medium',client:'antigravity'}];replyTarget={agent:'a-high',id:8};", context);
+  n.body.value = '@b-medium 按这条消息排查';
+  n.body.oninput({});
+  assert.equal(n['discussion-level'].value, '1');
+  assert.equal(vm.runInContext('speakerSelection.join(",")', context), 'a-high,b-medium');
+  n['discussion-level'].value = '0';
+  n['discussion-level'].onchange();
+  assert.equal(vm.runInContext('speakerSelection.join(",")', context), 'b-medium');
+});
+
+test('a session restart retries only the board read and never replays a post', async () => {
+  const { context, nodes } = fixture();
+  nodes.body.value = '未发送的草稿';
+  const ops = [];
+  context.DOMParser = class {
+    parseFromString() {
+      return { querySelector: k => ({ content: k.includes('session') ? 'a'.repeat(64) : 'test' }) };
+    }
+  };
+  context.fetch = async (url, options) => {
+    if (url === '/') {
+      ops.push('page');
+      return { ok: true, text: async () => '' };
+    }
+    const { op } = JSON.parse(options.body);
+    ops.push(op);
+    const ok = op === 'board' && options.headers['X-Room-Session'] === 'a'.repeat(64);
+    return { status: ok ? 200 : 403, json: async () => ({ ok, error: 'expired' }) };
+  };
+  await assert.rejects(vm.runInContext("api('post')", context), /expired/);
+  await vm.runInContext("api('board')", context);
+  assert.deepEqual(ops, ['post', 'board', 'page', 'board']);
+  assert.equal(nodes.body.value, '未发送的草稿');
 });

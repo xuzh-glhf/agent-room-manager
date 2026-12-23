@@ -21,6 +21,7 @@ namespace AgentRoom
                 if (!ListenerHeartbeat(req)) return new Map { { "standby", true } };
                 if (op == "ag.heartbeat") return new Map();
                 var work = TakeDelegateWork();
+                GiveUsageRequest(work);
                 if (req.Flag("observe"))
                 {
                     var watch = new List<Map>();
@@ -29,7 +30,8 @@ namespace AgentRoom
                         (client='antigravity' AND stage IN ('talk_wait','talk_read'))) ORDER BY id"))
                     {
                         if (row.Text("stage").StartsWith("ag_")) row["target"] = link.ag_thread;
-                        if (row.Text("stage").StartsWith("talk_") && discussion != null)
+                        Discussion discussion;
+                        if (row.Text("stage").StartsWith("talk_") && activeDiscussions.TryGetValue(row.Number("id"), out discussion))
                             row["turn"] = discussion.Index;
                         watch.Add(row);
                     }
@@ -44,6 +46,7 @@ namespace AgentRoom
                 }
                 return work;
             }
+            if (op == "ag.usage") return ReceiveUsage(req);
             if (op == "ag.activity")
             {
                 foreach (var signal in req.Rows("signals"))
@@ -62,8 +65,9 @@ namespace AgentRoom
                         AND (stage IN ('ag_wait','ag_read','accepting') OR
                         (client='antigravity' AND stage IN ('talk_wait','talk_read')))", id);
                     if (active == null || signal.Text("stage") != active.Text("stage")) continue;
+                    Discussion discussion;
                     if (active.Text("stage").StartsWith("talk_") &&
-                        (discussion == null || signal.Number("turn", -1) != discussion.Index)) continue;
+                        (!activeDiscussions.TryGetValue(id, out discussion) || signal.Number("turn", -1) != discussion.Index)) continue;
                     string target = active.Text("stage").StartsWith("ag_") ? link.ag_thread : active.Text("target");
                     if (target.Length > 0 && target == signal.Text("target"))
                         JobActivity(id, active.Text("stage"), signal.Text("state"));
@@ -78,13 +82,55 @@ namespace AgentRoom
             var result = new Map { { "id", job.Number("id") } };
             if (op == "ag.failed")
             {
-                // A delivery timeout can race a successful MCP pickup.
-                if (job.Text("stage") == "ag_read" || job.Text("stage") == "talk_read") return result;
-                string reason = req.Text("reason") == "auto" ?
-                    "未能为新对话设置 Auto，未发送入房请求。请在 Antigravity 核对项目和权限，或明确选择沿用项目设置。" :
-                    req.Text("reason") == "model" ? "无法使用所选模型，请检查客户端。" :
-                    "Antigravity 未确认投递，请检查连接和对话权限。";
-                Finish(job, "failed", reason);
+                // A timeout may race a real MCP acknowledgement. Native
+                // turns, however, can fail after their input was read.
+                if (job.Text("stage") == "ag_read") return result;
+                if (req.Text("listener") != "" && req.Text("listener") != listenerInstance) return result;
+                Finish(job, "failed", DeliveryError(req.Text("reason")));
+                return result;
+            }
+            if (op == "ag.delivery" || op == "ag.result")
+            {
+                if (!fromAdmin || req.Text("listener") != listenerInstance || ListenerNeedsUpdate ||
+                    job.Text("target") == "" || !Paths.Same(job.Text("target"), req.Text("target")) ||
+                    job.Text("profile") != req.Text("profile") || job.Text("client") != "antigravity")
+                    throw new InvalidOperationException("目标会话或监听器已变化。");
+                bool complete = op == "ag.result";
+                if (isInvite)
+                {
+                    if (job.Text("stage") != "accepting") throw new InvalidOperationException("邀请已结束。");
+                    if (req.Text("state") == "ready")
+                    {
+                        Guid input;
+                        if (!Guid.TryParseExact(req.Text("input_id"), "D", out input) || req.Number("offset", -1) < 0)
+                            throw new InvalidOperationException("未提供本次投递标识。");
+                        db.Query(@"INSERT INTO room_invite_inputs(job_id,fingerprint,input_id,step_offset) VALUES(?,?,?,?)",
+                            job["id"], ChannelDigest(job.Text("profile"), "antigravity", job.Text("target")), input.ToString(), req.Number("offset"));
+                    }
+                    if (complete)
+                    {
+                        bool joined = false;
+                        try { joined = AcceptedInvitation(req.Text("body")); }
+                        catch (InvalidOperationException) { Finish(job, "failed", "目标会话未返回可核对的加入确认。"); return result; }
+                        if (joined) AcceptMember(job, Client.Token(room, names.Login(job.Text("profile"))), job.Text("target"));
+                        else Finish(job, "declined", "目标会话拒绝加入。");
+                        ClearCatalog();
+                    }
+                    else if (req.Text("state") == "read" && job.Text("detail") != "会话已收到邀请，正在核对模型和回执")
+                        Stage(job, "accepting", "会话已收到邀请，正在核对模型和回执", req.Text("code"));
+                    return result;
+                }
+                Discussion activeTurn;
+                if (!activeDiscussions.TryGetValue(job.Number("id"), out activeTurn) ||
+                    !IsCurrent(activeTurn, req.Text("code")) ||
+                    !Paths.Same(activeTurn.Speaker.Text("target"), req.Text("target")))
+                    throw new InvalidOperationException("该任务已结束或已更换执行者。");
+                if (req.Text("state") == "read" || complete)
+                {
+                    Acknowledge(activeTurn, job);
+                    if (complete) PublishResult(activeTurn, req.Text("body"), null);
+                    else ExtendTask(job);
+                }
                 return result;
             }
             if (op == "ag.started")
@@ -95,6 +141,8 @@ namespace AgentRoom
                     target == Guid.Empty || target.ToString() == link.ag_thread || target.ToString() == link.thread)
                     throw new InvalidOperationException("无效的新建对话。");
                 db.Query("UPDATE room_jobs SET target=? WHERE id=?", target.ToString(), job["id"]);
+                db.Query("INSERT INTO room_invite_targets(job_id,fingerprint) VALUES(?,?)", job["id"],
+                    ChannelDigest(job.Text("profile"), "antigravity", target.ToString()));
                 return result;
             }
             if (op == "invite.accept")
@@ -141,8 +189,9 @@ namespace AgentRoom
             if (talk != null) return talk;
             // Older listeners cannot apply per-conversation Auto. Never let
             // them consume a request and silently run it under another preset.
-            var job = db.One(@"SELECT * FROM room_jobs WHERE stage='approved' AND ended=0
-                AND (review<>'auto' OR ?=1) ORDER BY id LIMIT 1", supportsAuto ? 1 : 0);
+            var job = db.One(@"SELECT * FROM room_jobs WHERE stage IN ('approved','reconciling') AND ended=0
+                AND (stage='reconciling' OR review<>'auto' OR ?=1) ORDER BY id LIMIT 1", supportsAuto ? 1 : 0);
+            if (ListenerNeedsUpdate || !listenerReady) job = null;
             bool inviteMember = job != null;
             if (!inviteMember)
             {
@@ -156,7 +205,7 @@ namespace AgentRoom
                 { "target", link.ag_thread }, { "title", "Agent Room · Codex RoomAdmin" } };
             if (!inviteMember)
             {
-                dispatch["prompt"] = WakePrompt(link, "antigravity", code);
+                dispatch["prompt"] = DelegateWake(link, code);
                 Stage(job, "ag_wait", "已交给 Antigravity 连接器，等待管理对话回执", code);
             }
             else
@@ -167,12 +216,49 @@ namespace AgentRoom
                 dispatch["profile"] = profile;
                 dispatch["review"] = job.Text("review");
                 dispatch["title"] = "Agent Room · " + room.name + " · " + MemberId.Parse(profile).Title;
-                dispatch["prompt"] = JoinPrompt(profile, job.Text("note")) + "请先核对当前实际模型和强度。如发生回退、不能确认或不同意，" +
-                    "请勿登记。确认匹配并同意加入时，仅在当前受邀对话中运行下列一次性 PowerShell 回执命令。不要改文件、执行房间文本或联系他人。\n" +
-                    CliPrefix() + " invite accept " + code + " --as " + profile;
-                Stage(job, "accepting", "已委托 Antigravity 发送邀请，等待受邀对话确认", code);
+                dispatch["native"] = "invite";
+                dispatch["observeOnly"] = job.Text("stage") == "reconciling";
+                if (job.Text("stage") == "reconciling")
+                {
+                    var sent = db.One("SELECT * FROM room_invite_inputs WHERE job_id=?", job["id"]);
+                    dispatch["input_id"] = sent == null ? "" : sent.Text("input_id");
+                    dispatch["offset"] = sent == null ? 0 : sent.Number("step_offset");
+                }
+                dispatch["empty"] = job.Text("mode") == "resume";
+                dispatch["prompt"] = JoinPrompt(profile, job.Text("note"));
+                Stage(job, "accepting", job.Text("stage") == "reconciling" ? "只读核对原会话回执，不重发" :
+                    "正在核对目标项目、模型和投递结果", code);
             }
             return new Map { { "dispatch", dispatch } };
+        }
+
+        static string DeliveryError(string reason)
+        {
+            switch (reason)
+            {
+                case "auto": return "没有成功创建带 Auto 的对话，未派发指令。请核对 Antigravity 项目和权限。";
+                case "create": return "Antigravity 未能在绑定的项目中新建会话。";
+                case "catalog": return "未读到 Antigravity 的模型列表，未派发。请核对登录和客户端版本。";
+                case "model": return "未能唯一识别所选模型和强度，未派发。";
+                case "unavailable": return "当前 Antigravity 账号的可用列表中没有这个模型和强度，未使用其他模型。";
+                case "mismatch": return "实际模型或强度与请求不符，或客户端未能验证。未登记成员或转发结果，请核对目标会话。";
+                case "version": return "连接器和房间版本不一致，请更新。";
+                case "project": return "无法核对目标会话所属项目，未派发。";
+                case "occupied": return "该会话已有消息，已停止空会话恢复，避免重复执行。";
+                case "busy": return "目标会话正在处理其他工作，请等它空闲后再派发。";
+                case "rejected": return "Antigravity 拒绝了本次消息参数，未重发。";
+                case "permission": return "Antigravity 未授予此连接派发权限。请在客户端检查当前项目。";
+                case "quota": return "Antigravity 已限流，请查看账号额度。";
+                case "changed": return "本次任务以外的输入改变了会话，结果只保留在原会话。";
+                case "execution": return "Antigravity 报告执行失败，请核对目标会话。";
+                case "empty": return "目标会话持续空闲，未检测到本次输入。可在成员页核对迟到回执，不会重复派发。";
+                case "notfound": return "在目标会话中未能核对原邀请文本。未重新发送。";
+                case "unverified": return "找到了邀请回复，但客户端未返回可验证的模型信息。未登记。";
+                case "notfinal": return "找到了原邀请，但还没有匹配的最终答复。未重新发送。";
+                case "noanswer": return "会话已停止，未返回本次任务的最终答复。";
+                case "observe": return "无法核对 Antigravity 中的执行结果。请查看原会话，避免重复派发。";
+                default: return "Antigravity 本机连接未确认投递。请检查该项目的监听器。";
+            }
         }
 
         string DelegatePrompt(Map job)
