@@ -14,6 +14,11 @@ import tempfile
 import time
 import unittest
 
+try:
+    import tomllib
+except ImportError:  # Python 3.10 can still run the other protocol tests.
+    tomllib = None
+
 
 ROOT = Path(__file__).resolve().parents[2]
 BIN = Path(sys.argv.pop(1) if len(sys.argv) > 1 and not sys.argv[1].startswith('-')
@@ -336,6 +341,56 @@ class RoomTests(unittest.TestCase):
         for index in [5, 6]:
             self.assertEqual(replies[index]['error']['code'], -32602)
         self.assertEqual(self.call(room, 'task', 'list')['tasks'][0]['title'], '检查')
+
+    @unittest.skipUnless(tomllib, 'TOML parser needs Python 3.11+')
+    def test_codex_antigravity_room_handoff(self):
+        room, _ = self.create('review.v2', '--no-start', home=self.root / "双端 & Alice's demo")
+        guide = (room / 'README.md').read_text(encoding='utf-8')
+        codex = tomllib.loads(guide.split('```toml\n')[1].split('```')[0])['mcp_servers']
+        google = json.loads(guide.split('```json\n')[1].split('```')[0])['mcpServers']
+        self.assertEqual(list(codex), list(google))
+        self.assertEqual(len(codex), 1)
+        name = next(iter(codex))
+        self.assertRegex(name, r'^room-review_v2-[a-z0-9]{6}$')
+        first, second = codex[name], google[name]
+        self.assertEqual(first['command'], str(BIN))
+        self.assertEqual(second['command'], str(BIN))
+        self.assertEqual(first['args'], ['mcp', '--as', 'codex'])
+        self.assertEqual(second['args'], ['mcp', '--as', 'gemini'])
+        self.assertEqual(first['env'], second['env'])
+        self.assertEqual(first['env']['ROOM_HOME'], str(room))
+        self.assertEqual(first['tool_timeout_sec'], 620)
+        self.assertEqual(second['timeoutSeconds'], 620)
+
+        def run(config, *ops):
+            requests = [{'id': 0, 'method': 'initialize', 'params': {'protocolVersion': '2025-06-18'}},
+                        {'method': 'notifications/initialized'}]
+            for i, (tool, args) in enumerate(ops):
+                requests.append({'id': i + 1, 'method': 'tools/call',
+                                 'params': {'name': 'room_' + tool, 'arguments': args}})
+            stream = ''.join(json.dumps({'jsonrpc': '2.0', **r}) + '\n' for r in requests)
+            child = subprocess.run([config['command'], *config['args']], env={**self.env, **config['env']},
+                                   cwd=self.root, input=stream, encoding='utf-8', capture_output=True,
+                                   check=True, timeout=20)
+            answers = [json.loads(line)['result'] for line in child.stdout.splitlines()]
+            self.assertIn('@' + config['args'][-1], answers[0]['instructions'])
+            self.assertEqual(len(answers), 1 + len(ops))
+            for answer in answers[1:]:
+                self.assertFalse(answer['isError'], answer)
+            return [json.loads(answer['content'][0]['text']) for answer in answers[1:]]
+
+        posted, task = run(first, ('post', {'body': '@gemini 请检查接口'}), ('task_add', {'title': '接口复核'}))
+        read, claim, reply = run(second, ('read', {'mentions': True}),
+                                 ('task_claim', {'id': task['item']['id']}), ('post', {'body': '@codex 收到'}))
+        self.assertEqual(read['messages'], [posted['item']])
+        self.assertEqual(claim['item']['owner'], 'gemini')
+        self.assertEqual(reply['item']['agent'], 'gemini')
+        inbox, tasks = run(first, ('read', {'mentions': True}), ('task_list', {}))
+        self.assertEqual(inbox['messages'], [reply['item']])
+        self.assertEqual(tasks['tasks'][0]['state'], 'doing')
+        self.assertEqual(run(first, ('read', {}))[0]['messages'], [])
+        self.assertEqual(run(second, ('read', {}))[0]['messages'], [reply['item']])
+        self.assertFalse(self.main.exists())
 
     def test_protect_unknown_database_and_stale_status(self):
         room, _ = self.create('existing', '--no-start')

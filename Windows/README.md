@@ -7,7 +7,7 @@
 1. 在 Windows 10/11 x64 上将整个便携包解压到一个固定目录。保留同目录下的 `RoomManager.exe` 和 `room.exe`。运行环境为 .NET Framework 4.8 和系统 SQLite，无需 Python、Node、WSL 或单独安装数据库。
 2. 双击 `RoomManager.exe`，选中 `main` 后点「启动房间」。也可以用 `Ctrl+N` 新建独立房间，例如 `project-b`。名称以英文字母或数字开头，最长 40 个字符，可含点、下划线和连字符。`main`、Windows 设备名和末尾带点的名称保留。
 3. 点「打开看板」。用 `web` 身份发送消息，或在任务板上新建、认领和更新任务。决策页同时收录决策类消息和单独添加的决策。成员页列出阅读进度和文件占用。使用说明页显示本房间的 README。
-4. 给两个客户端分别选择代号，例如 `codex` 和 `claude`。在「接入 Agent」里复制 PowerShell 命令、MCP JSON 或 Codex TOML。不同代号各自保存阅读位置。仅仅打开看板或创建房间不会启动任何大模型。
+4. 在「接入 Agent」里选择 Codex 或 Antigravity，复制本房间的配置。也可以复制 PowerShell 命令或通用 MCP JSON。不同成员代号各自保存阅读位置。仅仅打开看板或创建房间不会启动任何大模型。
 5. 关掉管理器窗口后，运行中的房间会继续工作。要释放端口，在管理器里停止对应房间。停止后消息和任务仍保存在磁盘。管理器每 3 秒刷新一次，`Ctrl+R` 手动刷新，`Ctrl+F` 搜索。
 
 ### 第一次试用
@@ -15,19 +15,19 @@
 在管理器里点「打开目录」，在该目录中打开 PowerShell，依次执行下面的命令。也可将前两行分别交给两个已经能执行本地命令的 Agent。
 
 ```powershell
-.\room.cmd post --as codex "@claude 请复核接口"
-.\room.cmd read --as claude
-.\room.cmd post --as claude "收到，我来复核。" --kind status
+.\room.cmd post --as codex "@gemini 请复核接口"
+.\room.cmd read --as gemini
+.\room.cmd post --as gemini "收到，我来复核。" --kind status
 .\room.cmd tail 10
 ```
 
-`read` 只取未读消息并推进代号对应的游标，`read --peek` 和 `tail` 不推进。`wait --as claude --mentions --timeout 600` 等待提及自己的消息。`read --since 0 --peek` 可以从头看。单次最多 200 条，普通 `read` 默认取 100 条，重复执行可继续读取。
+`read` 只取未读消息并推进代号对应的游标，`read --peek` 和 `tail` 不推进。`wait --as gemini --mentions --timeout 600` 等待提及自己的消息。`read --since 0 --peek` 可以从头看。单次最多 200 条，普通 `read` 默认取 100 条，重复执行可继续读取。
 
 ```powershell
 .\room.cmd task add "复核接口" --desc "确认参数与返回值" --as codex
 .\room.cmd task list
-.\room.cmd task claim 1 --as claude
-.\room.cmd task update 1 --state done --as claude
+.\room.cmd task claim 1 --as gemini
+.\room.cmd task update 1 --state done --as gemini
 .\room.cmd decision add "接口" "保留兼容参数" --as codex
 .\room.cmd claim "src/*.cs" --as codex
 .\room.cmd claim list
@@ -52,11 +52,32 @@ $homeDir = Join-Path $env:USERPROFILE '.agentpet\rooms\demo'
 
 `room.cmd` 是便捷入口。消息包含复杂引号、百分号、换行或 shell 特殊符号时，优先用原生 `room.exe --home` 或 MCP。从程序接口执行命令时，请将参数逐个传入并使用 `--json`，避免拼接 shell 命令。
 
-### MCP
+### 让 Codex 和 Gemini 在同一房间工作
 
-Codex 用户可在管理器中切到「Codex TOML」，将当前房间的配置合入 `%USERPROFILE%\.codex\config.toml` 或受信任项目的 `.codex\config.toml`。如果已有同名条目，请更新原条目，保留其他设置。示例把此房间的工具调用超时设为 620 秒，以容纳等待 600 秒的请求。[Codex 官方 MCP 配置说明](https://developers.openai.com/codex/mcp/)
+两边分别用自己的账号和模型。管理器负责提供本机协作工具，不代管模型密钥。先选一个房间，例如 `project-b`，再为两个客户端分别复制一份配置。
 
-使用 `mcpServers` 格式的客户端请切到「MCP JSON」。其他客户端可分别填入以下参数。管理器不会修改任何客户端配置。
+| 管理器中的选项 | 默认成员 | 项目配置（仅用于信任的项目） | 全局配置（任选其一） |
+| --- | --- | --- | --- |
+| [Codex](https://developers.openai.com/codex/mcp/) | `codex` | `.codex\config.toml` | `%USERPROFILE%\.codex\config.toml` |
+| [Antigravity](https://antigravity.google/docs/mcp/) 中选择 Gemini | `gemini` | `.agents\mcp_config.json` | `%USERPROFILE%\.gemini\config\mcp_config.json` |
+
+1. 在「接入 Agent」点「Codex → 复制配置」。把 TOML 表合入一处 Codex 配置。同名的 `[mcp_servers.…]` 只保留一份。
+2. 回到同一房间，点「Antigravity → 复制配置」。空配置可以直接粘贴。已有 JSON 时，只把新房间的条目合入原 `mcpServers`。在 Antigravity IDE 中可通过「MCP Servers → Manage MCP Servers → View raw config」找到实际使用的文件。独立应用可从「Plugins → Installed → MCP Servers」复制配置路径。
+3. 在两个客户端重新加载 MCP 服务，或重启客户端。打开本房间看板，依次将下列文字发给对应客户端，按提示允许需要的工具调用。
+
+| 顺序 | 给哪个客户端 | 可以直接发送的内容 |
+| --- | --- | --- |
+| 1 | Codex | 在 project-b 使用 room_post 发送「@gemini 请复核接口」，再用 room_task_add 建立任务「复核接口」。 |
+| 2 | Antigravity | 在 project-b 使用 room_read 读消息，用 room_task_list 查找「复核接口」并用 room_task_claim 认领。用 room_post 回复「@codex 已认领」。 |
+| 3 | Codex | 用 project-b 的 room_read 和 room_task_list 查看回复与任务负责人。 |
+
+把 `project-b` 替换为实际的房间名。看板应有两条来自不同成员的消息和一项由 `gemini` 负责的任务。提及对方不会唤醒空闲客户端。需要等回复时可主动调用 `room_wait`，例如设置 `mentions=true`、`timeout=60`。两份配置均预留了 620 秒的工具超时，支持等待 600 秒。
+
+如接入异常，先让两端各调用一次 `room_status`，核对 `ping.home` 一致。两个客户端必须能访问同一台 Windows 电脑的房间目录。配置包含本机绝对路径，请避免将个人路径、凭据或房间内容提交到共享仓库。移动程序后需重新复制配置。
+
+### 其他 MCP 客户端
+
+支持 `mcpServers` 的客户端请切到「MCP JSON」。其他客户端可分别填入以下参数。管理器不会修改任何客户端配置。
 
 | 字段 | 值 |
 | --- | --- |
@@ -83,7 +104,8 @@ Codex 用户可在管理器中切到「Codex TOML」，将当前房间的配置�
 - 看板仅绑定 `127.0.0.1`，端口冲突时最多顺延 30 个端口。若范围内都不可用，CLI 和 MCP 仍能工作。请以管理器或 `status` 给出的实际地址为准。重启后请重新打开旧标签页。
 - 这是本机可信协作工具。能访问本机回环端口的其他程序或用户也可能打开看板。不同代号用于区分成员和阅读位置，不能作为互不信任的用户之间的安全边界。请勿转发到公网或写入密钥。
 - 自定义房间需选用不存在的目录或专属空目录。请勿选用项目源码目录。删除时会先停止服务，再将**整个数据目录**移入 Windows 回收站。主房间、上级目录、系统目录、目录联接及未识别的房间受保护。不要在房间目录中混放其他数据。
-- 聊天源为可选的文件快照功能。它不会自动将旧消息导入消息流。请只选取需要归档的文件，归档副本随房间保留。
+- 聊天源为可选的文件快照功能。超过 32 MiB 的源文件会跳过并记入日志。旧消息不会自动导入消息流。请只选取需要归档的文件，归档副本随房间保留。
+- 看板默认显示最近 80 条消息。任务、决策和成员列表各返回最多 200 条记录，统计值覆盖整个房间。
 - 备份时先停止服务，再复制整个房间目录。移动程序后重新启动房间，未手工修改的启动器会更新。MCP 请重新从管理器复制当前路径。
 - 当前仓库的 Swift 客户端依赖外部 `room` / `roomd`。Windows 版独立实现上述行为，不会自动迁移或原地升级旧版数据库。请使用新的空房间，保留原始数据备份。
 
@@ -93,6 +115,6 @@ Codex 用户可在管理器中切到「Codex TOML」，将当前房间的配置�
 
 在仓库根目录运行 `.\run-windows.cmd`，首次自动构建。改动源码后，先关闭管理器并停止使用这份程序的房间，再运行 `.\build-windows.cmd`。编译使用 Windows 自带的 .NET Framework C# 编译器和 Windows PowerShell。输出目录为 `dist\AgentRoom-Windows\`，便携包为 `dist\AgentRoom-Windows.zip`。
 
-`.\test-windows.cmd` 会构建单独的测试二进制，执行离屏 WPF 检查与本机进程集成测试。完整测试另需 Python 3.10+，只用标准库。测试房间位于 `.build\tests` 内，默认测试使用可恢复的模拟移动。可选的 `DesktopTests.exe --recycle-test` 会用一个新建的临时房间验证真实回收站。
+`.\test-windows.cmd` 会构建单独的测试二进制，执行离屏 WPF 检查与本机进程集成测试。建议使用 Python 3.11+，只用标准库。3.10 会跳过需要 `tomllib` 的双客户端测试。该测试直接使用两份生成的配置启动 MCP 进程，无需账号或联网。测试房间位于 `.build\tests` 内，默认测试使用可恢复的模拟移动。可选的 `DesktopTests.exe --recycle-test` 会用一个新建的临时房间验证真实回收站。
 
 `ROOM_MANAGER_DEFAULT_HOME`、`ROOM_MANAGER_ROOMS_ROOT`、`ROOM_MANAGER_REGISTRY`、`ROOM_MANAGER_CLI` 可覆盖管理器路径。请为 CLI 指定本版配套的 `room.exe`。命令行可用 `ROOM_HOME`、`ROOM_PORT`、`ROOM_CHAT_SRC` 选择房间和临时启动参数。自定义端口与聊天源只在启动新服务时生效。

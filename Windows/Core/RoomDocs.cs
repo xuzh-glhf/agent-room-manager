@@ -8,22 +8,27 @@ namespace AgentRoom
     {
         public static string Quote(string value) { return "'" + value.Replace("'", "''") + "'"; }
 
-        public static string Mcp(Room room, string agent)
+        static string ServerName(Room room)
         {
-            string server = "room-" + room.name;
-            return "{\n  \"mcpServers\": {\n    " + Shared.Json(server) + ": {\n      \"command\": " +
+            string name = room.name.Replace('.', '_');
+            if (name != room.name) name += "-" + Shared.Digest(room.name).Substring(0, 6).ToLowerInvariant();
+            return "room-" + name;
+        }
+
+        public static string Mcp(Room room, string agent, bool antigravity = false)
+        {
+            return "{\n  \"mcpServers\": {\n    " + Shared.Json(ServerName(room)) + ": {\n      \"command\": " +
                 Shared.Json(Paths.Cli) + ",\n      \"args\": [\"mcp\", \"--as\", " + Shared.Json(agent) +
-                "],\n      \"env\": {\n        \"ROOM_HOME\": " + Shared.Json(room.Home) +
+                "]," + (antigravity ? "\n      \"timeoutSeconds\": 620," : "") +
+                "\n      \"env\": {\n        \"ROOM_HOME\": " + Shared.Json(room.Home) +
                 ",\n        \"ROOM_PORT\": \"" + room.port + "\"\n      }\n    }\n  }\n}";
         }
 
         public static string Codex(Room room, string agent)
         {
-            string name = room.name.Replace('.', '_');
-            if (name != room.name) name += "-" + Shared.Digest(room.name).Substring(0, 6).ToLowerInvariant();
             // JSON string escaping is also valid in TOML basic strings. Keep
             // Windows separators and special characters intact in both formats.
-            return "[mcp_servers.room-" + name + "]\ncommand = " + Shared.Json(Paths.Cli) +
+            return "[mcp_servers." + ServerName(room) + "]\ncommand = " + Shared.Json(Paths.Cli) +
                 "\nargs = [\"mcp\", \"--as\", " + Shared.Json(agent) + "]\n" +
                 "env = { ROOM_HOME = " + Shared.Json(room.Home) + ", ROOM_PORT = \"" + room.port + "\" }\n" +
                 "tool_timeout_sec = 620";
@@ -50,7 +55,7 @@ namespace AgentRoom
             return Shared.Resource("Guide.md")
                 .Replace("{{name}}", room.name).Replace("{{port}}", room.port.ToString())
                 .Replace("{{home}}", room.Home).Replace("{{join}}", Join(room, "codex"))
-                .Replace("{{mcp}}", Mcp(room, "codex")).Replace("{{codex}}", Codex(room, "codex"));
+                .Replace("{{antigravity}}", Mcp(room, "gemini", true)).Replace("{{codex}}", Codex(room, "codex"));
         }
 
         public static void Backfill(Room room)

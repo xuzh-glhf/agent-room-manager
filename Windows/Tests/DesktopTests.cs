@@ -93,6 +93,20 @@ namespace AgentRoom
                 Check(config.Contains("[mcp_servers.room-project-b]") && config.Contains(Shared.Json(room.Home))
                     && config.Contains(Shared.Json(Paths.Cli)), "Codex TOML uses the room's own paths");
                 File.WriteAllText(Path.Combine(output, "sample-config.toml"), config, Shared.Utf8);
+                manager.Button("AntigravityTab").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                string google = manager.Input("Snippet").Text;
+                var server = Map.Parse(google).Child("mcpServers").Child("room-project-b");
+                Check(manager.Input("Alias").Text == "gemini" && google.Contains("\"--as\", \"gemini\"") &&
+                    server.Number("timeoutSeconds") == 620 && server.Text("command") == Paths.Cli &&
+                    server.Child("env").Text("ROOM_HOME") == room.Home, "Antigravity uses Gemini in the same room");
+                File.WriteAllText(Path.Combine(output, "sample-mcp_config.json"), google, Shared.Utf8);
+                Render(manager, "antigravity", 994, 680);
+                manager.Input("Alias").Text = "gemini-review";
+                manager.Button("CodexTab").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(manager.Input("Alias").Text == "codex" && manager.Input("Snippet").Text == config,
+                    "switching clients preserves the Codex alias");
+                manager.Button("AntigravityTab").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(manager.Input("Snippet").Text.Contains("\"gemini-review\""), "custom Antigravity alias persists");
                 manager.Button("ShellTab").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Rejected(() => Catalog.Recycle(main, _ => {}), "main cannot be recycled");
                 Rejected(() => Catalog.Create("nested", 8752, Path.Combine(room.Home, "child"), ""), "cannot nest rooms");

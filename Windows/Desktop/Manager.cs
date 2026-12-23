@@ -55,6 +55,10 @@ namespace AgentRoom
         readonly DispatcherTimer hide = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
         List<RoomRow> rows = new List<RoomRow>();
         readonly HashSet<string> busy = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        readonly Dictionary<string, string> aliases = new Dictionary<string, string>
+        {
+            { "ShellTab", "codex" }, { "CodexTab", "codex" }, { "AntigravityTab", "gemini" }, { "McpTab", "agent" }
+        };
         bool updating, again, binding, dialogOpen;
         string snippetTab = "ShellTab";
         string preferred, lastWarning;
@@ -76,8 +80,14 @@ namespace AgentRoom
             Button("CopyAddress").Click += delegate { Copy(selected.Url, "已复制看板地址"); };
             Button("Power").Click += async delegate { await ToggleAsync(); };
             Button("Delete").Click += async delegate { await DeleteAsync(); };
-            foreach (string tab in new[] { "ShellTab", "McpTab", "CodexTab" })
-                Button(tab).Click += delegate { snippetTab = tab; Snippet(); };
+            foreach (string tab in aliases.Keys)
+                Button(tab).Click += delegate
+                {
+                    aliases[snippetTab] = Input("Alias").Text;
+                    snippetTab = tab;
+                    Input("Alias").Text = aliases[tab];
+                    Snippet();
+                };
             Button("Copy").Click += delegate { Copy(Input("Snippet").Text,
                 snippetTab == "ShellTab" ? "已复制 PowerShell 命令" : "已复制 " + Button(snippetTab).Content + " 配置"); };
             Input("Search").TextChanged += delegate { Bind(); };
@@ -235,7 +245,12 @@ namespace AgentRoom
                 if (snippetTab == "CodexTab")
                 {
                     text = RoomDocs.Codex(room, agent);
-                    tip = "将此段合入 Codex 的 config.toml，同名配置只保留一份。";
+                    tip = @"合入 %USERPROFILE%\.codex\config.toml 的对应条目，或使用项目内的 .codex\config.toml。";
+                }
+                else if (snippetTab == "AntigravityTab")
+                {
+                    text = RoomDocs.Mcp(room, agent, true);
+                    tip = @"在 Antigravity 选择 Gemini。将 mcpServers 中的条目合入项目的 .agents\mcp_config.json，或从 MCP Servers 打开全局配置。";
                 }
                 else if (snippetTab == "McpTab")
                 {
@@ -254,7 +269,7 @@ namespace AgentRoom
             Label("Tip").Text = tip;
             Button("Copy").IsEnabled = enabled;
             Label("CopyLabel").Text = snippetTab == "ShellTab" ? "复制命令" : "复制配置";
-            foreach (string name in new[] { "ShellTab", "McpTab", "CodexTab" })
+            foreach (string name in aliases.Keys)
             {
                 bool active = name == snippetTab;
                 Button(name).Background = Color(active ? "#ECEEFF" : "#FFFFFF");
