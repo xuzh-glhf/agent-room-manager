@@ -115,9 +115,10 @@ namespace AgentRoom
         public static void CheckName(string name, bool agent = false)
         {
             if (string.IsNullOrWhiteSpace(name) ||
-                !Regex.IsMatch(name, agent ? @"\A[A-Za-z0-9_-]{1,40}\z" : @"\A[A-Za-z0-9][A-Za-z0-9_.-]{0,39}\z") ||
+                !Regex.IsMatch(name, agent ? @"\A[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\z" : @"\A[A-Za-z0-9][A-Za-z0-9_.-]{0,39}\z") ||
+                (agent && name.Length > MemberId.MaxLength) ||
                 name.EndsWith(".") || Regex.IsMatch(name, @"\A(CON|AUX|PRN|NUL|COM[0-9]|LPT[0-9])(\.|\z)", RegexOptions.IgnoreCase))
-                throw new ArgumentException(agent ? "成员代号需为 1–40 位英文字母、数字、下划线或连字符，不能使用 Windows 保留名。"
+                throw new ArgumentException(agent ? "用户名无效。请使用模型与版本和强度，避免 Windows 保留名。"
                     : "房间名需以英文字母或数字开头，允许 . _ -，限 40 位，不能以点结尾或使用 Windows 保留名。");
         }
 

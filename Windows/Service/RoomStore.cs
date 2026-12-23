@@ -12,6 +12,7 @@ namespace AgentRoom
         static readonly string[] States = { "todo", "doing", "blocked", "done" };
         readonly object sync = new object();
         readonly Database db;
+        readonly MemberNames names;
         readonly Room room;
         readonly Map ping;
         int revision;
@@ -20,9 +21,33 @@ namespace AgentRoom
         public RoomStore(Room room, int port, int pid)
         {
             this.room = room;
+            names = new MemberNames(room);
             db = new Database(room);
+            try
+            {
+                foreach (string target in names.Targets)
+                    if (db.One("SELECT name FROM agents WHERE name = ?", target) != null)
+                        throw new InvalidDataException("用户名已存在，不能将其他成员映射到 " + target + "。");
+                // Search the labels actually shown on the board, including users whose
+                // original login is still used in messages. Rebuild on every restart.
+                db.Query("CREATE TEMP TABLE member_labels(login TEXT PRIMARY KEY COLLATE NOCASE, handle TEXT, title TEXT)");
+                foreach (var row in db.Query("SELECT name FROM agents")) IndexMember(row.Text("name"));
+            }
+            catch { db.Dispose(); throw; }
             ping = new Map { { "home", room.Home }, { "name", room.name }, { "pid", pid }, { "web_port", port },
                 { "started_at", Shared.Now / 1000.0 }, { "version", Shared.Version } };
+        }
+
+        void IndexMember(string login)
+        {
+            string handle = names.Display(login);
+            string title = "网页用户";
+            if (handle != "web")
+            {
+                try { title = MemberId.Parse(handle).Title; }
+                catch (ArgumentException) { title = handle; } // Unmapped pre-1.1 login.
+            }
+            db.Query("INSERT INTO member_labels VALUES(?,?,?)", login, handle, title);
         }
 
         Map Stats()
@@ -51,20 +76,22 @@ namespace AgentRoom
 
         string Identify(Map request, bool browser)
         {
-            string name = browser ? "web" : Required(request, "agent", 40);
+            string name = browser ? "web" : names.Login(Required(request, "agent", MemberId.MaxLength));
             Paths.CheckName(name, true);
-            if (!browser && Paths.Same(name, "web")) throw new ArgumentException("web 是看板专用代号。");
+            if (!browser && Paths.Same(name, "web")) throw new ArgumentException("web 是看板专用用户名。");
             string hash = browser ? "web" : Shared.Digest(Required(request, "token", 128));
             var found = db.One("SELECT name,token_hash,last_seen FROM agents WHERE name = ?", name);
             long now = Shared.Now;
             if (found == null)
             {
+                if (!browser) MemberId.Parse(names.Display(name));
                 db.Query("INSERT INTO agents(name,token_hash,created_at,last_seen) VALUES(?,?,?,?)", name, hash, now, now);
+                IndexMember(name);
                 revision++;
             }
             else
             {
-                if (found.Text("token_hash") != hash) throw new InvalidOperationException("成员令牌不匹配，请恢复原令牌或更换代号。");
+                if (found.Text("token_hash") != hash) throw new InvalidOperationException("成员令牌不匹配，请恢复原令牌或更换用户名。");
                 name = found.Text("name");
                 if (now - (long)found["last_seen"] > 15000)
                 {
@@ -109,10 +136,15 @@ namespace AgentRoom
                         break;
                     case "search":
                         string keyword = Required(request, "query", 200);
-                        result["messages"] = db.Query(@"SELECT * FROM
-                            (SELECT * FROM messages WHERE instr(lower(body),lower(?)) > 0
-                             OR instr(lower(agent),lower(?)) > 0 ORDER BY id DESC LIMIT ?) ORDER BY id",
-                            keyword, keyword, Limit(request, 80));
+                        string term = keyword.Length > 1 && keyword[0] == '@' ? keyword.Substring(1) : keyword;
+                        result["messages"] = db.Query(@"WITH matches AS (
+                                SELECT login,handle FROM member_labels WHERE
+                                instr(lower(handle), lower(?1)) > 0 OR instr(lower(title), lower(?1)) > 0)
+                            SELECT * FROM (SELECT * FROM messages WHERE instr(lower(body),lower(?2)) > 0
+                            OR instr(lower(agent),lower(?2)) > 0 OR agent IN (SELECT login FROM matches)
+                            OR (instr(body,'@') > 0 AND EXISTS (SELECT 1 FROM matches WHERE
+                                instr(lower(body),'@' || lower(login)) > 0 OR instr(lower(body),'@' || lower(handle)) > 0))
+                            ORDER BY id DESC LIMIT ?3) ORDER BY id", term, keyword, Limit(request, 80));
                         break;
                     default:
                         // All authenticated mutations and cursor updates are serialized together.
@@ -135,6 +167,7 @@ namespace AgentRoom
                         }
                         break;
                 }
+                names.Present(result);
                 return result;
             }
         }
@@ -159,14 +192,15 @@ namespace AgentRoom
             List<Map> messages;
             if (req.Flag("mentions"))
             {
-                var match = new Regex(@"(?<![A-Za-z0-9_-])@" + Regex.Escape(agent) + @"(?![A-Za-z0-9_-])",
-                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                string current = names.Display(agent);
                 messages = new List<Map>();
                 while (messages.Count < limit)
                 {
-                    var page = db.Query(@"SELECT * FROM messages WHERE id > ? AND instr(lower(body),lower(?)) > 0
-                        ORDER BY id LIMIT 100", since, "@" + agent);
-                    messages.AddRange(page.Where(m => match.IsMatch(m.Text("body"))).Take(limit - messages.Count));
+                    var page = db.Query(@"SELECT * FROM messages WHERE id > ? AND
+                        (instr(lower(body),lower(?)) > 0 OR instr(lower(body),lower(?)) > 0)
+                        ORDER BY id LIMIT 100", since, "@" + agent, "@" + current);
+                    messages.AddRange(page.Where(m => MemberId.Mention.Matches(m.Text("body")).Cast<Match>()
+                        .Any(mention => Paths.Same(names.Login(mention.Groups[1].Value), agent))).Take(limit - messages.Count));
                     if (page.Count < 100) break;
                     since = page.Last().Number("id");
                 }
@@ -211,7 +245,7 @@ namespace AgentRoom
                     if (op == "task.claim")
                     {
                         if (task.Text("state") == "done") throw new InvalidOperationException("该任务已完成。");
-                        if (owner.Length > 0 && owner != agent) throw new InvalidOperationException("已由 " + owner + " 认领。");
+                        if (owner.Length > 0 && owner != agent) throw new InvalidOperationException("已由 " + names.Display(owner) + " 认领。");
                         db.Query("UPDATE tasks SET owner = ?, state = 'doing', updated_at = ? WHERE id = ?", agent, now, id);
                     }
                     else
@@ -219,7 +253,7 @@ namespace AgentRoom
                         string state = req.Text("state");
                         if (!States.Contains(state)) throw new ArgumentException("任务状态可选 todo、doing、blocked、done。");
                         if (owner.Length > 0 && owner != agent && task.Text("creator") != agent && agent != "web")
-                            throw new InvalidOperationException("任务由 " + owner + " 负责。");
+                            throw new InvalidOperationException("任务由 " + names.Display(owner) + " 负责。");
                         db.Query("UPDATE tasks SET state = ?, updated_at = ? WHERE id = ?", state, now, id);
                     }
                     return db.One("SELECT * FROM tasks WHERE id = ?", id);
@@ -231,7 +265,7 @@ namespace AgentRoom
                         if (!Paths.Same(pattern, other) && !Matches(pattern, other) && !Matches(other, pattern)) continue;
                         if (active.Text("agent") == agent && Paths.Same(pattern, other)) return active;
                         if (active.Text("agent") != agent)
-                            throw new InvalidOperationException(other + " 已由 " + active.Text("agent") + " 占用。");
+                            throw new InvalidOperationException(other + " 已由 " + names.Display(active.Text("agent")) + " 占用。");
                     }
                     db.Query("INSERT INTO claims(agent,pattern,created_at) VALUES(?,?,?)", agent, pattern, now);
                     return db.One("SELECT * FROM claims WHERE id = ?", db.LastId);

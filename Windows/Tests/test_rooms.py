@@ -20,6 +20,12 @@ except ImportError:  # Python 3.10 can still run the other protocol tests.
     tomllib = None
 
 
+FIRST = 'gpt-6.3-astra-ultra'
+SECOND = 'gemini-hydrogen-high'
+WRITER = 'model-1.0-medium'
+REVIEWER = 'model-1.0-high'
+OTHER = 'model-1.0-low'
+
 ROOT = Path(__file__).resolve().parents[2]
 BIN = Path(sys.argv.pop(1) if len(sys.argv) > 1 and not sys.argv[1].startswith('-')
            else ROOT / '.build' / 'tests' / 'room.exe').resolve()
@@ -115,10 +121,10 @@ class RoomTests(unittest.TestCase):
     def test_config_only_without_creating_main_or_mutating_rooms(self):
         codex = self.call(self.main, 'config', 'codex')
         self.assertIn('[mcp_servers.room-main]', codex['config'])
-        self.assertIn('"--as", "codex"', codex['config'])
+        self.assertIn(f'"--as", "{FIRST}"', codex['config'])
         google = self.call(self.main, 'config', 'antigravity')
         server = json.loads(google['config'])['mcpServers']['room-main']
-        self.assertEqual(server['args'], ['mcp', '--as', 'gemini'])
+        self.assertEqual(server['args'], ['mcp', '--as', SECOND])
         self.assertEqual(server['env']['ROOM_HOME'], str(self.main))
         self.assertEqual(server['command'], str(BIN))
         self.assertEqual(server['timeoutSeconds'], 620)
@@ -126,9 +132,9 @@ class RoomTests(unittest.TestCase):
         self.call(self.main, 'config', 'codex', '--as', 'WEB', ok=False)
         self.assertFalse(self.main.exists())
         home, _ = self.create('config-demo', '--no-start')
-        result = self.call(home, 'config', 'mcp', '--as', 'reviewer')
+        result = self.call(home, 'config', 'mcp', '--as', REVIEWER)
         other = json.loads(result['config'])['mcpServers']['room-config-demo']
-        self.assertEqual(other['args'][-1], 'reviewer')
+        self.assertEqual(other['args'][-1], REVIEWER)
         self.assertEqual(other['env']['ROOM_HOME'], str(home))
         self.assertNotIn('timeoutSeconds', other)
         self.assertFalse((home / 'room.db').exists())
@@ -174,10 +180,10 @@ class RoomTests(unittest.TestCase):
         self.assertEqual(int((b / 'roomd.port').read_text()), shifted)
         self.assertEqual(json.loads((b / 'room-manager.json').read_text(encoding='utf-8'))['port'], port)
         self.assertEqual(self.call(a, 'daemon', 'start')['ping']['pid'], alpha['ping']['pid'])
-        self.call(a, 'post', '--as', 'codex', '独立记录')
-        self.call(b, 'post', '--as', 'codex', '另一间')
-        self.assertNotEqual((a / 'agents/codex.token').read_bytes(), (b / 'agents/codex.token').read_bytes())
-        self.assertEqual(self.call(a, 'read', '--as', 'codex')['cursor'], 1)
+        self.call(a, 'post', '--as', FIRST, '独立记录')
+        self.call(b, 'post', '--as', FIRST, '另一间')
+        self.assertNotEqual((a / f'agents/{FIRST}.token').read_bytes(), (b / f'agents/{FIRST}.token').read_bytes())
+        self.assertEqual(self.call(a, 'read', '--as', FIRST)['cursor'], 1)
         self.assertEqual(self.call(b, 'tail')['messages'][0]['body'], '另一间')
         self.call(b, 'daemon', 'stop')
         self.call(b, 'daemon', 'stop')
@@ -186,7 +192,7 @@ class RoomTests(unittest.TestCase):
         self.call(a, 'daemon', 'stop')
         self.assertFalse(self.call(a, 'probe')['running'])
         self.assertEqual(self.call(a, 'status')['stats']['messages'], 1)
-        self.assertEqual(self.call(a, 'read', '--as', 'codex')['messages'], [])
+        self.assertEqual(self.call(a, 'read', '--as', FIRST)['messages'], [])
         self.assertEqual(self.call(a, 'tail')['messages'][0]['body'], '独立记录')
         self.assertEqual(self.call(b, 'status')['stats']['agents'], 1)
 
@@ -195,63 +201,99 @@ class RoomTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=6) as pool:
             starts = list(pool.map(lambda _: self.call(home, 'daemon', 'start'), range(6)))
             self.assertEqual(len({s['ping']['pid'] for s in starts}), 1)
-            posted = list(pool.map(lambda i: self.call(home, 'post', '--as', f'a{i % 3}', '消息' + str(i)), range(18)))
+            posted = list(pool.map(lambda i: self.call(home, 'post', '--as', f'model-{i % 3 + 1}-high', '消息' + str(i)), range(18)))
             self.assertEqual(sorted(p['item']['id'] for p in posted), list(range(1, 19)))
-            self.call(home, 'task', 'add', '唯一负责人', '--as', 'writer')
-            claims = list(pool.map(lambda i: self.call(home, 'task', 'claim', 1, '--as', f'a{i}', ok=None), range(5)))
+            self.call(home, 'task', 'add', '唯一负责人', '--as', WRITER)
+            claims = list(pool.map(lambda i: self.call(home, 'task', 'claim', 1, '--as', f'model-{i + 1}-high', ok=None), range(5)))
             self.assertEqual(sum(c['ok'] for c in claims), 1)
         self.assertEqual(self.call(home, 'status')['stats']['messages'], 18)
 
     def test_messages_cursors_and_wait(self):
         room, _ = self.create('talk')
-        self.call(room, 'post', '--as', 'writer', '你好 🌱 "quoted"\n第二行', '--kind', 'proposal')
-        self.call(room, 'post', '--as', 'writer', '同步给 @codex2')
-        self.assertEqual(self.call(room, 'wait', '--as', 'codex', '--timeout', 0, '--mentions')['messages'], [])
-        self.assertEqual(len(self.call(room, 'read', '--as', 'codex', '--peek')['messages']), 2)
-        self.assertEqual(self.call(room, 'read', '--as', 'codex', '--limit', 1)['cursor'], 1)
-        self.assertEqual(self.call(room, 'tail', '--as', 'codex', 1)['messages'][0]['id'], 2)
-        self.assertEqual(self.call(room, 'read', '--as', 'CODEX')['cursor'], 2)
-        self.assertEqual(self.call(room, 'read', '--as', 'codex')['messages'], [])
-        self.assertEqual(len(self.call(room, 'read', '--as', 'reader')['messages']), 2)
+        self.call(room, 'post', '--as', WRITER, '你好 🌱 "quoted"\n第二行', '--kind', 'proposal')
+        self.call(room, 'post', '--as', WRITER, '同步给 @gpt-6.3-astra-high')
+        self.assertEqual(self.call(room, 'wait', '--as', FIRST, '--timeout', 0, '--mentions')['messages'], [])
+        self.assertEqual(len(self.call(room, 'read', '--as', FIRST, '--peek')['messages']), 2)
+        self.assertEqual(self.call(room, 'read', '--as', FIRST, '--limit', 1)['cursor'], 1)
+        self.assertEqual(self.call(room, 'tail', '--as', FIRST, 1)['messages'][0]['id'], 2)
+        self.assertEqual(self.call(room, 'read', '--as', FIRST.upper())['cursor'], 2)
+        self.assertEqual(self.call(room, 'read', '--as', FIRST)['messages'], [])
+        self.assertEqual(len(self.call(room, 'read', '--as', SECOND)['messages']), 2)
         self.assertEqual(self.call(room, 'search', '🌱')['messages'][0]['body'], '你好 🌱 "quoted"\n第二行')
         self.assertEqual(self.call(room, 'search', "' OR 1=1 --")['messages'], [])
         with ThreadPoolExecutor(max_workers=1) as pool:
-            waiter = pool.submit(self.call, room, 'wait', '--as', 'codex', '--timeout', 5, '--mentions')
-            self.call(room, 'post', '--as', 'writer', '不匹配 hello@codex @codex-team')
+            waiter = pool.submit(self.call, room, 'wait', '--as', FIRST, '--timeout', 5, '--mentions')
+            self.call(room, 'post', '--as', WRITER, f'不匹配 hello@{FIRST} @{FIRST}-team @{FIRST}.part')
             time.sleep(0.6)
             self.assertFalse(waiter.done())
-            self.call(room, 'post', '--as', 'writer', '请 @Codex 查收')
+            self.call(room, 'post', '--as', WRITER, f'请 @{FIRST.upper()} 查收')
             self.assertEqual([r['id'] for r in waiter.result()['messages']], [4])
-        self.assertTrue(self.call(room, 'wait', '--as', 'codex', '--timeout', 0)['timed_out'])
-        self.call(room, 'read', '--as', 'codex', '--since', 0, '--peek')
-        self.assertEqual(self.call(room, 'read', '--as', 'codex')['cursor'], 4)
-        for invalid in ['..', 'a/b', 'web', 'aux', 'a' * 41]:
+        self.assertTrue(self.call(room, 'wait', '--as', FIRST, '--timeout', 0)['timed_out'])
+        self.call(room, 'read', '--as', FIRST, '--since', 0, '--peek')
+        self.assertEqual(self.call(room, 'read', '--as', FIRST)['cursor'], 4)
+        for invalid in ['..', 'a/b', 'web', 'aux', 'codex', 'gemini', 'foo-ultra-00', 'gpt-6.3-high-001', 'gpt-6.3-01', 'a' * 81]:
             self.call(room, 'post', '--as', invalid, 'no', ok=False)
-        self.call(room, 'post', '--as', 'writer', 'no', '--kind', 'unknown', ok=False)
-        (room / 'agents/writer.token').write_text('changed', encoding='utf-8')
-        self.call(room, 'post', '--as', 'writer', 'bad token', ok=False)
+        self.call(room, 'post', '--as', WRITER, 'no', '--kind', 'unknown', ok=False)
+        (room / f'agents/{WRITER}.token').write_text('changed', encoding='utf-8')
+        self.call(room, 'post', '--as', WRITER, 'bad token', ok=False)
         self.assertEqual(self.call(room, 'status')['stats']['messages'], 4)
+
+    def test_member_ids_keep_stable_logins_and_old_mentions(self):
+        home, _ = self.create('mapped', '--no-start')
+        mapping = home / 'member-names.json'
+        mapping.write_text(json.dumps({'codex': FIRST, 'gemini': SECOND}), encoding='utf-8')
+        posted = self.call(home, 'post', '--as', FIRST, '@gemini 请查收。邮箱 a@gemini.com 不变')['item']
+        self.assertEqual(posted['agent'], FIRST)
+        self.assertEqual(posted['body'], f'@{SECOND} 请查收。邮箱 a@gemini.com 不变')
+        self.assertTrue((home / 'agents/codex.token').exists())
+        self.assertEqual(self.call(home, 'read', '--as', SECOND, '--mentions')['cursor'], 1)
+        self.call(home, 'post', '--as', FIRST, f'@{SECOND}.')
+        self.assertEqual(self.call(home, 'read', '--as', SECOND, '--mentions')['cursor'], 2)
+        self.assertEqual(len(self.call(home, 'search', FIRST)['messages']), 2)
+        for query in ('GPT-6.3 Astra', 'gpt-6.3 astra', '@Gemini Hydrogen', SECOND):
+            self.assertEqual([m['id'] for m in self.call(home, 'search', query)['messages']], [1, 2], query)
+        self.assertFalse(self.call(home, 'search', 'GPT-6.3 Astra (01)')['messages'])
+        self.call(home, 'task', 'add', 'test', '--as', FIRST)
+        self.call(home, 'task', 'claim', 1, '--as', SECOND)
+        self.call(home, 'decision', 'add', 'test', 'description', '--as', FIRST)
+        self.call(home, 'claim', 'index.html', '--as', SECOND)
+        self.call(home, 'daemon', 'stop')
+        with sqlite3.connect(home / 'room.db') as db:
+            self.assertEqual(db.execute('SELECT agent, body FROM messages WHERE id=1').fetchone(),
+                             ('codex', '@gemini 请查收。邮箱 a@gemini.com 不变'))
+        db.close()
+        members = self.call(home, 'agent', 'list')['agents']
+        self.assertEqual({a['name']: a['cursor'] for a in members}, {FIRST: 0, SECOND: 2})
+        self.assertEqual(len(self.call(home, 'search', 'GPT-6.3 Astra')['messages']), 2)
+        task = self.call(home, 'task', 'list')['tasks'][0]
+        self.assertEqual((task['creator'], task['owner']), (FIRST, SECOND))
+        self.assertEqual(self.call(home, 'decision', 'list')['decisions'][0]['agent'], FIRST)
+        self.assertEqual(self.call(home, 'claim', 'list')['claims'][0]['agent'], SECOND)
+        self.assertEqual(self.call(home, 'read', '--as', SECOND)['messages'], [])
+        self.call(home, 'daemon', 'stop')
+        mapping.write_text(json.dumps({'codex': FIRST, 'gemini': FIRST}), encoding='utf-8')
+        self.call(home, 'daemon', 'start', ok=False)
 
     def test_tasks_decisions_and_file_claims(self):
         room, _ = self.create('work')
-        self.call(room, 'task', 'add', '检查接口', '--desc', '中文说明', '--as', 'writer')
-        self.call(room, 'task', 'claim', 1, '--as', 'reviewer')
-        self.call(room, 'task', 'claim', 1, '--as', 'other', ok=False)
-        self.call(room, 'task', 'update', 1, '--state', 'blocked', '--as', 'reviewer')
+        self.call(room, 'task', 'add', '检查接口', '--desc', '中文说明', '--as', WRITER)
+        self.call(room, 'task', 'claim', 1, '--as', REVIEWER)
+        self.call(room, 'task', 'claim', 1, '--as', OTHER, ok=False)
+        self.call(room, 'task', 'update', 1, '--state', 'blocked', '--as', REVIEWER)
         self.assertEqual(self.call(room, 'task', 'list')['tasks'][0]['state'], 'blocked')
-        self.call(room, 'task', 'update', 1, '--state', 'done', '--as', 'reviewer')
+        self.call(room, 'task', 'update', 1, '--state', 'done', '--as', REVIEWER)
         self.assertEqual(self.call(room, 'status')['stats']['active_tasks'], 0)
-        self.call(room, 'decision', 'add', '记录', '采用 A', '--as', 'writer')
-        self.call(room, 'post', '--as', 'writer', '采用 B', '--kind', 'decision')
+        self.call(room, 'decision', 'add', '记录', '采用 A', '--as', WRITER)
+        self.call(room, 'post', '--as', WRITER, '采用 B', '--kind', 'decision')
         self.assertEqual([d['body'] for d in self.call(room, 'decision', 'list')['decisions']], ['采用 B', '采用 A'])
-        self.call(room, 'claim', 'src/*.cs', '--as', 'reviewer')
-        self.call(room, 'claim', 'SRC/main.cs', '--as', 'other', ok=False)
-        self.call(room, 'claim', 'src/*.cs', '--as', 'other', ok=False)
-        self.call(room, 'claim', 'release', 1, '--as', 'other', ok=False)
+        self.call(room, 'claim', 'src/*.cs', '--as', REVIEWER)
+        self.call(room, 'claim', 'SRC/main.cs', '--as', OTHER, ok=False)
+        self.call(room, 'claim', 'src/*.cs', '--as', OTHER, ok=False)
+        self.call(room, 'claim', 'release', 1, '--as', OTHER, ok=False)
         self.assertEqual(len(self.call(room, 'claim', 'list')['claims']), 1)
-        self.call(room, 'claim', 'release', 1, '--as', 'reviewer')
-        self.call(room, 'claim', 'src/main.cs', '--as', 'other')
-        self.assertEqual(self.call(room, 'claim', 'list')['claims'][0]['agent'], 'other')
+        self.call(room, 'claim', 'release', 1, '--as', REVIEWER)
+        self.call(room, 'claim', 'src/main.cs', '--as', OTHER)
+        self.assertEqual(self.call(room, 'claim', 'list')['claims'][0]['agent'], OTHER)
         self.assertNotIn('token', str(self.call(room, 'agent', 'list')))
 
     def test_source_archive_and_recovery(self):
@@ -280,7 +322,7 @@ class RoomTests(unittest.TestCase):
                 pass  # Already occupied or excluded by Windows.
             room, status = self.create('pipe-only', '--port', 65535)
             self.assertEqual(status['ping']['web_port'], 0)
-            self.call(room, 'post', '--as', 'writer', 'no port needed')
+            self.call(room, 'post', '--as', WRITER, 'no port needed')
             self.assertEqual(len(self.call(room, 'tail')['messages']), 1)
 
     def test_http_board_and_control_boundary(self):
@@ -309,6 +351,7 @@ class RoomTests(unittest.TestCase):
         self.assertEqual(len(markup.ids), len(set(markup.ids)))
         self.assertEqual(len(markup.views), 5)
         self.assertTrue(set(markup.views).issubset(markup.ids))
+        self.assertTrue({'mention-popup', 'mention-button', 'mention-list', 'body'}.issubset(markup.ids))
         self.assertTrue(markup.session)
         for path in ['/board.css', '/board.js', '/icon.png', '/api/readme']:
             self.assertEqual(request(path)[0], 200)
@@ -324,13 +367,21 @@ class RoomTests(unittest.TestCase):
         result = json.loads(request('/api', {'op': 'post', 'body': body, 'agent': 'spoof'}, **auth)[1])
         self.assertEqual(result['item']['agent'], 'web')
         self.assertEqual(self.call(room, 'tail')['messages'][0]['body'], body)
-        self.call(room, 'post', '--as', 'codex', 'CLI to board')
+        self.call(room, 'post', '--as', FIRST, 'CLI to board')
         state = json.loads(request('/api', {'op': 'board'}, **auth)[1])
         self.assertEqual(state['messages'][-1]['body'], 'CLI to board')
+        self.assertEqual({a['name'] for a in state['agents']}, {'web', FIRST})
+        self.assertEqual(len(self.call(room, 'search', '网页用户')['messages']), 1)
+        self.assertEqual(len(self.call(room, 'search', 'GPT-6.3 Astra')['messages']), 1)
         self.assertNotIn('token', str(state))
         revision = state['revision']
         unchanged = json.loads(request('/api', {'op': 'board', 'revision': revision}, **auth)[1])
         self.assertNotIn('messages', unchanged)
+        self.call(room, 'read', '--as', 'gpt-6.3-astra-high')
+        posted = json.loads(request('/api', {'op': 'post', 'body': f'请 @{FIRST} 看一下'}, **auth)[1])
+        self.assertEqual([m['id'] for m in self.call(room, 'read', '--as', FIRST, '--mentions')['messages']],
+                         [posted['item']['id']])
+        self.assertEqual(self.call(room, 'read', '--as', 'gpt-6.3-astra-high', '--mentions')['messages'], [])
         self.assertTrue(self.call(room, 'probe')['ok'])
 
     def test_mcp_protocol_and_room_identity(self):
@@ -344,12 +395,12 @@ class RoomTests(unittest.TestCase):
             {'id': 3, 'method': 'tools/call', 'params': {'name': 'room_post', 'arguments': {'body': 'MCP ☀'}}},
             {'id': 4, 'method': 'tools/call', 'params': {'name': 'room_read', 'arguments': {}}},
             {'id': 5, 'method': 'tools/call', 'params': {'name': 'room_task_add', 'arguments': {'title': '检查'}}},
-            {'id': 6, 'method': 'tools/call', 'params': {'name': 'room_post', 'arguments': {'body': 'x', 'agent': 'other'}}},
+            {'id': 6, 'method': 'tools/call', 'params': {'name': 'room_post', 'arguments': {'body': 'x', 'agent': OTHER}}},
             {'id': 7, 'method': 'tools/call', 'params': {'name': 'room_stop', 'arguments': {}}},
             {'id': 8, 'method': 'ping'},
         ]
         stream = ''.join(json.dumps({'jsonrpc': '2.0', **m}, ensure_ascii=False) + '\n' for m in messages)
-        process = subprocess.run([BIN, '--home', str(room), 'mcp', '--as', 'assistant'], env=self.env, cwd=self.root,
+        process = subprocess.run([BIN, '--home', str(room), 'mcp', '--as', SECOND], env=self.env, cwd=self.root,
                                  text=True, capture_output=True, encoding='utf-8', timeout=20, input=stream, check=True)
         replies = [json.loads(line) for line in process.stdout.splitlines()]
         self.assertEqual([r['id'] for r in replies], list(range(1, 9)))
@@ -359,7 +410,7 @@ class RoomTests(unittest.TestCase):
             self.assertFalse(replies[index]['result']['isError'], replies[index])
         read = json.loads(replies[3]['result']['content'][0]['text'])
         self.assertEqual(read['messages'][0]['body'], 'MCP ☀')
-        self.assertEqual(read['messages'][0]['agent'], 'assistant')
+        self.assertEqual(read['messages'][0]['agent'], SECOND)
         for index in [5, 6]:
             self.assertEqual(replies[index]['error']['code'], -32602)
         self.assertEqual(self.call(room, 'task', 'list')['tasks'][0]['title'], '检查')
@@ -374,11 +425,13 @@ class RoomTests(unittest.TestCase):
         self.assertEqual(len(codex), 1)
         name = next(iter(codex))
         self.assertRegex(name, r'^room-review_v2-[a-z0-9]{6}$')
+        self.assertIn(f'ServerName="{name}"', guide)
+        self.assertNotIn('{{server}}', guide)
         first, second = codex[name], google[name]
         self.assertEqual(first['command'], str(BIN))
         self.assertEqual(second['command'], str(BIN))
-        self.assertEqual(first['args'], ['mcp', '--as', 'codex'])
-        self.assertEqual(second['args'], ['mcp', '--as', 'gemini'])
+        self.assertEqual(first['args'], ['mcp', '--as', FIRST])
+        self.assertEqual(second['args'], ['mcp', '--as', SECOND])
         self.assertEqual(first['env'], second['env'])
         self.assertEqual(first['env']['ROOM_HOME'], str(room))
         self.assertEqual(first['tool_timeout_sec'], 620)
@@ -401,17 +454,23 @@ class RoomTests(unittest.TestCase):
                 self.assertFalse(answer['isError'], answer)
             return [json.loads(answer['content'][0]['text']) for answer in answers[1:]]
 
-        posted, task = run(first, ('post', {'body': '@gemini 请检查接口'}), ('task_add', {'title': '接口复核'}))
+        posted, task = run(first, ('post', {'body': f'@{SECOND} 请检查接口，校验号 1638'}), ('task_add', {'title': '接口复核'}))
         read, claim, reply = run(second, ('read', {'mentions': True}),
-                                 ('task_claim', {'id': task['item']['id']}), ('post', {'body': '@codex 收到'}))
+                                 ('task_claim', {'id': task['item']['id']}), ('post', {'body': f'@{FIRST} 校验号 1638，检查完成'}))
         self.assertEqual(read['messages'], [posted['item']])
-        self.assertEqual(claim['item']['owner'], 'gemini')
-        self.assertEqual(reply['item']['agent'], 'gemini')
+        self.assertEqual(claim['item']['owner'], SECOND)
+        self.assertEqual(claim['item']['state'], 'doing')
+        self.assertEqual(reply['item']['agent'], SECOND)
+        run(second, ('task_update', {'id': task['item']['id'], 'state': 'done'}))
         inbox, tasks = run(first, ('read', {'mentions': True}), ('task_list', {}))
         self.assertEqual(inbox['messages'], [reply['item']])
-        self.assertEqual(tasks['tasks'][0]['state'], 'doing')
+        self.assertIn('1638', inbox['messages'][0]['body'])
+        self.assertEqual(tasks['tasks'][0]['state'], 'done')
+        self.assertEqual(tasks['tasks'][0]['owner'], SECOND)
         self.assertEqual(run(first, ('read', {}))[0]['messages'], [])
         self.assertEqual(run(second, ('read', {}))[0]['messages'], [reply['item']])
+        ack = run(first, ('post', {'body': f'@{SECOND} 已验收任务'}))[0]
+        self.assertEqual(run(second, ('read', {'mentions': True}))[0]['messages'], [ack['item']])
         self.assertFalse(self.main.exists())
 
     def test_protect_unknown_database_and_stale_status(self):

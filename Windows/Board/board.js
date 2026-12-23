@@ -56,10 +56,129 @@ function empty(symbol, title, detail = '') {
   return node;
 }
 
+// Keep the exact handle for routing, and show the effort below the model.
+function memberLabel(name) {
+  const id = /^([a-z0-9]+(?:[-_.][a-z0-9]+)*)-([a-z][a-z0-9_]*)$/i.exec(name);
+  if (!id) return { title: name === 'web' ? '网页用户' : name, effort: '' };
+  const cap = word => word.charAt(0).toUpperCase() + word.slice(1);
+  const model = id[1].toLowerCase().split('-')
+    .map(word => word === 'gpt' ? 'GPT' : cap(word)).join(' ').replace(/^GPT (?=\d)/, 'GPT-');
+  return { title: model, effort: cap(id[2].toLowerCase()) };
+}
+
+function member(name) {
+  const label = memberLabel(name);
+  const block = el('span', 'member-id');
+  block.title = '@' + name;
+  block.append(el('strong', 'model-name', label.title));
+  if (label.effort) block.append(el('span', 'effort', label.effort));
+  return block;
+}
+
 function avatar(name) {
+  if (/^gpt-/i.test(name)) return el('span', 'avatar gpt', 'GPT');
+  if (/^gemini-/i.test(name)) return el('span', 'avatar gemini', 'G');
+  if (name === 'web') return el('span', 'avatar a1', '我');
   const color = Array.from(name.toLowerCase()).reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 6, 0);
   return el('span', 'avatar a' + color, name.slice(0, 2).toUpperCase());
 }
+
+// The text area retains focus while navigating the member list. Replace only
+// the fragment under the caret, leaving the rest of a draft untouched.
+const draft = $('body');
+const menu = $('mention-popup');
+const options = $('mention-list');
+let selectedIndex = 0;
+
+function mentionFragment() {
+  if (draft.selectionStart !== draft.selectionEnd) return null;
+  const caret = draft.selectionStart;
+  const match = /(?<![a-z0-9_.-])[@＠]([a-z0-9_.-]*)$/i.exec(draft.value.slice(0, caret));
+  if (!match) return null;
+  // Editing an existing mention in the middle must not leave a stale suffix.
+  const token = /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*/i.exec(draft.value.slice(match.index + 1))?.[0];
+  const known = token && state.snapshot?.agents.some(a => a.name.toLowerCase() === token.toLowerCase());
+  const end = known ? Math.max(caret, match.index + 1 + token.length) : caret;
+  return { start: match.index, end, query: match[1].toLowerCase() };
+}
+
+function closeMentions() {
+  menu.hidden = true;
+  $('mention-button').setAttribute('aria-expanded', 'false');
+  draft.removeAttribute('aria-activedescendant');
+}
+
+function highlightMention(index, scroll = false) {
+  const rows = options.children;
+  if (!rows.length) return;
+  rows[selectedIndex]?.setAttribute('aria-selected', 'false');
+  selectedIndex = (index + rows.length) % rows.length;
+  const row = rows[selectedIndex];
+  row.setAttribute('aria-selected', 'true');
+  draft.setAttribute('aria-activedescendant', row.id);
+  if (scroll) row.scrollIntoView({ block: 'nearest' });
+}
+
+function insertMention(name) {
+  const fragment = mentionFragment();
+  if (!fragment) { closeMentions(); return; }
+  const { start, end } = fragment;
+  const value = '@' + name + (/^\s/.test(draft.value.slice(end)) ? '' : ' ');
+  if (draft.value.length - (end - start) + value.length > draft.maxLength) {
+    notify('消息过长，请先缩短内容。');
+    return;
+  }
+  draft.setRangeText(value, start, end, 'end');
+  closeMentions();
+  draft.focus();
+}
+
+function showMentions(preserve = false) {
+  const fragment = mentionFragment();
+  if (!fragment || document.activeElement !== draft) { closeMentions(); return; }
+  const previous = preserve ? options.children[selectedIndex]?.dataset.name : '';
+  const agents = (state.snapshot?.agents || []).filter(a => a.name !== 'web');
+  const matches = agents.filter(a => a.name.toLowerCase().includes(fragment.query));
+  const rows = matches.map(({ name }, index) => {
+    const row = el('div');
+    row.id = 'mention-' + index;
+    row.dataset.name = name;
+    row.setAttribute('role', 'option');
+    row.setAttribute('aria-selected', 'false');
+    row.append(avatar(name), member(name));
+    row.onpointermove = () => highlightMention(index);
+    row.onclick = () => insertMention(name);
+    return row;
+  });
+  options.replaceChildren(...rows);
+  menu.hidden = false;
+  $('mention-button').setAttribute('aria-expanded', 'true');
+  $('mention-empty').hidden = !!rows.length;
+  $('mention-empty').textContent = rows.length ? '' : agents.length ? '没有匹配的成员' : '还没有成员。Agent 首次发言或读取消息后会出现在这里。';
+  draft.removeAttribute('aria-activedescendant');
+  highlightMention(Math.max(0, matches.findIndex(a => a.name === previous)), true);
+}
+
+menu.onmousedown = event => event.preventDefault();
+$('mention-button').onmousedown = event => event.preventDefault();
+$('mention-button').onclick = () => {
+  draft.focus();
+  if (!menu.hidden) { closeMentions(); return; }
+  if (!mentionFragment()) {
+    const prefix = /[a-z0-9_.-]$/i.test(draft.value.slice(0, draft.selectionEnd)) ? ' @' : '@';
+    if (draft.value.length + prefix.length > draft.maxLength) { notify('消息过长，请先缩短内容。'); return; }
+    draft.setRangeText(prefix, draft.selectionEnd, draft.selectionEnd, 'end');
+  }
+  showMentions();
+};
+draft.oninput = event => { if (!event.isComposing) showMentions(); };
+draft.oncompositionstart = closeMentions;
+draft.oncompositionend = () => showMentions();
+draft.onclick = () => showMentions();
+draft.onblur = closeMentions;
+draft.onkeyup = event => {
+  if (!event.isComposing && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) showMentions();
+};
 
 function time(timestamp) {
   const date = new Date(timestamp);
@@ -74,7 +193,7 @@ function messageNode(message) {
   outer.dataset.id = message.id;
   const content = el('div');
   const meta = el('div', 'meta');
-  meta.append(el('strong', '', message.agent));
+  meta.append(member(message.agent));
   if (kinds[message.kind]) meta.append(el('span', 'tag ' + message.kind, kinds[message.kind]));
   const stamp = el('time', '', time(message.created_at));
   stamp.title = new Date(message.created_at).toLocaleString('zh-CN');
@@ -87,8 +206,12 @@ function messageNode(message) {
     }, 'link reply'));
   }
   const paragraph = el('p');
-  for (const part of message.body.split(/(?<![a-zA-Z0-9_-])(@[a-zA-Z0-9_-]+)/g)) {
-    paragraph.append(/^@[a-zA-Z0-9_-]+$/.test(part) ? el('span', 'mention', part) : part);
+  for (const [i, part] of message.body.split(/(?<![a-zA-Z0-9_.-])(@[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*)/g).entries()) {
+    if (!(i % 2)) { paragraph.append(part); continue; }
+    const label = memberLabel(part.slice(1));
+    const mention = el('span', 'mention', '@' + label.title);
+    mention.title = part + (label.effort ? ' · ' + label.effort : '');
+    paragraph.append(mention);
   }
   content.append(meta, paragraph);
   outer.append(avatar(message.agent), content);
@@ -129,7 +252,7 @@ function renderSummary(snapshot) {
   $('recent-tasks').replaceChildren(...tasks);
   const members = snapshot.agents.slice(0, 6).map(agent => {
     const node = el('div', 'mini');
-    node.append(avatar(agent.name), el('span', '', agent.name), el('small', '', time(agent.last_seen)));
+    node.append(avatar(agent.name), member(agent.name), el('small', '', time(agent.last_seen)));
     return node;
   });
   if (!members.length) members.push(el('p', 'hint', '成员首次发言或读取后会显示在这里。'));
@@ -150,13 +273,17 @@ async function change(op, args, confirmation) {
 function taskNode(task) {
   const card = el('article', 'task');
   const meta = el('div', 'meta');
-  meta.append(el('span', '', '#' + task.id), el('span', '', '由 ' + task.creator + ' 创建'));
+  meta.append(el('span', '', '#' + task.id), el('span', '', '创建人'), member(task.creator));
   card.append(meta, el('h3', '', task.title));
   if (task.description) card.append(el('p', '', task.description));
   const controls = el('div', 'heading');
   if (!task.owner && task.state !== 'done')
-    controls.append(action('认领', () => change('task.claim', { id: task.id }, '已由 web 认领')));
-  else controls.append(el('span', '', task.owner || '未分配'));
+    controls.append(action('认领', () => change('task.claim', { id: task.id }, '已由网页用户认领')));
+  else if (task.owner) {
+    const owner = member(task.owner);
+    owner.title = '负责人 · ' + owner.title;
+    controls.append(owner);
+  } else controls.append(el('span', '', '未分配'));
   const select = el('select');
   select.setAttribute('aria-label', '任务 ' + task.id + ' 的状态');
   for (const [key, label] of Object.entries(states)) select.add(new Option(label, key));
@@ -187,7 +314,7 @@ function renderDecisions(records) {
   const nodes = records.map(record => {
     const node = el('article', 'panel record');
     const meta = el('div', 'meta');
-    meta.append(avatar(record.agent), el('strong', '', record.agent), el('time', '', time(record.created_at)),
+    meta.append(avatar(record.agent), member(record.agent), el('time', '', time(record.created_at)),
       el('span', '', '#' + record.id));
     node.append(meta, el('h3', '', record.title), el('p', '', record.body));
     return node;
@@ -201,12 +328,12 @@ function renderMembers(snapshot) {
     const node = el('div', 'mini');
     const progress = agent.cursor ? '已读至 #' + agent.cursor : '尚未读取';
     const info = '最近活动 ' + time(agent.last_seen) + (agent.name === 'web' ? '' : ' · ' + progress);
-    node.append(avatar(agent.name), el('span', '', agent.name), el('small', '', info));
+    node.append(avatar(agent.name), member(agent.name), el('small', '', info));
     return node;
   });
   const claims = snapshot.claims.map(claim => {
     const node = el('div', 'mini');
-    node.append(el('span', '', claim.pattern), el('small', '', '#' + claim.id + ' · ' + claim.agent));
+    node.append(el('span', '', '#' + claim.id + ' · ' + claim.pattern), member(claim.agent));
     return node;
   });
   if (!members.length) members.push(empty('people', '尚无成员'));
@@ -242,6 +369,12 @@ async function loadGuide() {
       } else if (block) block.lines.push(line);
       else if (line.startsWith('# ')) nodes.push(el('h2', '', line.slice(2)));
       else if (line.startsWith('## ')) nodes.push(el('h3', '', line.slice(3)));
+      else if (line.startsWith('### ')) nodes.push(el('h4', '', line.slice(4)));
+      else if (line.startsWith('> ')) {
+        const quote = el('div', 'sample-prompt');
+        quote.append(el('p', '', line.slice(2)), action('复制提示', () => copyCode(line.slice(2))));
+        nodes.push(quote);
+      }
       else if (line) {
         const p = el('p');
         line.replace(/^- /, '• ').split('`').forEach((part, index) => p.append(index % 2 ? el('code', '', part) : part));
@@ -291,6 +424,7 @@ function render(snapshot, force) {
   if (!previous || force || JSON.stringify(previous.tasks) !== JSON.stringify(snapshot.tasks)) renderTasks(snapshot.tasks);
   if (!previous || snapshot.stats.decisions !== previous.stats.decisions) renderDecisions(snapshot.decisions);
   renderMembers(snapshot);
+  if (!menu.hidden) showMentions(true);
 }
 
 async function refresh(force = false) {
@@ -379,9 +513,24 @@ $('compose').onsubmit = async event => {
   finally { button.disabled = false; }
 };
 
-$('body').onkeydown = event => {
-  if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.isComposing) {
+draft.onkeydown = event => {
+  if (event.isComposing || event.keyCode === 229) return;
+  if (!menu.hidden && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+    if (event.key === 'Escape') { event.preventDefault(); closeMentions(); return; }
+    if (options.childElementCount && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
+      event.preventDefault();
+      highlightMention(selectedIndex + (event.key === 'ArrowDown' ? 1 : -1), true);
+      return;
+    }
+    if (options.childElementCount && (event.key === 'Enter' || event.key === 'Tab')) {
+      event.preventDefault();
+      insertMention(options.children[selectedIndex].dataset.name);
+      return;
+    }
+  }
+  if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
     event.preventDefault();
+    closeMentions();
     $('compose').requestSubmit();
   }
 };

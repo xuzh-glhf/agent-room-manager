@@ -56,13 +56,22 @@ try {
     foreach ($size in $sizes) { $writer.Write([byte[]]$frames[$size]) }
 } finally { $writer.Dispose() }
 
-function Invoke-RoomCompiler([string]$Name, [string[]]$Options) {
+function Invoke-RoomCompiler([string]$Name, [string[]]$Options, [string]$Destination = $outDir) {
     $common = @('/nologo','/utf8output','/codepage:65001','/optimize+','/warn:4','/warnaserror+','/platform:x64',
-        "/out:$outDir\$Name.exe", "/win32icon:$icon", '/r:System.Web.Extensions.dll',
+        "/out:$Destination\$Name.exe", "/win32icon:$icon", '/r:System.Web.Extensions.dll',
         "/resource:$png,icon.png", '/resource:Windows\Guide.md,Guide.md')
     & $csc @common @Options 'Windows\Core\*.cs'
     if ($LASTEXITCODE -ne 0) { throw "Could not build $Name. Stop running copies and check the error above." }
-    Write-Host "Built $outDir\$Name.exe"
+    Write-Host "Built $Destination\$Name.exe"
+}
+
+function Write-RoomChecksum([string]$Path) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $hash = [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($Path))).Replace('-', '').ToLowerInvariant()
+    } finally { $sha.Dispose() }
+    [IO.File]::WriteAllText(($Path + '.sha256'), "$hash  " + [IO.Path]::GetFileName($Path) + [Environment]::NewLine, [Text.Encoding]::ASCII)
+    Write-Host "SHA256 $hash"
 }
 
 $service = @('/target:exe', 'Windows\Cli\*.cs', 'Windows\Service\*.cs')
@@ -76,11 +85,17 @@ $desktop = @('/target:winexe', '/r:System.Xaml.dll', '/r:System.Drawing.dll', '/
     '/resource:Windows\Desktop\Main.xaml,Main.xaml','/resource:Windows\Desktop\Create.xaml,Create.xaml',
     '/resource:Windows\Desktop\Styles.xaml,Styles.xaml')
 Invoke-RoomCompiler 'RoomManager' $desktop
+$payload = @('RoomManager.exe', 'room.exe', 'README.md')
+Copy-Item -LiteralPath 'Windows\README.md' -Destination (Join-Path $outDir 'README.md')
+$setup = @('Windows\Setup\*.cs', '/r:Microsoft.CSharp.dll', '/r:System.Core.dll')
+foreach ($file in $payload) { $setup += "/resource:$outDir\$file,$file" }
 if ($Tests) {
-    $testOptions = @('/target:exe','/main:AgentRoom.DesktopTests','Windows\Tests\DesktopTests.cs') + $desktop[1..($desktop.Length - 1)]
+    $testOptions = @('/target:exe','/main:AgentRoom.DesktopTests','Windows\Tests\DesktopTests.cs') + $desktop[1..($desktop.Length - 1)] + $setup
     Invoke-RoomCompiler 'DesktopTests' $testOptions
 } else {
-    Copy-Item -LiteralPath 'Windows\README.md' -Destination (Join-Path $outDir 'README.md')
+    $setupDir = Split-Path -Parent $outDir
+    Invoke-RoomCompiler 'AgentRoom-Setup' (@('/target:winexe','/r:System.Windows.Forms.dll') + $setup) $setupDir
+    Write-RoomChecksum (Join-Path $setupDir 'AgentRoom-Setup.exe')
     # Never include user-created files that happen to sit beside the executables.
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
     $zipPath = $outDir + '.zip'
@@ -89,16 +104,11 @@ if ($Tests) {
     try {
         $zip = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Create)
         try {
-            foreach ($file in @('RoomManager.exe', 'room.exe', 'README.md')) {
+            foreach ($file in $payload) {
                 [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Join-Path $outDir $file), "$folder/$file")
             }
         } finally { $zip.Dispose() }
     } finally { $stream.Dispose() }
-    $sha = [Security.Cryptography.SHA256]::Create()
-    try {
-        $hash = [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($zipPath))).Replace('-', '').ToLowerInvariant()
-    } finally { $sha.Dispose() }
-    [IO.File]::WriteAllText(($zipPath + '.sha256'), "$hash  $folder.zip" + [Environment]::NewLine, [Text.Encoding]::ASCII)
     Write-Host "Packaged $outDir.zip"
-    Write-Host "SHA256 $hash"
+    Write-RoomChecksum $zipPath
 }

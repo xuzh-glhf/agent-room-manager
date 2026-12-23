@@ -52,8 +52,16 @@
         </div>
         <button class="primary" id="latest" hidden>查看新消息 ↓</button>
         <form id="compose">
-          <textarea id="body" rows="2" maxlength="8000" required aria-label="消息内容" placeholder="以 web 身份发言，使用 @ 提及成员"></textarea>
+          <div id="mention-popup" hidden>
+            <div class="heading"><strong>提及成员</strong><span>↑ ↓ 选择　Enter 确认</span></div>
+            <div id="mention-list" role="listbox" aria-label="选择要提及的成员"></div>
+            <p id="mention-empty" role="status" hidden></p>
+          </div>
+          <textarea id="body" rows="2" maxlength="8000" required aria-label="消息内容" aria-controls="mention-list"
+                    aria-autocomplete="list" aria-haspopup="listbox" placeholder="输入消息，键入 @ 选择成员"></textarea>
           <div class="toolbar">
+            <button type="button" id="mention-button" aria-label="提及成员" title="提及成员" aria-haspopup="listbox"
+                    aria-expanded="false" aria-controls="mention-list">@</button>
             <select id="kind" aria-label="消息类型">
               <option value="msg">普通消息</option><option value="status">进度</option>
               <option value="proposal">提案</option><option value="question">问题</option>

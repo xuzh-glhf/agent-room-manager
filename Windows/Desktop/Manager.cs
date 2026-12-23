@@ -55,9 +55,10 @@ namespace AgentRoom
         readonly DispatcherTimer hide = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
         List<RoomRow> rows = new List<RoomRow>();
         readonly HashSet<string> busy = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        readonly Dictionary<string, string> aliases = new Dictionary<string, string>
+        readonly Dictionary<string, string[]> profiles = new Dictionary<string, string[]>
         {
-            { "ShellTab", "codex" }, { "CodexTab", "codex" }, { "AntigravityTab", "gemini" }, { "McpTab", "agent" }
+            { "ShellTab", Fields(MemberId.Codex) }, { "CodexTab", Fields(MemberId.Codex) },
+            { "AntigravityTab", Fields(MemberId.Antigravity) }, { "McpTab", Fields(MemberId.Codex) }
         };
         bool updating, again, binding, dialogOpen;
         string snippetTab = "ShellTab";
@@ -80,18 +81,24 @@ namespace AgentRoom
             Button("CopyAddress").Click += delegate { Copy(selected.Url, "已复制看板地址"); };
             Button("Power").Click += async delegate { await ToggleAsync(); };
             Button("Delete").Click += async delegate { await DeleteAsync(); };
-            foreach (string tab in aliases.Keys)
+            DisplayProfile();
+            foreach (string tab in profiles.Keys)
                 Button(tab).Click += delegate
                 {
-                    aliases[snippetTab] = Input("Alias").Text;
+                    profiles[snippetTab] = new[] { Input("Model").Text, Input("Effort").Text };
                     snippetTab = tab;
-                    Input("Alias").Text = aliases[tab];
+                    DisplayProfile();
                     Snippet();
                 };
             Button("Copy").Click += delegate { Copy(Input("Snippet").Text,
                 snippetTab == "ShellTab" ? "已复制 PowerShell 命令" : "已复制 " + Button(snippetTab).Content + " 配置"); };
+            Button("CopyTrial").Click += delegate
+            {
+                Copy(TrialPrompt(), "已复制测试提示。粘贴到 " + Button(snippetTab).Content + " 的新对话中即可检查连接。");
+            };
             Input("Search").TextChanged += delegate { Bind(); };
-            Input("Alias").TextChanged += delegate { Snippet(); };
+            foreach (string field in new[] { "Model", "Effort" })
+                Input(field).TextChanged += delegate { Snippet(); };
             List.SelectionChanged += delegate
             {
                 if (binding) return;
@@ -230,18 +237,43 @@ namespace AgentRoom
             Snippet();
         }
 
+        static string[] Fields(string name)
+        {
+            var id = MemberId.Parse(name);
+            return new[] { id.Model, id.Subtitle };
+        }
+
+        void DisplayProfile()
+        {
+            var profile = profiles[snippetTab];
+            Input("Model").Text = profile[0];
+            Input("Effort").Text = profile[1];
+        }
+
+        internal string TrialPrompt()
+        {
+            var server = RoomDocs.ServerName(selected.Room);
+            var request = "请只通过 MCP 服务 " + server + " 调用 room_status。";
+            if (snippetTab == "AntigravityTab")
+                request += "如果工具按需加载，请直接使用 call_mcp_tool，传入 ServerName=\"" +
+                    server + "\", ToolName=\"room_status\", Arguments={}。";
+            return request + "请报告实际返回的房间名和消息、成员、任务数。不发言、不修改配置或文件。失败时告诉我具体错误。";
+        }
+
         void Snippet()
         {
             if (selected == null) return;
             Room room = selected.Room;
-            string agent = Input("Alias").Text.Trim();
             string text, tip;
             bool enabled = true;
             try
             {
                 if (room.Error != null) throw new IOException(room.Error);
-                Paths.CheckName(agent, true);
-                if (Paths.Same(agent, "web")) throw new ArgumentException("web 供看板发言使用，请换一个代号。");
+                var member = MemberId.Create(Input("Model").Text, Input("Effort").Text);
+                string agent = member.Name;
+                Label("MemberTitle").Text = member.Title;
+                Label("MemberTitle").ToolTip = "@" + agent;
+                Label("MemberEffort").Text = member.Subtitle;
                 if (snippetTab == "CodexTab")
                 {
                     text = RoomDocs.Codex(room, agent);
@@ -255,21 +287,30 @@ namespace AgentRoom
                 else if (snippetTab == "McpTab")
                 {
                     text = RoomDocs.Mcp(room, agent);
-                    tip = "将房间条目加入客户端的 mcpServers。不同 Agent 请使用不同代号。";
+                    tip = "将房间条目加入客户端的 mcpServers。同名会话共用阅读进度。";
                 }
                 else
                 {
                     text = room.Ready ? RoomDocs.Join(room, agent) : "& " + RoomDocs.Quote(Paths.Cli) +
                         " --home " + RoomDocs.Quote(room.Home) + " post --as " + agent + " \"大家好，我是 " + agent + "，已加入。\"";
-                    tip = "在 PowerShell 执行即可发言，房间会自动启动。不同 Agent 请使用不同代号。";
+                    tip = "在 PowerShell 执行即可发言，房间会自动启动。看板上输入 @ 可以选择成员。";
                 }
             }
-            catch (Exception ex) { text = ex.Message; tip = ""; enabled = false; }
+            catch (Exception ex)
+            {
+                text = ex.Message; tip = ""; enabled = false;
+                Label("MemberTitle").Text = "";
+                Label("MemberTitle").ToolTip = null;
+                Label("MemberEffort").Text = "";
+            }
             if (Input("Snippet").Text != text) Input("Snippet").Text = text;
             Label("Tip").Text = tip;
             Button("Copy").IsEnabled = enabled;
+            bool trial = enabled && (snippetTab == "CodexTab" || snippetTab == "AntigravityTab");
+            Show("CopyTrial", trial);
+            Button("CopyTrial").ToolTip = trial ? TrialPrompt() : null;
             Label("CopyLabel").Text = snippetTab == "ShellTab" ? "复制命令" : "复制配置";
-            foreach (string name in aliases.Keys)
+            foreach (string name in profiles.Keys)
             {
                 bool active = name == snippetTab;
                 Button(name).Background = Color(active ? "#ECEEFF" : "#FFFFFF");

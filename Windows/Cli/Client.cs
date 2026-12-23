@@ -13,7 +13,7 @@ namespace AgentRoom
         static string Token(Room room, string agent)
         {
             Paths.CheckName(agent, true);
-            if (Paths.Same(agent, "web")) throw new ArgumentException("web 是看板专用代号。");
+            if (Paths.Same(agent, "web")) throw new ArgumentException("web 是看板专用用户名。");
             string path = room.FileAt(Path.Combine("agents", agent + ".token"));
             Paths.NoLinks(path);
             using (new Gate(path))
@@ -51,7 +51,7 @@ namespace AgentRoom
         {
             string op = input.Text("op");
             bool identify = op != "tail" && op != "search" && op != "status" && !op.EndsWith(".list");
-            if (identify) Paths.CheckName(agent, true);
+            if (identify) agent = MemberId.Parse(agent).Name;
             var room = Catalog.Load(Paths.Current);
             Map status = Lifecycle.Probe(room) ?? Start(room);
             if (op == "status") return status;
@@ -59,7 +59,7 @@ namespace AgentRoom
             if (identify)
             {
                 input["agent"] = agent;
-                input["token"] = Token(room, agent);
+                input["token"] = Token(room, new MemberNames(room).Login(agent));
             }
             if (op != "wait") return Ipc.Call(room, input);
             input["op"] = "read";

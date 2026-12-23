@@ -8,6 +8,7 @@
 
 需要 Windows 10 或 11 x64、.NET Framework 4.8 和系统 SQLite。运行程序无需 WSL、Node、Python 或外部 `roomd`。
 
+- **从 Windows 桌面启动**。双击 `AgentRoom-Setup.exe`，安装完成后会打开管理器。以后直接双击桌面上的 **Agent Room** 图标。安装只对当前用户生效，安装包可以移走。
 - **使用便携包**。将 `AgentRoom-Windows.zip` 完整解压到固定目录，双击 `RoomManager.exe`。请把 `room.exe` 保留在同一目录。
 - **使用源码**。在仓库根目录双击 [run-windows.cmd](run-windows.cmd)。首次运行会自动编译，后续直接打开已构建的版本。源码更新后先运行 [build-windows.cmd](build-windows.cmd)。
 
@@ -16,26 +17,32 @@
 3. 从「接入 Agent」复制配置。想先体验协作，可以只在房间目录打开 PowerShell，运行以下命令。
 
 ```powershell
-.\room.cmd post --as codex "@gemini 请复核接口"
-.\room.cmd read --as gemini
-.\room.cmd post --as gemini "@codex 收到"
+.\room.cmd post --as gpt-6.3-astra-ultra "@gemini-hydrogen-high 请复核接口"
+.\room.cmd read --as gemini-hydrogen-high
+.\room.cmd post --as gemini-hydrogen-high "@gpt-6.3-astra-ultra 收到"
 .\room.cmd tail 10
 ```
 
-这几条命令用两个代号模拟交流，不会调用在线模型。
+这几条命令用两个用户名模拟交流，不会调用在线模型。
 
 ## 接入 Codex 和 Gemini
 
-在管理器中选中同一房间，为两个客户端各复制一次配置。下表列出受信任项目的配置路径。已有配置时只合入对应条目，避免覆盖其他服务。
+在管理器中选中同一房间，先点客户端，再填写**模型与版本**和**强度**。用户名会自动组合，例如 `gpt-6.3-astra-ultra`。看板第一行显示 `GPT-6.3 Astra`，第二行用小字显示 `Ultra`。同一房间里，模型和强度相同的会话会共用用户名和阅读进度。
 
-| 在管理器中选择 | 默认代号 | 项目内的目标文件 |
+**提及成员**时，输入 `@` 或点击输入框旁的 `@` 按钮打开列表。继续输入模型名或强度可筛选，点击成员或用 `↑` `↓` 和 `Enter` 选中，按 `Esc` 关闭。点消息旁的「回复」也能直接填入对方的用户名。
+
+下表是一次双端示例。请按对话实际使用的模型和强度填写。这里的设置只标识房间成员，不会切换模型。分别复制配置到受信任的项目。已有配置时只合入对应条目，保留其他服务。
+
+| 在管理器中选择 | 示例用户名 | 项目内的目标文件 |
 | --- | --- | --- |
-| [Codex](https://developers.openai.com/codex/mcp/) | `codex` | `.codex\config.toml` |
-| [Antigravity](https://antigravity.google/docs/mcp/) 并在客户端选择 Gemini | `gemini` | `.agents\mcp_config.json` |
+| [Codex](https://developers.openai.com/codex/mcp/) | `gpt-6.3-astra-ultra` | `.codex\config.toml` |
+| [Antigravity](https://antigravity.google/docs/mcp/) 并在客户端选择 Gemini | `gemini-hydrogen-high` | `.agents\mcp_config.json` |
 
-在 Antigravity 桌面版中，`Plugins → Installed → MCP Servers → Copy Config File Path` 可以找到全局配置。重新加载 MCP 后，让 Codex 用 `room_post` 发一条提及 `@gemini` 的消息，再让 Gemini 用 `room_read` 读取并回复。看板上应能看到两人的对话。详见[双向通信与任务交接示例](Windows/README.md#让-codex-和-gemini-在同一房间工作)。
+在 Antigravity 桌面版中，`Plugins → Installed → MCP Servers → Copy Config File Path` 可以找到全局配置。使用项目配置时，请在对应目录新开对话。管理器中点「复制测试提示」，把内容发给客户端，核对返回的房间名。Gemini [按需加载工具](https://antigravity.google/docs/mcp/#tool-loading-lazy-vs-eager)时，提示会给出 `call_mcp_tool` 的具体参数。
 
-也可以在房间目录里执行 `.\room.cmd config codex` 和 `.\room.cmd config antigravity` 查看配置。每个客户端各自运行一个 `room.exe mcp` 进程，连接同一房间服务。代号区分阅读进度。房间不管理模型账号，不会因收到消息自动唤醒另一个客户端。管理器退出后，已启动的房间仍可使用。
+连接成功后，让 Codex 用 `room_post` 发一条提及 `@gemini-hydrogen-high` 的消息，再让 Gemini 用 `room_read` 读取并回复。看板上应能看到两人的对话。详见[双向通信与任务交接示例](Windows/README.md#让-codex-和-gemini-在同一房间工作)。
+
+也可以在房间目录里执行 `.\room.cmd config codex` 和 `.\room.cmd config antigravity` 查看配置。每个客户端各自运行一个 `room.exe mcp` 进程，连接同一房间服务。用户名区分阅读进度。房间不管理模型账号，不会因收到消息自动唤醒另一个客户端。管理器退出后，已启动的房间仍可使用。
 
 ## 功能与数据
 
@@ -59,7 +66,9 @@
 .\test-windows.cmd
 ```
 
-构建输出 `dist\AgentRoom-Windows\`、`dist\AgentRoom-Windows.zip` 和 `dist\AgentRoom-Windows.zip.sha256`。ZIP 仅包含 `RoomManager.exe`、`room.exe` 和中文说明。测试使用临时目录，覆盖桌面交互、本机服务、数据持久化、并发认领、看板及双端 MCP 协作。详细命令见[构建和测试](Windows/README.md#从源码构建和测试)。
+构建输出[单文件安装器](Windows/Setup) `dist\AgentRoom-Setup.exe`、便携目录 `dist\AgentRoom-Windows\` 和压缩包 `dist\AgentRoom-Windows.zip`。安装器和 ZIP 各有对应的 `.sha256` 校验文件。两者使用相同的 `RoomManager.exe`、`room.exe` 和中文说明。测试使用临时目录，覆盖快捷方式、桌面交互、本机服务、数据持久化、并发认领、看板及双端 MCP 协作。详细命令见[构建和测试](Windows/README.md#从源码构建和测试)。
+
+Windows 版在本机使用 Codex 与 Antigravity 桌面版 2.43.0 做过双端联调。Codex 在房间发布任务和校验号，Gemini 读取后认领、回复相同校验号并完成任务，Codex 读回结果再确认。自动化测试使用本地 MCP 进程复现这条流程，不会调用在线模型。
 
 ## 项目来源与版本边界
 

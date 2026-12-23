@@ -44,6 +44,42 @@ namespace AgentRoom
             using (var file = File.Create(Path.Combine(output, name + ".png"))) encoder.Save(file);
         }
 
+        static void CheckInstaller(string sandbox)
+        {
+            var folder = Path.Combine(sandbox, "应用程序 & test", "AgentRoom-Windows");
+            var desktop = Path.Combine(sandbox, "桌面");
+            var link = Path.Combine(desktop, "Agent Room.lnk");
+            var manager = Path.Combine(folder, "RoomManager.exe");
+            Setup.Install(folder, desktop);
+            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", true));
+            dynamic shortcut = shell.CreateShortcut(link);
+            Check(Paths.Same((string)shortcut.TargetPath, manager) && Paths.Same((string)shortcut.WorkingDirectory, folder)
+                && string.IsNullOrEmpty((string)shortcut.Arguments) && ((string)shortcut.IconLocation).StartsWith(manager),
+                "desktop shortcut opens the installed GUI with its own icon");
+            foreach (var file in new[] { "RoomManager.exe", "room.exe", "README.md" })
+                Check(File.ReadAllBytes(Path.Combine(output, file)).SequenceEqual(File.ReadAllBytes(Path.Combine(folder, file))),
+                    "desktop installation carries a complete copy of " + file);
+            var info = Path.Combine(folder, "README.md");
+            File.WriteAllText(info, "outdated");
+            Setup.Install(folder, desktop);
+            Check(File.ReadAllText(info) == File.ReadAllText(Path.Combine(output, "README.md"))
+                && Directory.GetFiles(desktop).Length == 1 && Directory.GetFiles(folder).Length == 3, "update replaces files without duplicates");
+            File.WriteAllText(info, "before failure");
+            using (File.Open(link, FileMode.Open, FileAccess.Read, FileShare.Read))
+                Rejected(() => Setup.Install(folder, desktop), "locked shortcut cancels an update");
+            Check(File.ReadAllText(info) == "before failure" && Directory.GetFiles(desktop).Length == 1 &&
+                Directory.GetFiles(folder).Length == 3, "failed update restores the previous installation");
+            shortcut.TargetPath = Path.Combine(output, "room.exe");
+            shortcut.Save();
+            Rejected(() => Setup.Install(folder, desktop), "installer refuses to overwrite another app's shortcut");
+            Check(Paths.Same((string)shell.CreateShortcut(link).TargetPath, Path.Combine(output, "room.exe")),
+                "unrelated shortcut stays intact");
+            var other = Path.Combine(sandbox, "other");
+            Directory.CreateDirectory(other);
+            File.WriteAllText(Path.Combine(other, "room.exe"), "unrelated");
+            Rejected(() => Setup.Install(other, Path.Combine(sandbox, "other-desktop")), "installer protects unrelated files");
+        }
+
         [STAThread]
         public static int Main(string[] args)
         {
@@ -52,6 +88,7 @@ namespace AgentRoom
                 output = AppDomain.CurrentDomain.BaseDirectory;
                 var sandbox = Path.Combine(output, "desktop-" + Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(sandbox);
+                CheckInstaller(sandbox);
                 Environment.SetEnvironmentVariable("ROOM_MANAGER_DEFAULT_HOME", Path.Combine(sandbox, "main"));
                 Environment.SetEnvironmentVariable("ROOM_MANAGER_ROOMS_ROOT", Path.Combine(sandbox, "rooms"));
                 Environment.SetEnvironmentVariable("ROOM_MANAGER_REGISTRY", Path.Combine(sandbox, "manager", "registry.json"));
@@ -84,30 +121,47 @@ namespace AgentRoom
                 manager.Input("Search").Clear();
                 manager.Button("McpTab").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(Map.Parse(manager.Input("Snippet").Text).Child("mcpServers").ContainsKey("room-project-b"), "MCP sample matches selected room");
-                manager.Input("Alias").Text = "bad name";
+                manager.Input("Model").Text = "bad/name";
                 Check(!manager.Button("Copy").IsEnabled, "invalid alias blocks copying");
-                manager.Input("Alias").Text = "codex";
+                manager.Input("Model").Text = "GPT-6.3 Astra";
+                manager.Input("Effort").Text = "";
+                Check(!manager.Button("Copy").IsEnabled, "missing effort blocks copying");
+                manager.Input("Effort").Text = "Ultra";
+                Check(manager.Input("Snippet").Text.Contains("\"gpt-6.3-astra-ultra\""), "only model and effort compose the username");
                 Render(manager, "mcp", 846, 552);
                 manager.Button("CodexTab").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 string config = manager.Input("Snippet").Text;
                 Check(config.Contains("[mcp_servers.room-project-b]") && config.Contains(Shared.Json(room.Home))
                     && config.Contains(Shared.Json(Paths.Cli)), "Codex TOML uses the room's own paths");
+                Check(manager.Button("CopyTrial").Visibility == Visibility.Visible &&
+                    manager.TrialPrompt().Contains("room-project-b") && !manager.TrialPrompt().Contains("call_mcp_tool"),
+                    "Codex connection prompt uses the selected MCP server");
                 File.WriteAllText(Path.Combine(output, "sample-config.toml"), config, Shared.Utf8);
                 manager.Button("AntigravityTab").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 string google = manager.Input("Snippet").Text;
                 var server = Map.Parse(google).Child("mcpServers").Child("room-project-b");
-                Check(manager.Input("Alias").Text == "gemini" && google.Contains("\"--as\", \"gemini\"") &&
+                Check(manager.Label("MemberTitle").Text == "Gemini Hydrogen" &&
+                    manager.Label("MemberEffort").Text == "High" && google.Contains(Shared.Json(MemberId.Antigravity)) &&
                     server.Number("timeoutSeconds") == 620 && server.Text("command") == Paths.Cli &&
                     server.Child("env").Text("ROOM_HOME") == room.Home, "Antigravity uses Gemini in the same room");
                 File.WriteAllText(Path.Combine(output, "sample-mcp_config.json"), google, Shared.Utf8);
+                string trial = manager.TrialPrompt();
+                Check(trial.Contains("call_mcp_tool") && trial.Contains("ServerName=\"room-project-b\"") &&
+                    trial.Contains("ToolName=\"room_status\"") && !trial.Contains(room.Home) && !trial.Contains(Paths.Cli),
+                    "Antigravity connection prompt handles lazy tool loading without local paths");
                 Render(manager, "antigravity", 994, 680);
-                manager.Input("Alias").Text = "gemini-review";
+                manager.Input("Model").Text = "Gemini 3.5 Pro";
+                manager.Input("Effort").Text = "Medium";
                 manager.Button("CodexTab").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Check(manager.Input("Alias").Text == "codex" && manager.Input("Snippet").Text == config,
+                Check(manager.Label("MemberTitle").Text == "GPT-6.3 Astra" &&
+                    manager.Label("MemberEffort").Text == "Ultra" && manager.Input("Snippet").Text == config,
                     "switching clients preserves the Codex alias");
                 manager.Button("AntigravityTab").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Check(manager.Input("Snippet").Text.Contains("\"gemini-review\""), "custom Antigravity alias persists");
+                Check(manager.Input("Snippet").Text.Contains("\"gemini-3.5-pro-medium\"") &&
+                    manager.Label("MemberTitle").Text == "Gemini 3.5 Pro" &&
+                    manager.Label("MemberEffort").Text == "Medium", "custom Antigravity profile persists across tabs");
                 manager.Button("ShellTab").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(manager.Button("CopyTrial").Visibility == Visibility.Collapsed, "shell needs no MCP test prompt");
                 Rejected(() => Catalog.Recycle(main, _ => {}), "main cannot be recycled");
                 Rejected(() => Catalog.Create("nested", 8752, Path.Combine(room.Home, "child"), ""), "cannot nest rooms");
                 Rejected(() => Paths.Validate(sandbox, false), "cannot use parent of main room");

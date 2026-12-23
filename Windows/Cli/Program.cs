@@ -26,6 +26,7 @@ namespace AgentRoom
   room.exe config codex|antigravity|mcp [--as NAME]    显示接入配置，不启动服务
   room.exe mcp --as NAME                    标准输入输出 MCP 服务
 
+NAME 格式为 模型与版本-强度，例如 gpt-6.3-astra-ultra。
 可在命令后添加 --json。使用 --home 或 ROOM_HOME 指定房间，否则使用主房间。";
 
         static int Main(string[] argv)
@@ -42,8 +43,7 @@ namespace AgentRoom
                 if (options.Word(0) == "mcp")
                 {
                     options.Require(1);
-                    var agent = options.Get("as");
-                    Paths.CheckName(agent, true);
+                    var agent = MemberId.Parse(options.Get("as")).Name;
                     Mcp.Run(agent);
                     return 0;
                 }
@@ -93,10 +93,8 @@ namespace AgentRoom
                     string client = args.Word(1).ToLowerInvariant();
                     if (client != "codex" && client != "antigravity" && client != "mcp")
                         throw new ArgumentException("config 支持 codex、antigravity 或 mcp。");
-                    string alias = args.Has("as") ? args.Get("as") :
-                        client == "codex" ? "codex" : client == "antigravity" ? "gemini" : "agent";
-                    Paths.CheckName(alias, true);
-                    if (Paths.Same(alias, "web")) throw new ArgumentException("web 是看板专用代号。");
+                    string alias = args.Has("as") ? MemberId.Parse(args.Get("as")).Name :
+                        client == "antigravity" ? MemberId.Antigravity : MemberId.Codex;
                     var roomConfig = Catalog.Load(Paths.Current);
                     string snippet = client == "codex" ? RoomDocs.Codex(roomConfig, alias) :
                         RoomDocs.Mcp(roomConfig, alias, client == "antigravity");

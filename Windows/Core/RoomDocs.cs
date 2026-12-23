@@ -8,7 +8,7 @@ namespace AgentRoom
     {
         public static string Quote(string value) { return "'" + value.Replace("'", "''") + "'"; }
 
-        static string ServerName(Room room)
+        public static string ServerName(Room room)
         {
             string name = room.name.Replace('.', '_');
             if (name != room.name) name += "-" + Shared.Digest(room.name).Substring(0, 6).ToLowerInvariant();
@@ -54,8 +54,10 @@ namespace AgentRoom
         {
             return Shared.Resource("Guide.md")
                 .Replace("{{name}}", room.name).Replace("{{port}}", room.port.ToString())
-                .Replace("{{home}}", room.Home).Replace("{{join}}", Join(room, "codex"))
-                .Replace("{{antigravity}}", Mcp(room, "gemini", true)).Replace("{{codex}}", Codex(room, "codex"));
+                .Replace("{{server}}", ServerName(room))
+                .Replace("{{first}}", MemberId.Codex).Replace("{{second}}", MemberId.Antigravity)
+                .Replace("{{home}}", room.Home).Replace("{{join}}", Join(room, MemberId.Codex))
+                .Replace("{{antigravity}}", Mcp(room, MemberId.Antigravity, true)).Replace("{{codex}}", Codex(room, MemberId.Codex));
         }
 
         public static void Backfill(Room room)
