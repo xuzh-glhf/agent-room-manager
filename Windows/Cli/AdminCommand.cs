@@ -42,11 +42,13 @@ namespace AgentRoom
                     }
                     break;
                 case "unbind": break;
+                case "ag-profile": return SetDelegateProfile(room, args);
+                case "upgrade-listener": return Ipc.Call(room, new Map { { "op", "admin.upgrade" } });
                 case "test": return Ipc.Call(room, new Map { { "op", "admin.test" } });
                 case "status":
                     if (Lifecycle.Probe(room) != null) return Ipc.Call(room, new Map { { "op", "admin.status" } });
                     return OfflineSummary(CodexLink.Load(room));
-                default: throw new ArgumentException("admin 支持 bind、status、test、unbind。");
+                default: throw new ArgumentException("admin 支持 bind、status、ag-profile、upgrade-listener、test、unbind。");
             }
             using (new Gate(room.Home))
             {
@@ -64,6 +66,37 @@ namespace AgentRoom
                 }
                 if (status != null) return Ipc.Call(current, new Map { { "op", "admin.reload" } });
                 return OfflineSummary(link);
+            }
+        }
+
+        // Updating the visible model must not rotate the capabilities that
+        // accepted a room's existing members, or cancel pending work.
+        static Map SetDelegateProfile(Room room, Arguments args)
+        {
+            if (string.IsNullOrWhiteSpace(args.Get("ag-profile"))) throw new ArgumentException("需要 --ag-profile。");
+            string profile = GeminiModel.AdminProfile(args.Get("ag-profile"));
+            using (new Gate(room.Home))
+            {
+                if (Catalog.Load(room.Home).id != room.id) throw new IOException("房间已变化。");
+                var local = CodexLink.Load(room);
+                if (local == null || !local.HasDelegate) throw new InvalidOperationException("请先绑定 Antigravity 管理对话。");
+                var team = args.Has("default") ? CodexLink.Default() : null;
+                if (args.Has("default") && (team == null || team.team != local.team || team.ag_thread != local.ag_thread))
+                    throw new InvalidOperationException("当前房间不属于这组默认管理员。");
+                var status = Lifecycle.Probe(room);
+                if (status != null && status.Child("ping").Text("version") != Shared.Version)
+                    throw new InvalidOperationException("请先升级房间服务，或停止房间后同步。");
+                string old = local.ag_profile;
+                local.ag_profile = profile;
+                CodexLink.Save(room, local);
+                if (team != null)
+                {
+                    team.ag_profile = profile;
+                    try { CodexLink.SetDefault(team); }
+                    catch { local.ag_profile = old; CodexLink.Save(room, local); throw; }
+                }
+                if (status != null) Ipc.Call(room, new Map { { "op", "admin.profile" }, { "binding", local.key } });
+                return new Map { { "ag_profile", profile }, { "shared_default", team != null } };
             }
         }
 

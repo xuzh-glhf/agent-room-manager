@@ -41,7 +41,7 @@ namespace AgentRoom
                     throw new ArgumentException("请使用 Antigravity 的项目 ID。");
                 ag_project = id.ToString();
             }
-            ag_profile = MemberId.Parse(profile).Name;
+            ag_profile = GeminiModel.AdminProfile(profile);
             ag_title = string.IsNullOrWhiteSpace(name) ? "Antigravity RoomAdmin" : name.Trim();
             if (ag_title.Length > 100) throw new ArgumentException("对话标题过长。");
         }

@@ -11,6 +11,7 @@ namespace AgentRoom
     {
         public const string Codex = "gpt-6.3-astra-ultra";
         public const string Antigravity = "gemini-hydrogen-high";
+        public const string AntigravityAdmin = "gemini-4-carbon-medium";
         public const int MaxLength = 80;
         public readonly string Model, Effort;
 
@@ -29,6 +30,7 @@ namespace AgentRoom
                 for (int i = 0; i < words.Length; i++)
                     words[i] = words[i] == "gpt" ? "GPT" : UpperFirst(words[i]);
                 string title = string.Join(" ", words);
+                if (Model == "gemini-4-carbon" || Model == "gemini-4-neon") title = title.Replace("Gemini 4 ", "Gemini ");
                 if (title.StartsWith("GPT ") && char.IsDigit(title[4])) title = "GPT-" + title.Substring(4);
                 return title;
             }

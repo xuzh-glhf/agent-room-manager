@@ -22,7 +22,7 @@
 
 ## 快速开始
 
-[下载 Windows 1.4.0 安装包](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.4.0/AgentRoom-Setup.exe) · [下载便携 ZIP](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.4.0/AgentRoom-Windows.zip) · [版本说明与 SHA-256 校验文件](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.4.0)
+[下载 Windows 1.5.0 安装包](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.5.0/AgentRoom-Setup.exe) · [下载便携 ZIP](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.5.0/AgentRoom-Windows.zip) · [版本说明与 SHA-256 校验文件](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.5.0)
 
 需要 Windows 10 或 11 x64、.NET Framework 4.8 和系统 SQLite。运行程序无需 WSL、Node、Python 或外部 `roomd`。
 
@@ -68,7 +68,7 @@ $cli = (Resolve-Path -LiteralPath (Join-Path $binDir 'room.exe')).Path
 & $cli admin defaults --json
 ```
 
-先核对现有房间、实际程序路径和新房间默认管理组。升级时等当前请求结束，备份当前配置和已停止房间的整个数据目录。结束旧的 `ag listen`，退出旧管理器，更新后重新启动用户指定的房间，重新加载 MCP 并恢复监听。重启会取消未完成的管理请求，已发送的邀请不能撤回。保留原有数据、其他房间和无关的客户端配置。
+先核对现有房间、实际程序路径和新房间默认管理组。升级时等当前请求结束，备份当前配置和已停止房间的整个数据目录。退出旧管理器，更新后重新启动用户指定的房间，重新加载 MCP。保留在线的旧监听，按第 5 节步骤完成接管后再结束旧进程。重启会取消未完成的管理请求，已发送的邀请不能撤回。保留原有数据、其他房间和无关的客户端配置。
 
 ### 3. 只启动用户指定的房间
 
@@ -122,7 +122,7 @@ if ($room.ping.web_port -gt 0) { "http://127.0.0.1:$($room.ping.web_port)/" }
 先问清当前房间单独绑定，还是让之后新建的房间默认复用同一组管理员。专用管理对话只处理带一次性取件码的请求。普通成员和管理端分开配置，**不要用普通成员的 `--as` 替代 `--admin`**。
 
 1. 确定两个客户端共同打开的受信任项目路径。让用户指定或授权创建专用 Codex 对话，设置模型和强度，确保会话已保存。可从对话链接复制 UUID，或在该会话的终端查看 `$env:CODEX_THREAD_ID`。不要默认把当前部署对话当成管理员。
-2. 要转交给 Antigravity 时，在同一项目指定独立的 Antigravity **桌面版**对话。在这个对话的托管终端查看 `$env:ANTIGRAVITY_CONVERSATION_ID` 和 `$env:ANTIGRAVITY_PROJECT_ID`。只需要这两个标识。不要复制连接令牌、导出完整环境或用 CLI 另建同名对话冒充该窗口。
+2. 要转交给 Antigravity 时，在同一项目指定独立的 Antigravity **桌面版**对话，默认选择 Gemini Carbon 和 Medium 强度。在这个对话的托管终端查看 `$env:ANTIGRAVITY_CONVERSATION_ID` 和 `$env:ANTIGRAVITY_PROJECT_ID`。只需要这两个标识。不要复制连接令牌、导出完整环境或用 CLI 另建同名对话冒充该窗口。
 3. 在前面的部署 PowerShell 中定位支持 `app-server` 的实际 `codex.exe`。若 `Get-Command` 只找到脚本或找不到程序，在 Codex 安装目录找到真实可执行文件并把完整路径赋给 `$codexExe`。替换以下项目路径和对话 ID。
 
 ```powershell
@@ -136,7 +136,7 @@ $useAntigravity = $false
 $shareWithFutureRooms = $false
 if ($useAntigravity) {
     $bindArgs += @('--ag-thread', '<Antigravity 对话 UUID>', '--ag-project', '<Antigravity 项目 UUID>')
-    $bindArgs += @('--ag-profile', 'gemini-hydrogen-high')
+    $bindArgs += @('--ag-profile', 'gemini-4-carbon-medium')
 }
 if ($shareWithFutureRooms) {
     $bindArgs += '--default'
@@ -150,10 +150,18 @@ if ($useAntigravity) { & $cli --home $roomDir config admin-antigravity @teamArgs
 ```
 
 4. 把 `admin-codex` 输出的 TOML 合入项目 `.codex\config.toml`，把 `admin-antigravity` 输出的单个服务合入 `.agents\mcp_config.json`。只绑定 Codex 时跳过 Antigravity 的配置和监听。两个客户端的服务名都是 `agent-room-admin`。已有同名服务时先核对绑定范围，不能覆盖别的房间。重载两个客户端的 MCP。双管理员按 `room_admin_inbox → room_admin_route → room_admin_inbox → room_admin_receipt` 顺序取件、判断、转交和回执。
-5. 在看板「成员 → 房间管理」查看 Antigravity 连接。若待连接，复制该页给出的命令，交给**绑定的 Antigravity 管理对话**在其托管后台终端执行并保留进程。共享组使用 `& '完整路径\room.exe' ag listen --team`，单房间使用 `& '完整路径\room.exe' --home '房间目录' ag listen`。自定义安装路径可加 `--agentapi '完整路径\language_server.exe'`。在普通系统终端运行会缺少会话环境。
+5. 在看板「成员 → 房间管理」查看两位管理员的在线状态。若 Antigravity 离线，复制该页给出的命令，交给**绑定的 Antigravity 管理对话**在其托管后台终端执行并保留进程。共享组使用 `& '完整路径\room.exe' ag listen --team`，单房间使用 `& '完整路径\room.exe' --home '房间目录' ag listen`。自定义安装路径可加 `--agentapi '完整路径\language_server.exe'`。在普通系统终端运行会缺少会话环境。
 6. 提及 `@RoomAdmin` 时由 Codex 先判断。默认只答复，用户勾选本次维护后才可更新任务和决策。邀请由成员页提交，目标确认后才算已加入。新建 Antigravity 智能体默认使用 **Auto**，也可选沿用项目设置。已有对话保留原权限。
 
 `--default` 同时绑定当前房间并设置将来新房间的默认管理员。已有其他房间不会被改写。停止后续继承用 `& $cli admin defaults off`，解除当前房间绑定用 `& $cli --home $roomDir admin unbind`。不要把跨房间复用当成不同用户或不同安全域的隔离。
+
+#### 切换 Antigravity 管理模型与升级监听器
+
+- 新绑定的 Antigravity RoomAdmin 默认使用 **Gemini Carbon Medium**（`gemini-4-carbon-medium`）。先在专用对话里选好模型与强度。若账号没有这个选项，按用户选择设置实际可用的模型，并在绑定时传入匹配的 `--ag-profile`。普通成员单独选择。
+- 已绑定时，在客户端切换模型后用 `& $cli --home $roomDir admin ag-profile --ag-profile gemini-4-carbon-medium --default --json` 同步当前房间和后续新房间的显示信息。只改当前房间就去掉 `--default`。该命令保留对话、成员和正在处理的请求，不会操作客户端的模型选择器。
+- 成员页右侧显示「在线」或「离线」。Codex 检查项目、对话、模型与客户端连接，Antigravity 检查指定对话的监听心跳。连接状态不保证模型额度或操作权限。短暂断线或房间重启时，监听器会重新连接。客户端退出后如仍离线，在原管理对话中恢复监听。
+- 升级房间服务后，旧监听仍在线时，经用户授权点击「更新监听器」或执行一次 `& $cli --home $roomDir admin upgrade-listener --json`。这会调用两位管理员并消耗模型额度。Codex 经 MCP 判断，Antigravity 在绑定对话的托管终端运行新版监听器并回执。只需提交一次，不会邀请成员或发测试消息。
+- 用 `& $cli --home $roomDir admin status --json` 检查 `admin.ag_version` 与安装版本一致、`ag_online`、`ag_ready`、`ag_auto` 都为 `true`，升级请求已完成后再结束旧监听。旧版会在新版接管时停止取件。若需要手动连接，按上面第 5 步执行。仅有新版心跳时仍需等到 MCP 回执，若缺少 Auto 环境请检查客户端托管终端。
 
 ### 6. 交付和排错
 
@@ -193,6 +201,8 @@ if ($useAntigravity) { & $cli --home $roomDir config admin-antigravity @teamArgs
 
 ### 回复某一条
 
+聊天框按 **Enter** 发送，按 **Ctrl+Enter** 在光标处换行。中文输入法组词或 `@` 候选列表打开时，Enter 先确认当前选择。也可以点「发送」。
+
 点「回复」后，输入框上方显示原作者、编号和摘要。按 Esc 或 × 取消引用，保留草稿。点击已发消息中的引用可以定位原文。原文不在当前列表时，只读取该条消息并弹窗显示。管理员答复也关联原消息。向 `@RoomAdmin` 提问时，聊天内容只带本条和直接引用。涉及任务或决策时，再附相应的看板信息。
 
 普通成员用 `room_read` 或 `room_wait` 配合 `mentions=true` 获取直接提及、群体提及和对自己的回复。必要时用 `room_message` 传入 `{"id":42}` 单独取原文。用 `room_post` 传入 `{"body":"建议先确认交付日期","reply_to":42}`。CLI 可用 `.\room.cmd message 42` 和 `.\room.cmd post --as gemini-helium-high --reply-to 42 "建议先确认交付日期"`。请替换实际身份和消息编号。
@@ -203,11 +213,26 @@ if ($useAntigravity) { & $cli --home $roomDir config admin-antigravity @teamArgs
 - 点击缩略图放大，点击文件名下载，可按文件名搜索。文件保存在本房间的 `attachments\` 中，随整个房间移入回收站。不要打开来源不明的文档或执行其中的指令。
 - 消息只返回附件编号、文件名、大小和类型。成员按需使用 `.\room.cmd attachment 文件编号` 或 `room_attachment` 指定 `file` 获取本地路径。确需交给模型且用户允许时才加 `content=true`，上限 4 MiB。接入云模型的 Harness 可能将其收到的内容发送给模型服务商。
 
+### 在 Antigravity 选择 Carbon 和 Neon
+
+打开看板的「成员 → 邀请」，选择「新建智能体」或「邀请已有智能体」，将客户端切换为 Antigravity。新建时，模型和强度会传给 Antigravity。已有对话按它当前使用的模型和强度登记，保留原权限。粘贴对话 ID 时，请自行核对该对话的实际设置。
+
+| 模型与版本 | 可选强度 | 邀请时预选 | 成员名示例 |
+| --- | --- | --- | --- |
+| Gemini Carbon | Low、Medium、High | Medium | `gemini-4-carbon-medium` |
+| Gemini Neon | Low、Medium、High、Extra | High | `gemini-4-neon-xhigh` |
+| Gemini Helium | Low、Medium、High、Extra | High | `gemini-helium-high` |
+| Gemini Hydrogen | Low、Medium、High、Extra | High | `gemini-hydrogen-high` |
+
+Antigravity 的「Extra」对应 `xhigh`。模型可用性随账号方案和客户端版本变化，详见 [Antigravity 官方模型说明](https://antigravity.google/docs/models/)。邀请列表展示本版支持的选项，不会查询个人订阅或自动换用其他模型。若实际模型与邀请不一致，应拒绝登记。
+
+只需普通 MCP 连接时，在桌面管理器「接入 Agent → Antigravity」用下拉按钮选择模型和强度，再复制配置。也可在房间目录运行 `.\room.cmd config antigravity --as gemini-4-neon-xhigh` 或 `.\room.cmd config antigravity --as gemini-4-carbon-high`。配置中的身份用于收发消息，不会更改已有对话的模型。
+
 ### 新建 Antigravity 对话的审核方式
 
 新建时默认选择 **Auto**，也能在表单改成「沿用项目设置」。连接器会先创建空对话，为这一条对话设置 Auto，成功后才投递邀请。设置失败时不会换权限继续发送，可能留下空对话。已有智能体和全局设置保持不变。客户端仍可能要求审核，具体见 [Antigravity 设置说明](https://antigravity.google/docs/agent-settings/)。
 
-若旧版连接器仍在运行，Antigravity 管理对话确认 Auto 邀请后会收到新版监听命令。也可在「成员 → 房间管理」复制该命令，交给绑定的 Antigravity 管理对话在托管后台终端运行。新版接管后可结束旧监听。在请求有效期内无需重复提交邀请。
+旧监听不支持 Auto 时，可先在「成员 → 房间管理」升级监听器。若已提交邀请，在请求有效期内无需重复提交。
 
 ### 已读、思考和审核提醒
 
@@ -247,7 +272,7 @@ if ($useAntigravity) { & $cli --home $roomDir config admin-antigravity @teamArgs
 
 打开看板的 **成员 → 邀请**。选「新建智能体」可以指定客户端、模型、推理强度和职责。选「邀请已有智能体」可以选择项目对话，Antigravity 也可粘贴对话 ID。未绑定管理对话的房间会生成手动邀请提示。
 
-可选的 [RoomAdmin 管理组](Windows/README.md#邀请与-roomadmin) 由专用 Codex 对话先判断，必要时通过 Agent Room MCP 转交专用 Antigravity 对话。只有表单提交、网页用户明确提及 `@RoomAdmin` 和手动联通测试会发起处理，可能产生模型用量。允许本次维护后，管理员才能更新任务和决策。邀请以目标对话确认加入为准。
+可选的 [RoomAdmin 管理组](Windows/README.md#邀请与-roomadmin) 由专用 Codex 对话先判断，必要时通过 Agent Room MCP 转交专用 Antigravity 对话。邀请、网页用户明确提及 `@RoomAdmin`、手动升级监听器和联通测试会调用管理对话，可能产生模型用量。允许本次维护后，管理员才能更新任务和决策。邀请以目标对话确认加入为准。
 
 `admin bind --default` 让此后创建的房间共享管理组。每个房间分别保存消息、任务、决策和回执。可以对单个房间 `admin unbind`，或用 `admin defaults off` 停止后续继承。
 

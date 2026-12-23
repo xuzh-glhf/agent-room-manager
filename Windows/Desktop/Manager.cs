@@ -80,6 +80,8 @@ namespace AgentRoom
             Button("CopyAddress").Click += delegate { Copy(selected.Url, "已复制看板地址"); };
             Button("Power").Click += async delegate { await ToggleAsync(); };
             Button("Delete").Click += async delegate { await DeleteAsync(); };
+            Button("GeminiModels").Click += delegate { GeminiMenu(true); };
+            Button("GeminiEfforts").Click += delegate { GeminiMenu(false); };
             DisplayProfile();
             foreach (string tab in profiles.Keys)
                 Button(tab).Click += delegate
@@ -246,8 +248,46 @@ namespace AgentRoom
         void DisplayProfile()
         {
             var profile = profiles[snippetTab];
+            Show("GeminiModels", snippetTab == "AntigravityTab");
+            Show("GeminiEfforts", snippetTab == "AntigravityTab");
             Input("Model").Text = profile[0];
             Input("Effort").Text = profile[1];
+        }
+
+        void GeminiMenu(bool models)
+        {
+            var current = GeminiModel.Find(Input("Model").Text);
+            if (!models && current == null) return;
+            var menu = new ContextMenu {
+                PlacementTarget = Button(models ? "GeminiModels" : "GeminiEfforts"),
+                Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom
+            };
+            if (models)
+            {
+                foreach (var option in GeminiModel.Catalog)
+                {
+                    var item = new MenuItem { Header = option.Title, IsChecked = current == option };
+                    item.Click += delegate {
+                        Input("Model").Text = option.Title;
+                        if (current != option)
+                            Input("Effort").Text = GeminiModel.EffortLabel(option.DefaultEffort);
+                    };
+                    menu.Items.Add(item);
+                }
+            }
+            else
+            {
+                string selectedEffort = Input("Effort").Text.Trim().ToLowerInvariant();
+                if (selectedEffort == "extra") selectedEffort = "xhigh";
+                foreach (string value in current.Efforts)
+                {
+                    string label = GeminiModel.EffortLabel(value);
+                    var item = new MenuItem { Header = label, IsChecked = value == selectedEffort };
+                    item.Click += delegate { Input("Effort").Text = label; };
+                    menu.Items.Add(item);
+                }
+            }
+            menu.IsOpen = true;
         }
 
         internal string TrialPrompt()
@@ -266,14 +306,17 @@ namespace AgentRoom
             Room room = selected.Room;
             string text, tip;
             bool enabled = true;
+            var gemini = snippetTab == "AntigravityTab" ? GeminiModel.Find(Input("Model").Text) : null;
+            Button("GeminiEfforts").IsEnabled = gemini != null;
             try
             {
                 if (room.Error != null) throw new IOException(room.Error);
-                var member = MemberId.Create(Input("Model").Text, Input("Effort").Text);
+                var member = gemini == null ? MemberId.Create(Input("Model").Text, Input("Effort").Text) :
+                    gemini.Profile(Input("Effort").Text);
                 string agent = member.Name;
                 Label("MemberTitle").Text = member.Title;
                 Label("MemberTitle").ToolTip = "@" + agent;
-                Label("MemberEffort").Text = member.Subtitle;
+                Label("MemberEffort").Text = gemini == null ? member.Subtitle : GeminiModel.EffortLabel(member.Effort);
                 if (snippetTab == "CodexTab")
                 {
                     text = RoomDocs.Codex(room, agent);
@@ -282,7 +325,7 @@ namespace AgentRoom
                 else if (snippetTab == "AntigravityTab")
                 {
                     text = RoomDocs.Mcp(room, agent, true);
-                    tip = @"在 Antigravity 选择 Gemini。项目配置放入 .agents\mcp_config.json。全局路径见 Plugins → Installed → MCP Servers → Copy Config File Path。";
+                    tip = @"用下拉按钮选择 Gemini 模型和强度，也可手填。请与实际对话保持一致。项目配置放入 .agents\mcp_config.json。";
                 }
                 else if (snippetTab == "McpTab")
                 {

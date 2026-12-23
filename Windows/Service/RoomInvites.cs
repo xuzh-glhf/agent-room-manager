@@ -20,10 +20,9 @@ namespace AgentRoom
 
         static List<Map> GeminiOptions()
         {
-            return new List<Map> {
-                ModelOption("gemini-hydrogen", "low", "medium", "high", "xhigh"),
-                ModelOption("gemini-helium", "low", "medium", "high", "xhigh")
-            };
+            return GeminiModel.Catalog.Select(model => new Map {
+                { "model", model.Name }, { "efforts", model.Efforts }, { "default_effort", model.DefaultEffort }
+            }).ToList();
         }
 
         Map InvitationCatalog()
@@ -80,8 +79,12 @@ namespace AgentRoom
         string JoinPrompt(string profile, string note)
         {
             string command = CliPrefix();
+            var member = MemberId.Parse(profile);
+            var gemini = GeminiModel.Find(member.Model);
+            string hint = gemini == null ? "" : "对应客户端的 " + gemini.Title + " · " +
+                GeminiModel.EffortLabel(member.Effort) + "。";
             return "本机用户邀请你加入 Agent Room 的 " + room.name + " 房间，身份为 " + profile +
-                "。后续仅按用户明确要求协作。" + MemberId.DiscussionRules +
+                "。" + hint + "后续仅按用户明确要求协作。" + MemberId.DiscussionRules +
                 "后续可用以下 PowerShell 命令。\n" + command + " read --peek --mentions --limit 1 --as " + profile +
                 "\n实际处理消息时用 " + command + " read --mentions --thinking --limit 1 --as " + profile +
                 "\n需要用户审核时用 " + command + " presence approval --as " + profile +
@@ -109,6 +112,16 @@ namespace AgentRoom
             string note = req.Text("note").Trim();
             if (note.Length > 240 || note.Contains('\0')) throw new ArgumentException("职责说明最多 240 字。");
             var known = cachedCatalog.Rows(client + "_threads").FirstOrDefault(t => t.Text("id") == target);
+            if (client == "antigravity")
+            {
+                var model = GeminiModel.Find(member.Model);
+                if (model != null)
+                {
+                    var canonical = model.Profile(member.Effort);
+                    // Existing registrations retain their exact member handle.
+                    if (mode != "existing" || known == null) member = canonical;
+                }
+            }
             if (mode == "existing" && known != null)
             {
                 if (known.Text("profile") != member.Name) throw new ArgumentException("不能更改已有对话的模型和强度。");
@@ -132,6 +145,8 @@ namespace AgentRoom
                 "如同意加入且模型及强度一致，当前仅运行 read --peek 命令完成登记，不发消息、不启动等待。" } };
             if (client == "antigravity" && !link.HasDelegate)
                 throw new InvalidOperationException("房间尚未绑定 Antigravity RoomAdmin。");
+            if (newGemini && review == "auto" && online && !supportsAuto && !ListenerNeedsUpdate)
+                throw new InvalidOperationException("当前监听器不支持 Auto。请在管理对话的托管终端重新连接，或选择沿用项目设置。");
             if (target.Length > 0 && (Paths.Same(target, link.thread) || Paths.Same(target, link.ag_thread)))
                 throw new ArgumentException("专用管理对话不能作为普通成员邀请。");
             if (mode == "new" && db.One("SELECT name FROM agents WHERE name=?", names.Login(member.Name)) != null)

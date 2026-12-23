@@ -7,8 +7,7 @@ using System.Threading;
 
 namespace AgentRoom
 {
-    // Only a human board post, an invitation submitted there, or the local
-    // fixed diagnostic can enqueue work. Inbound replies cannot enqueue work.
+    // Incoming messages from agents cannot enqueue management work.
     internal sealed partial class RoomStore
     {
         CodexLink link;
@@ -44,7 +43,7 @@ namespace AgentRoom
                 target=CASE WHEN mode='new' OR category='discussion' THEN '' ELSE target END WHERE ended=0",
                 reason, Shared.Now);
             discussion = null;
-            online = supportsAuto = false;
+            ResetAdminHealth();
             memberSignals.Clear();
             jobSignals.Clear();
             delayed.Clear();
@@ -63,7 +62,7 @@ namespace AgentRoom
         void ExpireRequests()
         {
             long now = Shared.Now;
-            if (online && now - lastContact > 16000) { online = false; revision++; }
+            ExpireAdminHealth(now);
             foreach (var job in db.Query("SELECT * FROM room_jobs WHERE ended=0 AND created_at < ?", now - RequestLifetime))
                 Finish(job, "failed", "等待超时。请先核对目标对话，房间不会重复投递。");
         }
@@ -73,11 +72,25 @@ namespace AgentRoom
             return link.SharedTeam ? "& " + PowerShellString(Paths.Cli) + " ag listen --team" : CliPrefix() + " ag listen";
         }
 
+        Map RequestListenerUpgrade()
+        {
+            RequireAdmin();
+            if (!link.HasDelegate || !online) throw new InvalidOperationException("请先在 Antigravity 管理对话中恢复连接。");
+            if (!ListenerNeedsUpdate) throw new InvalidOperationException("监听器已经是当前或更新的版本。");
+            if (db.One("SELECT id FROM room_jobs WHERE category='connector' AND ended=0") != null)
+                throw new InvalidOperationException("已有一个监听器升级请求在处理。");
+            return Enqueue("connector", 0, "antigravity", "", "", "", "", false);
+        }
+
         void AddRoutingStatus(Map result)
         {
             var admin = link == null ? new Map { { "bound", false }, { "error", bindingError } } : link.Summary();
+            admin["codex_online"] = codexOnline;
             admin["ag_online"] = online;
             admin["ag_auto"] = online && supportsAuto;
+            admin["ag_version"] = online ? listenerVersion : "";
+            admin["ag_ready"] = online && listenerReady;
+            admin["ag_upgrade"] = ListenerNeedsUpdate;
             admin["codex_mcp_seen"] = codexHello;
             admin["ag_mcp_seen"] = agHello;
             if (link != null && link.HasDelegate) admin["reconnect"] = ConnectorCommand();
@@ -98,13 +111,22 @@ namespace AgentRoom
             {
                 case "admin.reload": ReloadBinding("管理对话绑定已更改，已取消。"); break;
                 case "admin.status": break;
+                case "admin.profile":
+                    RequireAdmin();
+                    var updated = CodexLink.Load(room);
+                    if (updated == null || req.Text("binding") != link.key || updated.key != link.key ||
+                        !link.HasDelegate || updated.ag_thread != link.ag_thread)
+                        throw new InvalidOperationException("管理员绑定已变化，请重新确认。");
+                    link.ag_profile = updated.ag_profile;
+                    revision++;
+                    return new Map();
                 case "admin.mcp": return AdminCall(req);
                 case "admin.hello":
                     if (link == null || link.key != req.Text("binding")) throw new InvalidOperationException("绑定已变化。");
                     if (req.Text("role") == "codex") codexHello = Shared.Now;
                     else if (req.Text("role") == "antigravity" && link.HasDelegate) agHello = Shared.Now;
                     else throw new ArgumentException("未知管理端。");
-                    revision++;
+                    // A heartbeat alone must not invalidate the entire board.
                     return result;
                 case "admin.test":
                     RequireAdmin();
@@ -162,7 +184,7 @@ namespace AgentRoom
             return s.Substring(0, char.IsHighSurrogate(s[length - 1]) ? length - 1 : length) + "…";
         }
 
-        void Finish(Map job, string stage, string text)
+        void Finish(Map job, string stage, string text, string author = CodexLink.Admin)
         {
             if (db.One("SELECT id FROM room_jobs WHERE id=? AND ended=0", job["id"]) == null) return;
             ResetSignal(job.Number("id"));
@@ -173,7 +195,7 @@ namespace AgentRoom
             if (job.Text("category") == "mention" && stage != "cancelled")
             {
                 Update("post", new Map { { "kind", stage == "done" ? "msg" : "status" },
-                    { "body", Short(text, 7000) }, { "reply_to", job.Number("source") } }, CodexLink.Admin);
+                    { "body", Short(text, 7000) }, { "reply_to", job.Number("source") } }, author);
             }
             revision++;
         }
@@ -317,6 +339,11 @@ namespace AgentRoom
             string rule;
             switch (job.Text("category"))
             {
+                case "connector":
+                    data["version"] = Shared.Version;
+                    rule = "用户要求升级本机已经绑定的 Antigravity 管理对话监听器。仅判断这项维护请求，" +
+                        "合理时选 antigravity，由该管理对话在自己的托管终端启动已安装的新版。无需测试、邀请或更改配置。";
+                    break;
                 case "test":
                     rule = "固定联通测试，只验证向 Antigravity RoomAdmin 的转交。请选 antigravity，不创建或邀请成员，不写看板。";
                     break;

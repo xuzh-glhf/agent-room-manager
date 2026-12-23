@@ -63,7 +63,7 @@
             <p id="mention-empty" role="status" hidden></p>
           </div>
           <textarea id="body" rows="2" maxlength="8000" required aria-label="消息内容" aria-controls="mention-list"
-                    aria-autocomplete="list" aria-haspopup="listbox" placeholder="输入消息，键入 @ 选择成员"></textarea>
+                    aria-describedby="chat-shortcuts" aria-autocomplete="list" aria-haspopup="listbox" placeholder="输入消息，键入 @ 选择成员"></textarea>
           <div id="admin-options" hidden>
             <span>交给 Codex 判断，必要时转交 Antigravity。会使用模型额度。</span>
             <label><input type="checkbox" id="manage"> 允许本次更新任务和决策</label>
@@ -89,8 +89,8 @@
               <option value="proposal">提案</option><option value="question">问题</option>
               <option value="decision">决策</option><option value="artifact">产物</option>
             </select>
-            <small>Ctrl + Enter 发送</small>
-            <button class="primary" type="submit"><svg><use href="#send"/></svg>发送</button>
+            <small id="chat-shortcuts">Enter 发送 · Ctrl+Enter 换行</small>
+            <button class="primary" type="submit" aria-keyshortcuts="Enter" title="Enter 发送 · Ctrl+Enter 换行"><svg><use href="#send"/></svg>发送</button>
           </div>
         </form>
       </article>

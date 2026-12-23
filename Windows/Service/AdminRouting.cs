@@ -83,7 +83,7 @@ namespace AgentRoom
             }
             db.Query("INSERT OR IGNORE INTO room_mcp_events(job_id,client,tool,created_at) VALUES(?,?,?,?)",
                 job["id"], role, "room_" + tool.Replace('.', '_'), Shared.Now);
-            if (primary) codexHello = Shared.Now;
+            if (primary) { codexHello = Shared.Now; SetCodexOnline(true); }
             else agHello = Shared.Now;
             revision++;
             return new Map { { "data", data } };

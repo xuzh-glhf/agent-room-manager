@@ -1,0 +1,164 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Threading;
+
+namespace AgentRoom
+{
+    internal sealed partial class RoomStore
+    {
+        const int ListenerLifetime = 16000;
+        const int CodexLifetime = 30000;
+        static readonly Version Installed = new Version(Shared.Version);
+        Version listenerRelease;
+        string listenerVersion = "", listenerInstance = "";
+        long listenerSince;
+        bool listenerReady, codexOnline;
+        long codexSeen, watchUntil, nextWatch;
+        CodexLink watcher;
+
+        bool ListenerNeedsUpdate
+        {
+            get { return online && (listenerRelease == null || listenerRelease < Installed); }
+        }
+
+        void ResetAdminHealth()
+        {
+            online = supportsAuto = listenerReady = codexOnline = false;
+            listenerRelease = null;
+            listenerInstance = listenerVersion = "";
+            codexSeen = watchUntil = nextWatch = 0;
+            watcher = null;
+        }
+
+        void ExpireAdminHealth(long now)
+        {
+            if (online && now - lastContact > ListenerLifetime)
+            {
+                online = listenerReady = false;
+                revision++;
+            }
+            if (codexOnline && now - codexSeen > CodexLifetime) SetCodexOnline(false);
+        }
+
+        void SetCodexOnline(bool value)
+        {
+            if (value) codexSeen = Shared.Now;
+            if (value != codexOnline) { codexOnline = value; revision++; }
+        }
+
+        // The management MCP server can be shared across multiple windows.
+        // Its presence alone says nothing about the bound project's thread.
+        // Keep one read-only connection warm only while someone views status.
+        void MonitorCodex()
+        {
+            if (link == null || !link.HasAdmin) return;
+            watchUntil = Shared.Now + 25000;
+            if (watcher == link || Shared.Now < nextWatch) return;
+            var pinned = watcher = link;
+            ThreadPool.QueueUserWorkItem(_ => {
+                try
+                {
+                    using (var rpc = new CodexConnection(pinned))
+                    {
+                        while (true)
+                        {
+                            lock (sync)
+                                if (closed || pinned != link || Shared.Now > watchUntil) return;
+                            // thread/read with includeTurns=false never wakes the
+                            // model or reads the contents of a conversation.
+                            bool matches = rpc.Describe(pinned.thread).Text("profile") == pinned.profile;
+                            bool desktop = CodexDesktopRunning(pinned);
+                            lock (sync)
+                            {
+                                if (closed || pinned != link) return;
+                                SetCodexOnline(matches && (desktop || Shared.Now - codexHello < CodexLifetime));
+                            }
+                            Thread.Sleep(10000);
+                        }
+                    }
+                }
+                catch (Exception)
+                {
+                    lock (sync)
+                    {
+                        if (closed || pinned != link) return;
+                        nextWatch = Shared.Now + 8000;
+                        if (Shared.Now - codexSeen >= CodexLifetime) SetCodexOnline(false);
+                    }
+                }
+                finally { lock (sync) if (watcher == pinned) watcher = null; }
+            });
+        }
+
+        static bool CodexDesktopRunning(CodexLink binding)
+        {
+            bool running = false;
+            using (var current = Process.GetCurrentProcess())
+            {
+                // The Windows desktop host may be ChatGPT.exe. Count it only
+                // when this binding uses the CLI bundled with that exact host.
+                foreach (string host in new[] { "Codex", "ChatGPT" })
+                foreach (var app in Process.GetProcessesByName(host))
+                    using (app)
+                    {
+                        try
+                        {
+                            if (running || app.SessionId != current.SessionId || app.MainWindowHandle == IntPtr.Zero) continue;
+                            string folder = Path.GetDirectoryName(app.MainModule.FileName);
+                            running = host == "Codex" || Paths.Same(Path.Combine(folder, "resources", "codex.exe"), binding.program);
+                        }
+                        catch (InvalidOperationException) {}
+                        catch (System.ComponentModel.Win32Exception) {}
+                    }
+            }
+            return running;
+        }
+
+        // Accept only one delivering listener at a time. Older terminals
+        // cannot steal a job or extend the new listener's lease.
+        bool ListenerHeartbeat(Map req)
+        {
+            Version incoming;
+            if (!Version.TryParse(req.Text("version"), out incoming)) incoming = null;
+            string instance = req.Text("listener");
+            bool auto = req.Flag("auto");
+            if (online)
+            {
+                if (listenerRelease != null && (incoming == null || incoming < listenerRelease)) return false;
+                if (incoming == listenerRelease && (supportsAuto && !auto ||
+                    listenerInstance != "" && listenerInstance != instance && supportsAuto == auto)) return false;
+            }
+            lastContact = Shared.Now;
+            if (!online || listenerRelease != incoming || listenerInstance != instance || supportsAuto != auto)
+            {
+                online = true;
+                listenerReady = false;
+                listenerSince = lastContact;
+                listenerRelease = incoming;
+                listenerVersion = incoming == null ? "" : incoming.ToString();
+                listenerInstance = instance;
+                supportsAuto = auto;
+                revision++;
+            }
+            else if (!listenerReady && lastContact - listenerSince >= 4000)
+            {
+                listenerReady = true;
+                revision++;
+                ConfirmListenerUpgrade();
+            }
+            return true;
+        }
+
+        // Both the MCP receipt and sustained contact from the upgraded
+        // instance are required. Either may arrive first.
+        void ConfirmListenerUpgrade()
+        {
+            if (!online || !listenerReady || ListenerNeedsUpdate) return;
+            var job = db.One("SELECT * FROM room_jobs WHERE category='connector' AND stage='ag_starting' AND ended=0");
+            if (job == null) return;
+            if (supportsAuto) Finish(job, "done", "Antigravity 监听器 v" + listenerVersion + " 已接管，支持 Auto。");
+            else Finish(job, "failed", "新版已连接，但当前终端缺少 Auto 所需的客户端环境。请在指定的管理对话中恢复监听。");
+        }
+    }
+}

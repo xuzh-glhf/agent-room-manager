@@ -6,28 +6,39 @@ function renderAdministration(snapshot) {
   $('ask-admin').hidden = !admin.bound;
   const team = $('admin-team');
   team.replaceChildren();
-  function adminRow(client, profile, title, status, active) {
+  function adminRow(client, profile, title, active) {
     const row = el('div', 'admin-row');
     const info = el('div', 'admin-info');
     info.append(el('strong', '', client + ' RoomAdmin'), member(profile));
     info.title = title || '';
-    const signal = activityFor(client === 'Codex' ? 'RoomAdmin' : 'AntigravityRoomAdmin');
-    row.append(avatar(profile), info, signal ? activityBadge(signal.state) :
-      el('span', 'badge' + (active ? ' connected' : ''), status));
+    const status = el('span', 'badge admin-online' + (active ? ' connected' : ''), active ? '在线' : '离线');
+    status.setAttribute('aria-label', client + ' RoomAdmin ' + status.textContent);
+    row.append(avatar(profile), info, status);
     team.append(row);
   }
   if (admin.bound) {
-    adminRow('Codex', admin.profile, admin.title, '先判断', true);
+    adminRow('Codex', admin.profile, admin.title, admin.codex_online);
     if (admin.delegate) {
-      adminRow('Antigravity', admin.ag_profile, admin.ag_title, admin.ag_online ? '已连接' : '待连接', admin.ag_online);
+      adminRow('Antigravity', admin.ag_profile, admin.ag_title, admin.ag_online);
     }
-    team.append(el('p', 'admin-help', admin.delegate ?
-      '只需提及 @RoomAdmin。Codex 先判断，需要时通过 Agent Room MCP 转交给 Antigravity。' :
-      '在消息里提及 @RoomAdmin 即可请求整理任务和决策。'));
+    if (admin.delegate && admin.ag_upgrade) {
+      const upgrade = action('更新监听器', async () => {
+        if (upgrade.disabled) return;
+        upgrade.disabled = true;
+        try {
+          await api('admin.upgrade');
+          notify('已提交监听器升级请求。');
+          await refresh(true);
+        } catch (error) { notify(error.message); upgrade.disabled = false; }
+      });
+      upgrade.disabled = snapshot.requests.some(j => j.category === 'connector' && !j.ended);
+      if (upgrade.disabled) upgrade.textContent = '正在更新监听器…';
+      team.append(upgrade, el('small', 'admin-help', '将调用两位管理员并使用模型额度。'));
+    }
     if (admin.delegate && (!admin.ag_online || !admin.ag_auto) && admin.reconnect) {
-      team.append(el('p', 'admin-help', (admin.ag_online ? '当前为旧版监听。新版启动后将自动接管。' : '') +
-        '请让指定的 Antigravity 对话用后台终端运行连接命令，保留该终端。'),
-        action('复制 Antigravity 连接命令', () => copyCode(admin.reconnect)));
+      const restore = action('复制 Antigravity 连接命令', () => copyCode(admin.reconnect));
+      restore.title = '在指定的 Antigravity 管理对话的托管后台终端运行，并保留该终端';
+      team.append(restore);
     }
   } else {
     team.append(el('p', 'admin-help', admin.error || '此房间尚未绑定 RoomAdmin。可以先复制邀请提示，交给目标对话确认。'),
@@ -41,8 +52,9 @@ function renderAdministration(snapshot) {
     const labels = { done: '已完成', joined: '已加入', declined: '未接受', cancelled: '已取消', failed: '未完成',
       queued: '排队中', reviewing: '待取件', review_read: '判断中', forwarded: '待转交',
       ag_wait: '已转交', ag_read: '已领取', approved: '已确认', inviting: '邀请中', accepting: '等候加入',
-      talk_ready: '待连接', talk_wait: '待取件', talk_read: '已读' };
+      talk_ready: '待连接', talk_wait: '待取件', talk_read: '已读', ag_starting: '等待接管' };
     const subject = job.category === 'test' ? '双端联通测试' :
+      job.category === 'connector' ? '更新 Antigravity 监听器' :
       job.category === 'discussion' ? '自动讨论 · 消息 #' + job.source :
       job.category === 'mention' ? '提及 RoomAdmin · 消息 #' + job.source :
       (job.mode === 'new' ? '新建智能体' : '邀请已有智能体');
@@ -127,6 +139,9 @@ function setupInvitations() {
     const present = state.snapshot?.agents.some(a => a.name === profile);
     let issue = '';
     if (!catalog.manual && ag && !state.snapshot.admin.delegate) issue = '请先关联 Antigravity RoomAdmin。';
+    else if (!review.disabled && review.value === 'auto' && state.snapshot.admin.ag_online &&
+        !state.snapshot.admin.ag_auto && !state.snapshot.admin.ag_upgrade)
+      issue = '当前监听器缺少 Auto 所需的客户端环境，请在管理对话中重新连接，或选择沿用项目设置。';
     else if (!ag && catalog.error && !chosen && (!model.value || existing)) issue = catalog.error;
     else if (!catalog.manual && existing && !currentTarget())
       issue = ag ? '请提供有效的对话 ID。' : thread.options.length > 1 ? '请选择要邀请的对话。' : '此项目中还没有可邀请的 Codex 对话。';
@@ -145,7 +160,7 @@ function setupInvitations() {
     else if (ag && existing && !catalog.manual) tip = '请按目标对话当前的实际模型和强度填写。' + tip;
     if (!review.disabled && review.value === 'auto') {
       tip += '只为这个新对话设置 Auto，敏感操作仍可能需要你确认。';
-      if (state.snapshot.admin.ag_online && !state.snapshot.admin.ag_auto)
+      if (state.snapshot.admin.ag_upgrade && !state.snapshot.admin.ag_auto)
         tip += '旧版监听需要升级。确认后将提示管理对话启动新版，或在成员页复制连接命令。';
     }
     if (ag && existing) tip += '已有对话的审核权限保持不变。';
@@ -158,10 +173,11 @@ function setupInvitations() {
 
   function fillEfforts() {
     const fixed = selected();
-    const list = fixed ? [fixed.profile.split('-').at(-1)] :
-      (catalog[client.value].find(row => row.model === model.value)?.efforts || []);
-    effort.replaceChildren(...list.map(name => new Option(memberLabel('model-' + name).effort, name)));
-    if (list.includes('high')) effort.value = 'high';
+    const preset = catalog[client.value].find(row => row.model === model.value);
+    const list = fixed ? [fixed.profile.split('-').at(-1)] : (preset?.efforts || []);
+    effort.replaceChildren(...list.map(name => new Option(memberLabel(model.value + '-' + name).effort, name)));
+    const preferred = preset?.default_effort || 'high';
+    if (list.includes(preferred)) effort.value = preferred;
     effort.disabled = !!fixed || !list.length;
     preview();
   }

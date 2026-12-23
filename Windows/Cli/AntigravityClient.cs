@@ -17,6 +17,8 @@ namespace AgentRoom
         readonly string thread;
         readonly string program;
         readonly bool team;
+        readonly string instance = Guid.NewGuid().ToString("N");
+        volatile bool sending;
 
         AntigravityClient(Arguments args)
         {
@@ -119,12 +121,18 @@ namespace AgentRoom
             }
         }
 
-        void CheckProject()
+        bool CheckProject()
         {
-            var meta = AgentApi("get-conversation-metadata", thread).Child("conversationMetadata").Child("metadata");
-            if (meta.Count == 0 || (!string.IsNullOrEmpty(link.ag_project) && !Paths.Same(meta.Text("projectId"), link.ag_project)))
+            Map meta;
+            try { meta = AgentApi("get-conversation-metadata", thread).Child("conversationMetadata").Child("metadata"); }
+            catch (TimeoutException) { return false; }
+            catch (InvalidOperationException) { return false; }
+            string expected = string.IsNullOrEmpty(link.ag_project) ? projectId : link.ag_project;
+            if (meta.Count == 0 || string.IsNullOrEmpty(meta.Text("projectId")) ||
+                (!string.IsNullOrEmpty(expected) && !Paths.Same(meta.Text("projectId"), expected)))
                 throw new InvalidOperationException("未能核对 Antigravity 目标项目。请检查对话和项目 ID。");
             projectId = meta.Text("projectId");
+            return true;
         }
 
         // Keep the foreground process under Antigravity's background terminal.
@@ -135,71 +143,85 @@ namespace AgentRoom
             string name = team ? "agent-room-team-" + link.team : Ipc.Name(room) + "-ag-" + link.key;
             // A pre-Auto listener may still be hosted by an older managed
             // terminal. Its mutex must not block the upgraded connector.
-            using (var singleton = new Mutex(false, @"Local\" + name + "-auto", out created))
+            using (var singleton = new Mutex(false, @"Local\" + name + "-" + Shared.Version, out created))
             {
                 if (!created) throw new InvalidOperationException("此房间已有 Antigravity 连接器。");
-                CheckProject();
+                if (!CheckProject()) throw new InvalidOperationException("无法连接 Antigravity 本机服务。请在管理对话中重新连接。");
                 long checkedAt = Shared.Now;
-                bool wait = false;
+                int failures = 0;
                 while (true)
                 {
-                    // On disconnect, unbind, room stop or project change, exit.
-                    // No model runs while the local event is idle.
-                    if (Shared.Now - checkedAt > 90000)
+                    // Retry transient outages without claiming work or
+                    // inheriting another conversation's binding.
+                    if (!team && !File.Exists(room.FileAt(Catalog.MetaFile))) break;
+                    var active = team ? CodexLink.Default() : CodexLink.Load(room);
+                    if (active == null || active.ag_thread != thread || active.ag_project != link.ag_project ||
+                        (team ? active.team != link.team : active.key != link.key)) break;
+                    if (Shared.Now - checkedAt > 45000)
                     {
-                        CheckProject();
+                        if (!CheckProject())
+                        {
+                            if (++failures >= 5) throw new InvalidOperationException("Antigravity 本机服务已断开，请在管理对话中重新连接。");
+                            Thread.Sleep(2500 * failures);
+                            continue;
+                        }
+                        failures = 0;
                         checkedAt = Shared.Now;
                     }
-                    if (!team) wait = !Dispatch(room, link, wait);
-                    else
+                    foreach (var member in team ? CodexLink.TeamRooms(link) : new[] { room })
                     {
-                        var active = CodexLink.Default();
-                        if (active == null || active.team != link.team) return new Map { { "connected", false } };
-                        foreach (var member in CodexLink.TeamRooms(link))
+                        if (!File.Exists(member.FileAt("roomd.pid"))) continue;
+                        try
                         {
-                            if (!File.Exists(member.FileAt("roomd.pid"))) continue;
-                            try
-                            {
-                                var local = CodexLink.Load(member);
-                                if (local != null && local.team == link.team) Dispatch(member, local, false);
-                            }
-                            // A stopped room must not disconnect other rooms.
-                            catch (TimeoutException) { }
-                            catch (IOException) { }
-                            catch (InvalidOperationException) { }
+                            var local = team ? CodexLink.Load(member) : active;
+                            if (local != null && local.ag_thread == thread && local.ag_project == link.ag_project &&
+                                local.team == link.team) Dispatch(member, local);
                         }
-                        Thread.Sleep(2200);
+                        // A stopped or restarting room must not disconnect other rooms.
+                        catch (TimeoutException) { }
+                        catch (IOException) { }
+                        catch (InvalidOperationException) { }
                     }
+                    Thread.Sleep(2200);
                 }
+                return new Map { { "connected", false } };
             }
         }
 
-        bool Dispatch(Room destination, CodexLink local, bool wait)
+        void Dispatch(Room destination, CodexLink local)
         {
-            var req = Message("ag.take");
+            // A native send may take longer than the heartbeat lease. Keep
+            // checking in with every room, but never dequeue a second send.
+            bool busy = sending;
+            var req = Message(busy ? "ag.heartbeat" : "ag.take");
             req["binding"] = local.key;
-            req["wait"] = wait;
-            req["auto"] = true;
+            req["version"] = Shared.Version;
+            req["listener"] = instance;
+            req["auto"] = !string.IsNullOrWhiteSpace(Shared.Env("ANTIGRAVITY_CSRF_TOKEN"));
             req["observe"] = true;
-            var response = Ipc.Call(destination, req, 10500);
+            var response = Ipc.Call(destination, req, 2500);
+            if (busy || response.Flag("standby")) return;
             var work = response.Child("dispatch");
             if (work.Count == 0)
             {
                 ReportActivity(destination, local, response);
-                return false;
+                return;
             }
-            try { Send(destination, local, work); }
-            catch (Exception ex)
-            {
-                var failed = Message("ag.failed");
-                failed["binding"] = local.key;
-                failed["code"] = work.Text("code");
-                if (ex is AutoPresetException) failed["reason"] = "auto";
-                try { Ipc.Call(destination, failed); }
-                catch (InvalidOperationException) { }
-                CheckProject();
-            }
-            return true;
+            sending = true;
+            ThreadPool.QueueUserWorkItem(_ => {
+                try { Send(destination, local, work); }
+                catch (Exception ex)
+                {
+                    var failed = Message("ag.failed");
+                    failed["binding"] = local.key;
+                    failed["code"] = work.Text("code");
+                    if (ex is AutoPresetException) failed["reason"] = "auto";
+                    else if (ex is ArgumentException && work.Text("mode") == "new") failed["reason"] = "model";
+                    try { Ipc.Call(destination, failed); }
+                    catch (Exception) { } // The room may have restarted or already consumed the receipt.
+                }
+                finally { sending = false; }
+            });
         }
 
         void Send(Room destination, CodexLink local, Map work)
@@ -207,10 +229,7 @@ namespace AgentRoom
             string title = "--title=" + work.Text("title");
             if (work.Text("mode") == "new")
             {
-                var member = MemberId.Parse(work.Text("profile"));
-                string model = member.Model;
-                if (model == "gemini-hydrogen") model = "gemini-4-hydrogen";
-                model += "-" + member.Effort;
+                string model = GeminiModel.LaunchId(MemberId.Parse(work.Text("profile")));
                 if (work.Text("review", "auto") == "auto")
                 {
                     string target = CreateAutoConversation(work.Text("title"), model);

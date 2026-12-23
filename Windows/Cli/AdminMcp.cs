@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -13,24 +14,34 @@ namespace AgentRoom
         public static void Connected(string role, bool team)
         {
             ThreadPool.QueueUserWorkItem(_ => {
-                try
+                while (true)
                 {
-                    var link = team ? CodexLink.Default() : CodexLink.Load(Catalog.Load(Paths.Current));
-                    if (link == null) return;
-                    var rooms = team ? CodexLink.TeamRooms(link) : new[] { Catalog.Load(Paths.Current) };
-                    foreach (var room in rooms)
+                    try
                     {
-                        if (Lifecycle.Probe(room) == null) continue;
-                        var local = CodexLink.Load(room);
-                        if (local != null)
-                            Ipc.Call(room, new Map { { "op", "admin.hello" }, { "role", role }, { "binding", local.key } });
+                        var link = team ? CodexLink.Default() : CodexLink.Load(Catalog.Load(Paths.Current));
+                        if (link != null)
+                        {
+                            var rooms = team ? CodexLink.TeamRooms(link) : new[] { Catalog.Load(Paths.Current) };
+                            foreach (var room in rooms)
+                            {
+                                if (!File.Exists(room.FileAt("roomd.pid"))) continue;
+                                try
+                                {
+                                    var local = CodexLink.Load(room);
+                                    if (local != null)
+                                        Ipc.Call(room, new Map { { "op", "admin.hello" }, { "role", role }, { "binding", local.key } }, 1000);
+                                }
+                                catch (Exception) { } // Other rooms must keep their heartbeat.
+                            }
+                            if (role == "antigravity" && link.HasDelegate &&
+                                Paths.Same(Shared.Env("ANTIGRAVITY_CONVERSATION_ID"), link.ag_thread) &&
+                                Shared.Env("ANTIGRAVITY_LS_ADDRESS").Length > 0)
+                                AntigravityClient.Run(new Arguments(team ? new[] { "ag", "listen", "--team" } : new[] { "ag", "listen" }));
+                        }
                     }
-                    if (role == "antigravity" && link.HasDelegate &&
-                        Paths.Same(Shared.Env("ANTIGRAVITY_CONVERSATION_ID"), link.ag_thread) &&
-                        Shared.Env("ANTIGRAVITY_LS_ADDRESS").Length > 0)
-                        AntigravityClient.Run(new Arguments(team ? new[] { "ag", "listen", "--team" } : new[] { "ag", "listen" }));
+                    catch (Exception) { } // Clients may outlive a restarted worker.
+                    Thread.Sleep(9000);
                 }
-                catch (Exception) { } // A client can initialize even when the room is offline.
             });
         }
 

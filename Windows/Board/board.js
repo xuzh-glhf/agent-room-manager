@@ -66,8 +66,11 @@ function memberLabel(name) {
   if (!id) return { title: name === 'web' ? '网页用户' : name, effort: '' };
   const cap = word => word.charAt(0).toUpperCase() + word.slice(1);
   const model = id[1].toLowerCase().split('-')
-    .map(word => word === 'gpt' ? 'GPT' : cap(word)).join(' ').replace(/^GPT (?=\d)/, 'GPT-');
-  return { title: model, effort: cap(id[2].toLowerCase()) };
+    .map(word => word === 'gpt' ? 'GPT' : cap(word)).join(' ').replace(/^GPT (?=\d)/, 'GPT-')
+    .replace(/^Gemini 4 (Carbon|Neon)$/, 'Gemini $1');
+  const level = id[2].toLowerCase();
+  const effort = level === 'xhigh' ? (/^gemini-/i.test(id[1]) ? 'Extra' : 'XHigh') : cap(level);
+  return { title: model, effort };
 }
 
 function member(name) {
@@ -185,6 +188,7 @@ function showMentions(preserve = false) {
   const previous = preserve ? options.children[selectedIndex]?.dataset.name : '';
   const agents = mentionable();
   const matches = agents.filter(a => a.name.toLowerCase().includes(fragment.query) ||
+    memberLabel(a.name).effort.toLowerCase().startsWith(fragment.query) ||
     (a.name === '所有人' && 'all'.startsWith(fragment.query)) || (a.name === '所有智能体' && 'agents'.startsWith(fragment.query)));
   const rows = matches.map(({ name }, index) => {
     const row = el('div');
@@ -220,9 +224,10 @@ $('mention-button').onclick = () => {
   }
   showMentions();
 };
-draft.oninput = event => { if (!event.isComposing) showMentions(); };
-draft.oncompositionstart = closeMentions;
-draft.oncompositionend = () => showMentions();
+let composing = false;
+draft.oninput = event => { if (!composing && !event.isComposing) showMentions(); };
+draft.oncompositionstart = () => { composing = true; closeMentions(); };
+draft.oncompositionend = () => { composing = false; showMentions(); };
 draft.onclick = () => showMentions();
 draft.onblur = closeMentions;
 draft.onkeyup = event => {
@@ -285,9 +290,9 @@ function showRequest(id) {
 function renderActivity(snapshot) {
   const signals = (snapshot.activity || []).slice();
   for (const job of snapshot.requests || []) {
-    if (job.stage === 'failed' && ['invite', 'discussion'].includes(job.category) &&
+    if (job.stage === 'failed' && ['invite', 'discussion', 'connector'].includes(job.category) &&
         Date.now() - job.updated_at < 900000 && !dismissed.has(job.id))
-      signals.push({ name: job.profile, state: 'failed', job: job.id, detail: job.detail });
+      signals.push({ name: job.category === 'connector' ? 'AntigravityRoomAdmin' : job.profile, state: 'failed', job: job.id, detail: job.detail });
   }
   const mention = snapshot.messages.slice().reverse().find(m => m.agent !== 'web' && m.id > seenMention &&
     /(?<![a-z0-9_.-])[@＠](?:所有人|(?:all|web)(?![a-z0-9_-]|\.[a-z0-9_-]))/i.test(m.body));
@@ -461,8 +466,8 @@ function selectReply(message) {
   clearReply();
   if (message) {
     replyTarget = message;
-    const prefix = '@' + message.agent + ' ';
-    if (message.agent !== 'web' && message.agent !== 'AntigravityRoomAdmin' &&
+    const prefix = '@' + (message.agent === 'AntigravityRoomAdmin' ? 'RoomAdmin' : message.agent) + ' ';
+    if (message.agent !== 'web' &&
         !draft.value.toLowerCase().startsWith(prefix.toLowerCase()) && draft.value.length + prefix.length <= draft.maxLength) {
       replyPrefix = prefix;
       draft.value = prefix + draft.value;
@@ -853,7 +858,22 @@ $('compose').onsubmit = async event => {
 };
 
 draft.onkeydown = event => {
-  if (event.isComposing || event.keyCode === 229) return;
+  if (event.defaultPrevented || composing || event.isComposing || event.keyCode === 229) return;
+  if (event.key === 'Enter' && event.repeat) { event.preventDefault(); return; }
+  if (event.key === 'Enter' && event.ctrlKey && !event.altKey && !event.metaKey) {
+    event.preventDefault();
+    closeMentions();
+    const start = draft.selectionStart, end = draft.selectionEnd;
+    if (draft.value.length - (end - start) >= draft.maxLength) {
+      notify('消息过长，请先缩短内容。');
+      return;
+    }
+    const atEnd = end === draft.value.length;
+    draft.setRangeText('\n', start, end, 'end');
+    draft.dispatchEvent(new Event('input', { bubbles: true }));
+    if (atEnd) draft.scrollTop = draft.scrollHeight;
+    return;
+  }
   if (!menu.hidden && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
     if (event.key === 'Escape') { event.preventDefault(); closeMentions(); return; }
     if (options.childElementCount && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
@@ -868,9 +888,10 @@ draft.onkeydown = event => {
     }
   }
   if (event.key === 'Escape' && replyTarget) { event.preventDefault(); selectReply(null); return; }
-  if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+  if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
     event.preventDefault();
-    closeMentions();
+    if (!menu.hidden) { closeMentions(); return; }
+    if (posting || (!draft.value.trim() && !pendingFiles.length)) return;
     $('compose').requestSubmit();
   }
 };

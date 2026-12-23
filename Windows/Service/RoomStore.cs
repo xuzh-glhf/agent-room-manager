@@ -116,6 +116,7 @@ namespace AgentRoom
                 if (closed) throw new IOException("房间正在关闭。");
                 var result = new Map();
                 if (op == "board" || op == "agent.list" || op == "admin.status") ExpireActivity();
+                if (op == "board" || op == "admin.status") MonitorCodex();
                 if (op == "board" || op == "request.cancel" || op == "invite.add" || op == "post" ||
                     op.StartsWith("admin.") || op.StartsWith("ag.") || op.StartsWith("discussion.") || op == "invite.accept")
                     ExpireRequests();
@@ -150,12 +151,17 @@ namespace AgentRoom
                         if (op == "invite.add") result["request"] = Invite(request);
                         else CancelRequest(request.Number("id"));
                         break;
+                    case "admin.upgrade":
+                        result["request"] = RequestListenerUpgrade();
+                        break;
                     case "admin.reload":
+                    case "admin.profile":
                     case "admin.status":
                     case "admin.test":
                     case "admin.mcp":
                     case "admin.hello":
                     case "ag.take":
+                    case "ag.heartbeat":
                     case "ag.started":
                     case "ag.activity":
                     case "ag.failed":
