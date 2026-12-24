@@ -80,7 +80,7 @@ namespace AgentRoom
                 }
                 else throw new ArgumentException("当前角色不支持此操作。");
                 if (job.Number("source") > 0 && (job.Text("category") == "mention" || job.Text("category") == "members"))
-                    MarkAnswered(job.Number("source"), primary ? CodexLink.Admin : "AntigravityRoomAdmin", 0);
+                    MarkRead(job.Number("source"), primary ? CodexLink.Admin : "AntigravityRoomAdmin");
                 data["stage"] = db.One("SELECT stage FROM room_jobs WHERE id=?", job["id"]).Text("stage");
             }
             db.Query("INSERT OR IGNORE INTO room_mcp_events(job_id,client,tool,created_at) VALUES(?,?,?,?)",

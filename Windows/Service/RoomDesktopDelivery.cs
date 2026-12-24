@@ -37,6 +37,7 @@ namespace AgentRoom
                     var row = db.One("SELECT * FROM room_jobs WHERE id=? AND ended=0", job["id"]);
                     if (row == null) return;
                     string state = receipt.Read ? receipt.Activity : null;
+                    if (!invitation && receipt.Sent) MarkSent(session);
                     if (localState == "approval" || localState == "input") state = localState;
                     if (!invitation && receipt.Read)
                     {

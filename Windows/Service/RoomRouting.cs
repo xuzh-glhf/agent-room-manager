@@ -47,6 +47,11 @@ namespace AgentRoom
             // used at send time, including for jobs predating this column.
             if (!db.Query("PRAGMA table_info(room_jobs)").Any(c => c.Text("name") == "invite_rules"))
                 db.Query("ALTER TABLE room_jobs ADD COLUMN invite_rules TEXT");
+            // The source of an exchange is always the user's request. Its
+            // active delivery, however, is a reply to one specific peer.
+            if (!db.Query("PRAGMA table_info(room_jobs)").Any(c => c.Text("name") == "peer_message"))
+                db.Query("ALTER TABLE room_jobs ADD COLUMN peer_message INTEGER");
+            db.Query("CREATE INDEX IF NOT EXISTS room_jobs_peer ON room_jobs(peer_message) WHERE peer_message IS NOT NULL");
             db.Query(@"CREATE TABLE IF NOT EXISTS room_mcp_events (
                 id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL, client TEXT NOT NULL, tool TEXT NOT NULL,
                 created_at INTEGER NOT NULL, UNIQUE(job_id,client,tool))");
@@ -485,6 +490,10 @@ namespace AgentRoom
                     lock (sync) return !closed && db.One("SELECT id FROM room_jobs WHERE id=? AND stage='cancelled'", job["id"]) != null;
                 };
                 rpc.Deliver(thread, correlation, prompt, member, fresh);
+                if (reviewTicket != null && rpc.QueueConfirmed &&
+                    (job.Text("category") == "mention" || job.Text("category") == "members"))
+                    lock (sync)
+                        if (Active(job, pinned) && currentReview == job) MarkSent(job.Number("source"), CodexLink.Admin);
                 bool reminded = false;
                 for (int i = 0; i < 120; i++)
                 {

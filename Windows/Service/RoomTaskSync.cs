@@ -150,7 +150,7 @@ namespace AgentRoom
                 return;
             }
             ReceivedTasks(reader, TaskContact(session.Speaker), session.TaskUpdates);
-            MarkAnswered(session.Topic, reader, 0);
+            MarkRead(session.Topic, reader);
             if (result != null) result["synchronized"] = true;
             session.Record(0);
             NextSpeaker(session);

@@ -399,11 +399,17 @@ namespace AgentRoom
             }
             if (!req.Flag("peek") && messages.Count > 0)
             {
+                var received = new List<int>();
                 foreach (var message in messages)
                     if (!Paths.Same(message.Text("agent"), agent))
                     {
-                        MarkRead(message.Number("id"), agent);
-                        if (req.Flag("thinking")) MarkProcessing(message.Number("id"), agent);
+                        int id = message.Number("id");
+                        MarkRead(id, agent);
+                        if (req.Flag("thinking"))
+                        {
+                            MarkProcessing(id, agent);
+                            received.Add(id);
+                        }
                     }
                 if (messages.Last().Number("id") > cursor)
                 {
@@ -411,8 +417,7 @@ namespace AgentRoom
                     db.Query("UPDATE agents SET cursor = ? WHERE name = ?", cursor, agent);
                     revision++;
                 }
-                if (req.Flag("thinking") && messages.Any(m => !Paths.Same(m.Text("agent"), agent)))
-                    MemberActivity(agent, "thinking", req);
+                if (received.Count != 0) MemberActivity(agent, "thinking", req, received.ToArray());
             }
             result["messages"] = messages;
             result["cursor"] = cursor;

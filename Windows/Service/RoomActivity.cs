@@ -15,6 +15,8 @@ namespace AgentRoom
             public string State;
             public long Until;
             public string Stage;
+            public string Reader;
+            public int[] Messages;
             public string Client, Target, Generation, WorkspaceKey;
             public long Deadline, ObservedUntil;
             public bool WasActive;
@@ -34,6 +36,11 @@ namespace AgentRoom
                 message_id INTEGER NOT NULL, reader TEXT COLLATE NOCASE NOT NULL, read_at INTEGER NOT NULL,
                 PRIMARY KEY(message_id,reader))");
             db.Query("CREATE INDEX IF NOT EXISTS room_receipts_by_reader ON room_receipts(reader,message_id)");
+            // An accepted outbound submission is not a read. Keep it out of
+            // room_receipts, which also drives the per-member read position.
+            db.Query(@"CREATE TABLE IF NOT EXISTS room_message_delivery (
+                message_id INTEGER NOT NULL, reader TEXT COLLATE NOCASE NOT NULL, sent_at INTEGER, skipped_at INTEGER,
+                PRIMARY KEY(message_id,reader))");
             db.Query(@"CREATE TABLE IF NOT EXISTS room_channels (
                 reader TEXT COLLATE NOCASE PRIMARY KEY, client TEXT NOT NULL, fingerprint TEXT NOT NULL, target TEXT NOT NULL)");
             // The old cursor may have skipped messages via --mentions or --since.
@@ -64,6 +71,19 @@ namespace AgentRoom
                 });
         }
 
+        void MarkSent(int id, string name)
+        {
+            db.Query("INSERT OR IGNORE INTO room_message_delivery(message_id,reader,sent_at) VALUES(?,?,?)", id, name, Shared.Now);
+            if (db.One("SELECT changes() AS n").Number("n") != 0) revision++;
+        }
+
+        void MarkSent(Discussion session)
+        {
+            if (session.Sent) return;
+            MarkSent(session.ReplyTo, session.Speaker.Text("reader"));
+            session.Sent = true;
+        }
+
         void MarkRead(int id, string name)
         {
             db.Query("INSERT OR IGNORE INTO room_receipts(message_id,reader,read_at) VALUES(?,?,?)", id, name, Shared.Now);
@@ -79,12 +99,22 @@ namespace AgentRoom
             if (db.One("SELECT changes() AS n").Number("n") != 0) revision++;
         }
 
-        void MarkAnswered(int id, string name, int response)
+        void MarkSkipped(int id, string name)
         {
             MarkRead(id, name);
-            db.Query(@"UPDATE room_receipts SET answered_at=coalesce(answered_at,?),response_id=coalesce(response_id,?)
-                WHERE message_id=? AND reader=? AND (answered_at IS NULL OR (response_id IS NULL AND ?>0))",
-                Shared.Now, response > 0 ? (object)response : null, id, name, response);
+            db.Query("INSERT OR IGNORE INTO room_message_delivery(message_id,reader) VALUES(?,?)", id, name);
+            db.Query(@"UPDATE room_message_delivery SET skipped_at=? WHERE message_id=? AND reader=?
+                AND skipped_at IS NULL", Shared.Now, id, name);
+            if (db.One("SELECT changes() AS n").Number("n") != 0) revision++;
+        }
+
+        void MarkAnswered(int id, string name, int response)
+        {
+            // Only a posted reply can complete a chat receipt. Old versions
+            // also filled answered_at on a pass, so date the first real reply.
+            MarkRead(id, name);
+            db.Query(@"UPDATE room_receipts SET answered_at=?,response_id=?
+                WHERE message_id=? AND reader=? AND response_id IS NULL", Shared.Now, response, id, name);
             if (db.One("SELECT changes() AS n").Number("n") != 0) revision++;
         }
 
@@ -160,6 +190,30 @@ namespace AgentRoom
             return targets;
         }
 
+        // Thinking is a short-lived overlay on a real read. The processing
+        // timestamp and the presence of a reply never keep the spinner alive.
+        static string ReceiptState(Map item)
+        {
+            if (item.Text("read_at") != "")
+                return item.Text("activity") == "thinking" ? "thinking" : "read";
+            if (item.Flag("skipped") || item.Flag("synchronized") || item.Number("response_id") > 0) return "read";
+            string stage = item.Text("stage");
+            if (stage == "failed" || (stage == "cancelled" && item.Text("sent_at") == "")) return "failed";
+            if (item.Text("sent_at") != "" || stage == "" || stage == "done" || stage == "declined") return "sent";
+            return "sending";
+        }
+
+        static void ReceiptStage(Map item, Map job)
+        {
+            string stage = job.Text("stage");
+            item["stage"] = stage;
+            if (stage == "failed" || stage == "cancelled") item["stopped_at"] = job["updated_at"];
+            if (job.Text("mode") == "task_sync" && stage == "done") item["synchronized"] = true;
+            if (stage == "failed" || stage == "cancelled" || stage == "talk_queued" ||
+                stage == "talk_wait" || stage == "talk_ready" || stage == "review_dispatch")
+                item["detail"] = Short(job.Text("detail"), 220);
+        }
+
         // Include any visible search hits and older messages in the same board
         // refresh. No N+1 queries and no cursor-based inference.
         void AddReceipts(List<Map> messages, Map request, Map result)
@@ -183,14 +237,27 @@ namespace AgentRoom
             {
                 string parameters = "(" + string.Join(",", Enumerable.Repeat("?", ids.Count)) + ")";
                 object[] values = ids.Cast<object>().ToArray();
-                var progress = db.Query(@"SELECT message_id,reader,read_at,processing_at,answered_at,response_id
-                    FROM room_receipts WHERE message_id IN " + parameters + " ORDER BY read_at,reader", values)
+                long now = Shared.Now;
+                var live = memberSignals.Values.Concat(jobSignals.Values)
+                    .Where(s => s.Messages != null && s.Until > now && (s.ObservedUntil == 0 || s.ObservedUntil > now))
+                    .SelectMany(s => s.Messages.Select(id => new { id, s.Reader, s.State })).ToLookup(s => s.id);
+                var progress = db.Query(@"SELECT r.message_id,r.reader,r.read_at,r.processing_at,
+                    CASE WHEN r.response_id IS NULL THEN r.answered_at END AS completed_at,m.id AS response_id,m.created_at AS answered_at
+                    FROM room_receipts r LEFT JOIN messages m ON m.id=r.response_id
+                        AND m.reply_to=r.message_id AND m.agent=r.reader AND m.kind NOT IN ('status','greeting')
+                    WHERE r.message_id IN " + parameters + " ORDER BY r.read_at,r.reader", values)
                     .ToLookup(r => r.Number("message_id"));
-                var jobs = db.Query(@"SELECT source,category,mode,profile,stage,detail,note FROM room_jobs
+                var deliveries = db.Query(@"SELECT message_id,reader,sent_at,skipped_at FROM room_message_delivery
+                    WHERE message_id IN " + parameters, values).ToLookup(r => r.Number("message_id"));
+                var exchanges = db.Query(@"SELECT peer_message,profile,stage,detail,updated_at FROM room_jobs
+                    WHERE stage<>'done' AND peer_message IN " + parameters + " ORDER BY id", values)
+                    .ToLookup(r => r.Number("peer_message"));
+                var jobs = db.Query(@"SELECT source,category,mode,profile,stage,detail,note,updated_at FROM room_jobs
                     WHERE category IN ('discussion','mention','members') AND source IN " + parameters + " ORDER BY id", values)
                     .ToLookup(r => r.Number("source"));
                 foreach (var row in db.Query(@"SELECT m.id,m.agent,m.kind,m.body,p.agent AS reply_author,
-                    (SELECT group_concat(note, ',') FROM room_jobs j WHERE j.source=m.id AND j.category='discussion') AS roster,
+                    (SELECT group_concat(note, ',') FROM room_jobs j WHERE j.source=m.id AND j.category='discussion'
+                        AND j.mode NOT IN ('light','deep')) AS roster,
                     EXISTS(SELECT 1 FROM room_jobs j WHERE j.source=m.id AND j.category='mention'
                         AND j.ended=0 AND j.stage IN ('forwarded','ag_wait','ag_read')) AS delegated
                     FROM messages m LEFT JOIN messages p ON p.id=m.reply_to WHERE m.id IN " + parameters, values))
@@ -205,13 +272,43 @@ namespace AgentRoom
                         rows[name] = item;
                     }
                     var read = rows.Keys.ToList();
+                    foreach (var signal in live[row.Number("id")])
+                    {
+                        Map item;
+                        if (rows.TryGetValue(names.Display(signal.Reader), out item)) item["activity"] = signal.State;
+                    }
+                    foreach (var delivery in deliveries[row.Number("id")])
+                    {
+                        var name = names.Display(delivery.Text("reader"));
+                        Map item;
+                        if (!rows.TryGetValue(name, out item)) rows[name] = item = new Map { { "reader", name } };
+                        if (delivery.Text("sent_at") != "") item["sent_at"] = delivery["sent_at"];
+                        if (delivery.Text("skipped_at") != "" && item.Number("response_id") == 0)
+                            item["skipped"] = true;
+                        if (name == "AntigravityRoomAdmin") row["delegated"] = 1;
+                    }
                     var targets = ReceiptTargets(row, read);
+                    foreach (var exchange in exchanges[row.Number("id")])
+                    {
+                        string name = exchange.Text("profile");
+                        if (targets != null) targets.Add(name);
+                        Map item;
+                        if (!rows.TryGetValue(name, out item)) rows[name] = item = new Map { { "reader", name } };
+                        ReceiptStage(item, exchange);
+                    }
                     if (targets != null)
                     {
+                        // A quoted participant may join the exchange later.
+                        // Only include them after actually receiving the topic.
+                        foreach (var job in jobs[row.Number("id")])
+                            if (job.Text("category") == "discussion" && (job.Text("mode") == "light" || job.Text("mode") == "deep"))
+                                foreach (var member in job.Text("note").Split(','))
+                                    if (read.Contains(names.Display(member))) targets.Add(names.Display(member));
                         if (row.Text("kind") != "greeting" && row.Text("agent") != "web" && row.Text("agent") != CodexLink.Admin &&
                             row.Text("agent") != "AntigravityRoomAdmin")
                             foreach (var receipt in rows.Values)
-                                if (receipt.Number("response_id") > 0) targets.Add(receipt.Text("reader"));
+                                if (receipt.Number("response_id") > 0 || receipt.Text("sent_at") != "" ||
+                                    receipt.Flag("skipped") || receipt.Text("completed_at") != "") targets.Add(receipt.Text("reader"));
                         recipients[key] = targets.ToArray();
                         read.RemoveAll(r => !targets.Contains(r));
                         foreach (string name in targets)
@@ -225,29 +322,29 @@ namespace AgentRoom
                         if (talk && (job.Text("mode") == "light" || job.Text("mode") == "deep")) continue;
                         string stage = job.Text("stage");
                         string[] addresses = talk ? job.Text("note").Split(',') : new[] {
-                            stage == "ag_read" || stage == "ag_wait" || stage == "forwarded" ? "AntigravityRoomAdmin" : CodexLink.Admin };
+                            stage == "ag_read" || stage == "ag_wait" || stage == "forwarded" ||
+                            row.Number("delegated") != 0 || read.Contains("AntigravityRoomAdmin") ? "AntigravityRoomAdmin" : CodexLink.Admin };
                         foreach (string address in addresses)
                         {
                             Map item;
                             if (!rows.TryGetValue(names.Display(address), out item)) continue;
                             if (job.Text("mode") == "discussion" && !Paths.Same(item.Text("reader"), job.Text("profile")) &&
                                 stage != "failed" && stage != "cancelled" && stage != "talk_queued") continue;
-                            item["stage"] = stage;
-                            if (talk && job.Text("mode") == "direct" && stage == "done" &&
-                                item.Text("answered_at") != "" && item.Number("response_id") == 0)
-                                item["skipped"] = true;
-                            if (talk && job.Text("mode") == "task_sync" && stage == "done")
-                                item["synchronized"] = true;
-                            if (stage == "failed" || stage == "cancelled" || stage == "talk_queued" ||
-                                stage == "talk_wait" || stage == "talk_ready" || stage == "review_dispatch")
-                                item["detail"] = Short(job.Text("detail"), 220);
+                            ReceiptStage(item, job);
                         }
                     }
                     readers[key] = read;
                     var visible = rows.Values.Where(r => targets == null || targets.Contains(r.Text("reader"))).ToList();
                     foreach (var item in visible)
-                        item["state"] = item.Text("answered_at") != "" ? "answered" :
-                            item.Text("processing_at") != "" ? "processing" : item.Text("read_at") != "" ? "read" : "sent";
+                    {
+                        // Before 1.14.3 an explicit pass was stored as completion
+                        // without a response. Sync and admin actions are distinct.
+                        if (item.Text("completed_at") != "" && item.Number("response_id") == 0 && !item.Flag("synchronized")
+                            && item.Text("reader") != CodexLink.Admin && item.Text("reader") != "AntigravityRoomAdmin")
+                            item["skipped"] = true;
+                        item.Remove("completed_at");
+                        item["state"] = ReceiptState(item);
+                    }
                     receiptProgress[key] = visible;
                 }
             }
@@ -261,14 +358,16 @@ namespace AgentRoom
             return activity == "thinking" || activity == "approval" || activity == "input" || activity == "idle";
         }
 
-        string MemberActivity(string agent, string activity, Map request = null)
+        string MemberActivity(string agent, string activity, Map request = null, int[] messages = null)
         {
             if (!ValidActivity(activity)) throw new ArgumentException("成员状态可选 thinking、approval、input、idle。");
             string previous = MemberState(agent);
             if (activity == "idle") memberSignals.Remove(agent);
             else
             {
-                var signal = new Signal { State = activity, Deadline = Shared.Now + 900000,
+                Signal prior;
+                var signal = new Signal { State = activity, Deadline = Shared.Now + 900000, Reader = agent,
+                    Messages = messages ?? (memberSignals.TryGetValue(agent, out prior) && prior.Until > Shared.Now ? prior.Messages : null),
                     Until = Shared.Now + (activity == "thinking" ? 120000 : 900000) };
                 Guid target;
                 if (activity == "thinking" && link != null && request != null &&
@@ -290,7 +389,7 @@ namespace AgentRoom
                     ThreadPool.QueueUserWorkItem(_ => ObserveMember(agent, signal, pinned));
                 }
             }
-            if (previous != activity) revision++;
+            if (previous != activity || messages != null) revision++;
             return activity;
         }
 
@@ -352,28 +451,33 @@ namespace AgentRoom
         void JobActivity(int id, string stage, string activity)
         {
             if (!ValidActivity(activity)) return;
-            Signal old;
-            if (!jobSignals.TryGetValue(id, out old) || old.Stage != stage || old.State != activity)
+            Signal signal;
+            if (!jobSignals.TryGetValue(id, out signal) || signal.Stage != stage || signal.State != activity)
             {
                 revision++;
+                signal = new Signal { State = activity, Stage = stage };
                 if (activity != "idle")
                 {
                     Discussion session;
                     if (stage == "talk_read" && activeDiscussions.TryGetValue(id, out session))
                     {
-                        string actor = session.Speaker.Text("reader");
-                        MarkProcessing(session.Topic, actor);
-                        if (!session.Direct && session.Previous > 0) MarkProcessing(session.Previous, actor);
+                        signal.Reader = session.Speaker.Text("reader");
+                        signal.Messages = new[] { session.ReplyTo };
                     }
                     else if (stage == "review_read" || stage == "ag_read")
                     {
                         var job = db.One("SELECT source,category FROM room_jobs WHERE id=?", id);
                         if (job != null && (job.Text("category") == "members" || job.Text("category") == "mention"))
-                            MarkProcessing(job.Number("source"), stage == "review_read" ? CodexLink.Admin : "AntigravityRoomAdmin");
+                        {
+                            signal.Reader = stage == "review_read" ? CodexLink.Admin : "AntigravityRoomAdmin";
+                            signal.Messages = new[] { job.Number("source") };
+                        }
                     }
+                    if (signal.Messages != null) MarkProcessing(signal.Messages[0], signal.Reader);
                 }
             }
-            jobSignals[id] = new Signal { State = activity, Stage = stage, Until = Shared.Now + 20000 };
+            signal.Until = Shared.Now + 20000;
+            jobSignals[id] = signal;
         }
 
         void ExpireActivity()

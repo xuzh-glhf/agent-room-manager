@@ -142,6 +142,9 @@ namespace AgentRoom
                     !IsCurrent(activeTurn, req.Text("code")) ||
                     !Paths.Same(activeTurn.Speaker.Text("target"), req.Text("target")))
                     throw new InvalidOperationException("该任务已结束或已更换执行者。");
+                // The listener's "ready" precedes SendUserCascadeMessage.
+                // "waiting" is the first post-submission signal.
+                if (req.Text("state") == "waiting") MarkSent(activeTurn);
                 if (req.Text("state") == "read" || complete)
                 {
                     Acknowledge(activeTurn, job);
@@ -233,6 +236,7 @@ namespace AgentRoom
             {
                 dispatch["prompt"] = DelegateWake(link, code);
                 Stage(job, "ag_wait", "已交给 Antigravity 连接器，等待管理对话回执", code);
+                if (job.Text("category") == "mention") MarkSent(job.Number("source"), "AntigravityRoomAdmin");
             }
             else
             {

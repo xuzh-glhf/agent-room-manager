@@ -301,10 +301,11 @@ namespace AgentRoom
             }
             else
             {
-                if (session.Previous > 0) MarkAnswered(session.Previous, agent, 0);
+                MarkSkipped(session.ReplyTo, agent);
                 if (result != null) result["skipped"] = true;
             }
-            MarkAnswered(session.Topic, agent, messageId);
+            // Update("post") records the real reply against ReplyTo. A later
+            // exchange belongs to the quoted peer, not to the initial request.
             db.Query("UPDATE agents SET last_seen=? WHERE name=?", Shared.Now, agent);
             session.Record(messageId);
             MemberActivity(agent, "idle");
@@ -330,8 +331,10 @@ namespace AgentRoom
                 return;
             }
             string profile = names.Display(actor.Text("reader"));
-            db.Query("UPDATE room_jobs SET profile=?,client=?,target=?,workspace=? WHERE id=?", profile, actor["client"], target, actor.Text("workspace"), session.Id);
+            db.Query("UPDATE room_jobs SET profile=?,client=?,target=?,workspace=?,peer_message=nullif(?,0) WHERE id=?",
+                profile, actor["client"], target, actor.Text("workspace"), session.Previous, session.Id);
             session.Ticket = Guid.NewGuid().ToString("N");
+            session.Sent = false;
             session.BoardMarker = null;
             if (actor.Text("client") == "antigravity")
             {
@@ -339,7 +342,7 @@ namespace AgentRoom
                 delegateReady.Set();
                 return;
             }
-            Stage(job, "talk_wait", TurnLabel(session) + " · 已排队，等待会话接收", session.Ticket);
+            Stage(job, "talk_wait", TurnLabel(session) + " · 等待 Codex 会话接收", session.Ticket);
             var pinned = link;
             string ticket = session.Ticket;
             string prompt = TaskPrompt(session);
@@ -369,6 +372,11 @@ namespace AgentRoom
                     string clientId = Guid.NewGuid().ToString();
                     rpc.Cancelled = () => session.Cancelled;
                     rpc.Deliver(target, clientId, prompt, MemberId.Parse(profile), false);
+                    lock (sync)
+                    {
+                        if (!IsCurrent(session, ticket) || !Active(job, pinned)) return;
+                        if (rpc.QueueConfirmed) MarkSent(session);
+                    }
                     bool reminded = false;
                     for (int i = 0; ; i++)
                     {

@@ -448,7 +448,11 @@ class AdminTests:
         self.assertEqual([m['agent'] for m in board['messages'] if m.get('reply_to') == topic], [new])
         progress = {r['reader']: r for r in board['receipt_progress'][str(topic)]}
         self.assertTrue(progress[old]['skipped'])
-        self.assertEqual(progress[old]['state'], 'answered')
+        self.assertEqual(progress[old]['state'], 'read')
+        self.assertIsNotNone(progress[old]['read_at'])
+        self.assertIsNone(progress[old].get('answered_at'))
+        self.assertIsNone(progress[old].get('response_id'))
+        self.assertEqual(progress[new]['state'], 'read')
         self.assertEqual(progress[new]['response_id'], board['messages'][-1]['id'])
         self.assertEqual(sum(r['category'] == 'alignment' for r in board['requests']), 1)
 

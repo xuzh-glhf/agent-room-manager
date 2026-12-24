@@ -16,7 +16,7 @@ namespace AgentRoom
             public volatile bool Cancelled;
             public List<Map> Members;
             public Dictionary<string, int> Latest;
-            public bool Optional, Skipped;
+            public bool Optional, Skipped, Sent;
             public bool Alignment { get { return Mode == "align_share" || Mode == "align_join"; } }
             public bool Synchronizing { get { return Mode == "task_sync"; } }
             public bool Direct { get { return Mode == "direct" || Alignment || Synchronizing; } }

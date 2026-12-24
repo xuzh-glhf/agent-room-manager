@@ -78,6 +78,7 @@ namespace AgentRoom
         string unsettledId;
         long unsettledSince, queuedAt, nextAttempt;
         string queuedId, queuedThread, queuedClientId, queuedProfile;
+        public bool QueueConfirmed { get { return queuedId != null; } }
         public bool TurnRunning { get; private set; }
         public Func<bool> Cancelled { private get; set; }
         public bool WithdrawUnclaimedOnClose { private get; set; }
