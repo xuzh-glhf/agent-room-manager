@@ -252,7 +252,7 @@ namespace AgentRoom
                     dispatch["offset"] = sent == null ? 0 : sent.Number("step_offset");
                 }
                 dispatch["empty"] = job.Text("mode") == "resume";
-                dispatch["prompt"] = JoinPrompt(profile, job.Text("note"));
+                dispatch["prompt"] = JoinPrompt(job);
                 Stage(job, "accepting", job.Text("stage") == "reconciling" ? "只读核对原会话回执，不重发" :
                     "正在核对目标项目、模型和投递结果", code);
             }

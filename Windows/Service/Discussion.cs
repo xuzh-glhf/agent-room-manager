@@ -30,12 +30,13 @@ namespace AgentRoom
             public int Position { get { return Index % Members.Count; } }
             public Map Speaker { get { return Members[Position]; } }
             public int ReplyTo { get { return Direct ? Topic : Previous; } }
-            public int Limit { get { return Direct ? 0 : Mode == "light" ? 2 : 5; } }
+            public int Minimum { get { return Direct ? 0 : Mode == "light" ? 1 : 3; } }
+            public int Limit { get { return Direct ? 0 : Mode == "light" ? 2 : 10; } }
             public string Label { get { return Direct ? "直接回复" : Mode == "light" ? "少量讨论" : "大量讨论"; } }
 
-            public static string Level(Map request)
+            public static string Level(Map request, bool groupMessage)
             {
-                string level = request.Text("discussion", "none");
+                string level = request.Text("discussion", groupMessage ? "light" : "none");
                 if (level != "none" && level != "light" && level != "deep")
                     throw new ArgumentException("请选择不讨论、少量讨论或大量讨论。");
                 // A legacy page must not turn a fixed number into a higher
@@ -48,7 +49,7 @@ namespace AgentRoom
             static readonly Regex Control = new Regex(
                 @"(?:^|\n)[ \t]*(?<mark>\[\[room:(?<choice>more|done|pass)(?:[ \t]+@(?<peer>[\w.-]{1,80}))?\]\])[ \t]*\z",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-            bool continueRequested, spoke, allDecided = true;
+            bool continueRequested, spoke;
             int posted;
             string preferred, nextRound;
             public string EndReason;
@@ -65,7 +66,7 @@ namespace AgentRoom
                     return Skipped ? "" : text;
                 }
                 var match = Control.Match(text);
-                if (!match.Success) { allDecided = false; return text; }
+                if (!match.Success) return text;
                 string body = text.Substring(0, match.Index).TrimEnd();
                 string decision = match.Groups["choice"].Value.ToLowerInvariant();
                 if (decision == "more" && body.Length > 0)
@@ -103,8 +104,9 @@ namespace AgentRoom
                 if (Position == 0 && Index > 0)
                 {
                     int completed = Round - 1;
-                    if (!spoke || completed >= Limit || (!continueRequested &&
-                        (allDecided || completed >= (Mode == "light" ? 1 : 3))))
+                    // An empty round ends immediately. Beyond the initial
+                    // review, another round needs a participant's request.
+                    if (!spoke || completed >= Limit || (completed >= Minimum && !continueRequested))
                     {
                         EndReason = (!spoke ? "本轮没有新补充，讨论结束。" :
                             continueRequested && completed >= Limit ? "已达到本档讨论上限。" : "成员已结束讨论。") +
@@ -112,7 +114,6 @@ namespace AgentRoom
                         return false;
                     }
                     continueRequested = spoke = false;
-                    allDecided = true;
                     preferred = nextRound;
                     nextRound = null;
                 }
@@ -146,9 +147,11 @@ namespace AgentRoom
                     Round == 1 ? "先审视假设、口径与证据。" :
                     Round == 2 ? "用反例或独立依据检查对方的结论。" :
                     "综合已确认的结论，区分共识、剩余分歧和可行的验证方法。";
-                return "本次为" + Label + "，其他参与者为 " + peers + "。" + focus +
+                return "本次为" + Label + "（" + Minimum + "–" + Limit + " 轮），当前第 " + Round +
+                    " 轮，其他参与者为 " + peers + "。" + focus +
                     "结合用户指令及引用，直接回复对方。不要重复执行原任务、改文件、替用户授权或重发整份答案。" +
-                    "没新信息时只返回 [[room:pass]]。有实质补充就正常发言，认为可以结束就在最后单独一行写 [[room:done]]。" +
+                    (Round < Minimum ? "本档先核对 " + Minimum + " 轮，整轮无人补充会提前结束。" : "") +
+                    "没新信息时只返回 [[room:pass]]。有实质补充就正常发言，不要求延长讨论时在最后单独一行写 [[room:done]]。" +
                     (Round >= Limit ? "这是最后一次发言，请说明仍未解决的问题。" :
                     "仍有值得继续讨论的具体问题时，正文中提出问题，末行改用 [[room:more]]，也可写 [[room:more @收件地址]] 指定名单中的下一位。") +
                     "末行用于调度，不写进正文。";

@@ -324,7 +324,10 @@ function updateAdminOptions() {
 
 let speakerSelection = [];
 let unknownAddress = '';
-let selectionContext = '';
+// The choice belongs to the current draft. Editing a mention can briefly
+// leave only one recipient. Keep the choice until the draft is sent or cleared.
+const defaultDiscussion = 'light';
+let draftDiscussion = defaultDiscussion;
 function discussionLevel() {
   const level = $('discussion-level');
   return level.disabled || !level.value ? 'none' : level.value;
@@ -350,12 +353,12 @@ function updateDiscussion(admin) {
     selected.some(s => s.name === job.profile));
   const options = $('discussion-options');
   const level = $('discussion-level');
-  options.hidden = admin || (!draft.value.trim() && !pendingFiles.length);
+  const empty = !draft.value.trim() && !pendingFiles.length;
+  options.hidden = admin || empty;
+  if (empty && !replyTarget) draftDiscussion = defaultDiscussion;
   level.disabled = participants.length < 2;
+  level.value = level.disabled ? 'none' : draftDiscussion;
   const roster = selected.map(s => s.name);
-  const context = JSON.stringify([replyTarget?.id, roster, crossReply]);
-  if (context !== selectionContext || level.disabled) level.value = crossReply ? 'light' : 'none';
-  selectionContext = context;
   const intensity = discussionLevel();
   const discuss = intensity !== 'none';
   const active = discuss ? participants : selected;
@@ -381,10 +384,13 @@ function updateDiscussion(admin) {
     if (optional && !discuss) detail.textContent += '需要明确答复时请 @ 成员或选择「派发任务」。';
     else if (!discuss && roster.length > 1) detail.textContent += '需要分工时请写明各自的任务。';
   }
-  const budget = roster.length + (intensity === 'light' ? 2 : intensity === 'deep' ? 5 : 0) * active.length;
+  const budget = roster.length + (intensity === 'light' ? 2 : intensity === 'deep' ? 10 : 0) * active.length;
   detail.title = detail.textContent + (budget ? '本条最多调用模型 ' + budget + ' 次。' : '');
 }
-$('discussion-level').onchange = updateAdminOptions;
+$('discussion-level').onchange = () => {
+  draftDiscussion = $('discussion-level').value;
+  updateAdminOptions();
+};
 
 function mentionFragment() {
   if (draft.selectionStart !== draft.selectionEnd) return null;
@@ -1212,7 +1218,7 @@ $('compose').onsubmit = async event => {
       discussion, speakers });
     $('manage').checked = state.snapshot?.admin_policy?.tasks !== false;
     $('decide').checked = state.snapshot?.admin_policy?.decisions !== false;
-    $('discussion-level').value = 'none';
+    draftDiscussion = defaultDiscussion;
     if (result.queued_count) notify('已发出，' + result.queued_count + ' 位成员正在排队，空闲后会自动接收。');
     else if ($('kind').value === 'task') notify('已派发到原会话，可在任务板跟踪。');
     else if (result.optional_reply) notify('已发出，成员会自行判断是否需要回复。');

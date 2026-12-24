@@ -22,7 +22,7 @@
 
 ## 快速开始
 
-[下载 Windows 1.14.0 安装包](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.14.0/AgentRoom-Setup.exe) · [下载便携 ZIP](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.14.0/AgentRoom-Windows.zip) · [版本说明与 SHA-256 校验文件](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.14.0)
+[下载 Windows 1.14.1 安装包](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.14.1/AgentRoom-Setup.exe) · [下载便携 ZIP](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.14.1/AgentRoom-Windows.zip) · [版本说明与 SHA-256 校验文件](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.14.1)
 
 需要 Windows 10 或 11 x64、.NET Framework 4.8 和系统 SQLite。运行程序无需 WSL、Node、Python 或外部 `roomd`。
 
@@ -276,10 +276,12 @@ Codex 通过 `account/rateLimits/read` 读取默认登录账号公开的用量�
 | 讨论强度 | 直接答复之后 | 同时点名两位成员时的模型调用上限 |
 | --- | --- | --- |
 | 不讨论 | 成员之间不接话 | 2 次 |
-| 少量讨论 | 核对重要分歧，通常交流 1–2 轮 | 6 次 |
-| 大量讨论 | 检查假设、反例和依据，通常交流 3–5 轮 | 12 次 |
+| 少量讨论（默认） | 核对重要分歧，交流 1–2 轮 | 6 次 |
+| 大量讨论 | 检查假设、反例和依据，交流 3–10 轮 | 22 次 |
 
-只选强度，成员自行决定是否继续、向谁追问或结束。每轮每人至多一次，无新信息可跳过，跳过也会消耗本次调用。没有可补充的内容时可以提前结束。可供交流的答复不足两份时，不再启动后续讨论。模型只能向本次名单中的成员继续提问，不能自行拉人或另开一场讨论。
+聊天时有至少两位可参与的普通成员就默认选择「少量讨论」。手动选择的档位只对本条消息生效。只有一位可参与的成员时直接答复。看板单独派卡、管理员请求、只读同步和入房交接不会因此增加讨论。
+
+只选强度，具体轮数由成员决定。直接答复不计入讨论轮数。少量讨论先核对 1 轮，大量讨论先核对 3 轮。之后只有成员提出继续才增加下一轮，达到上限就收尾。可供交流的答复不足两份时不启动讨论，整轮无人补充时提前结束。每轮每人至多一次，跳过发言也会消耗本次调用。成员只能在本次名单内追问，不能自行拉人或另开一场讨论。
 
 **回复 A 再 @B** 时，如果两人都已绑定，默认少量讨论。B 先收到你的新指令和 A 的完整原文，随后双方可以接话。改为「不讨论」就只有 B 回答。后续交流只附用户要求和直接相关的一条发言，不附整段历史。附件随原消息提供本地路径，原会话上下文仍由各自的客户端管理。
 

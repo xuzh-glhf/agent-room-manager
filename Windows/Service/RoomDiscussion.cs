@@ -45,7 +45,11 @@ namespace AgentRoom
         // visible roster is checked again before spending any model turns.
         void StartDiscussion(Map message, Map req, Map result, List<Map> taskRecipients = null, int taskId = 0)
         {
-            string level = Discussion.Level(req);
+            object roster;
+            var selection = req.TryGetValue("speakers", out roster) ? roster as IList : null;
+            // Only a user message with a visible multi-member roster defaults
+            // to discussion. Read-only sync and card delivery stay direct.
+            string level = Discussion.Level(req, taskRecipients == null && selection != null && selection.Count >= 2);
             bool discuss = level != "none";
             if (queuedDiscussions.Select(q => q.Topic).Distinct().Count() >= 10) throw new InvalidOperationException("已有 10 条消息等待回复，请稍后发送或在成员页取消。");
             // Card dispatch and explicit synchronization use a validated list.
@@ -69,9 +73,8 @@ namespace AgentRoom
             // Reply to A and address B. B gets the user's request and the full
             // quotation first. A participates only in the optional exchange.
             if (discuss && original != null && !participants.Contains(original)) participants.Insert(0, original);
-            object selection;
-            if (direct.Count == 0 || !req.TryGetValue("speakers", out selection) || !(selection is IList) ||
-                !participants.Select(p => names.Display(p.Text("reader"))).SequenceEqual(((IList)selection).Cast<object>().Select(a => a as string)))
+            if (direct.Count == 0 || selection == null ||
+                !participants.Select(p => names.Display(p.Text("reader"))).SequenceEqual(selection.Cast<object>().Select(a => a as string)))
                 throw new InvalidOperationException("参与名单已变化。请刷新并重新确认讨论成员。");
             if (participants.Count < 2 && discuss)
                 throw new InvalidOperationException("智能体间讨论需要至少两位成员。只有一位时会直接回复你。");
@@ -472,6 +475,7 @@ namespace AgentRoom
                 result["messages"] = messages;
                 result["round"] = session.Round;
                 result["discussion"] = session.Direct ? "none" : session.Mode;
+                result["round_minimum"] = session.Minimum;
                 result["round_limit"] = session.Limit;
                 result["topic"] = topic;
                 if (session.Round == 0 && session.Parent > 0) result["quoted_id"] = session.Parent;

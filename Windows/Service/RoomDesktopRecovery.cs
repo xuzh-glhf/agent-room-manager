@@ -92,7 +92,7 @@ namespace AgentRoom
             if (receipt != null && receipt.Text("fingerprint") != ChannelDigest(profile, "codex", thread, workspace))
                 throw new InvalidOperationException("管理对话或项目已变化，不能恢复旧回执。");
             string clientId = receipt == null ? "" : receipt.Text("input_id");
-            string prompt = JoinPrompt(profile, job.Text("note"));
+            string prompt = JoinPrompt(job);
             long since = (long)job["created_at"], until = (long)job["updated_at"];
             db.Query(@"UPDATE room_jobs SET stage='reconciling',detail='正在核对原管理会话的远程回执，不重发邀请',
                 updated_at=?,ended=0 WHERE id=? AND ended=1", Shared.Now, id);

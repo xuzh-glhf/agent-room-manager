@@ -43,6 +43,10 @@ namespace AgentRoom
             db.Query("CREATE INDEX IF NOT EXISTS room_decision_edits_by_id ON room_decision_edits(decision_id,id)");
             if (!db.Query("PRAGMA table_info(room_jobs)").Any(c => c.Text("name") == "review"))
                 db.Query("ALTER TABLE room_jobs ADD COLUMN review TEXT NOT NULL DEFAULT ''");
+            // Recovery matches the exact invitation text. Preserve the rules
+            // used at send time, including for jobs predating this column.
+            if (!db.Query("PRAGMA table_info(room_jobs)").Any(c => c.Text("name") == "invite_rules"))
+                db.Query("ALTER TABLE room_jobs ADD COLUMN invite_rules TEXT");
             db.Query(@"CREATE TABLE IF NOT EXISTS room_mcp_events (
                 id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL, client TEXT NOT NULL, tool TEXT NOT NULL,
                 created_at INTEGER NOT NULL, UNIQUE(job_id,client,tool))");
@@ -216,9 +220,10 @@ namespace AgentRoom
             if (category != "alignment" && db.One("SELECT COUNT(*) AS n FROM room_jobs WHERE ended=0").Number("n") >= 10)
                 throw new InvalidOperationException("房间已有 10 项请求在等待，请稍后提交。");
             long now = Shared.Now;
-            db.Query(@"INSERT INTO room_jobs(category,source,client,mode,profile,target,note,manage,review,workspace,stage,detail,created_at,updated_at)
-                VALUES(?,?,?,?,?,?,?,?,?,?,'queued','等待 Codex RoomAdmin 判断',?,?)",
-                category, source, client, mode, profile, target, note, grants, review, workspace, now, now);
+            db.Query(@"INSERT INTO room_jobs(category,source,client,mode,profile,target,note,manage,review,workspace,stage,detail,created_at,updated_at,invite_rules)
+                VALUES(?,?,?,?,?,?,?,?,?,?,'queued','等待 Codex RoomAdmin 判断',?,?,?)",
+                category, source, client, mode, profile, target, note, grants, review, workspace, now, now,
+                category == "invite" ? MemberId.DiscussionLevels : null);
             var result = db.One("SELECT " + PublicJob + " FROM room_jobs WHERE id=?", db.LastId);
             revision++;
             if (!draining)
