@@ -1,7 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
-using System.Linq;
 
 namespace AgentRoom
 {
@@ -30,34 +28,33 @@ namespace AgentRoom
             titles[id] = name;
         }
 
-        public void ReadDesktopLabels()
+        public void ReadDesktopLabels(Map state, string host)
         {
-            try
+            if (state == null) return;
+            string sshId = "remote-ssh-discovered:" + host;
+            // Only an exact configured alias identifies a desktop SSH project.
+            // The Remote Control join is performed separately by thread ID.
+            if (remote)
             {
-                string file = Path.Combine(Shared.Env("CODEX_HOME", Path.Combine(Paths.User, ".codex")), ".codex-global-state.json");
-                if (!File.Exists(file) || new FileInfo(file).Length > Shared.MaxBytes) return;
-                var state = Map.Parse(File.ReadAllText(file, Shared.Utf8));
-                if (remote)
-                {
-                    foreach (var project in state.Rows("remote-projects")) Remember(project.Text("id"), project.Text("label"));
-                }
-                else foreach (var value in state.Child("local-projects").Values)
-                {
-                    var row = value as IDictionary<string, object>;
-                    if (row == null) continue;
-                    var project = new Map(row);
-                    Remember(project.Text("id"), project.Text("name"));
-                }
-                foreach (var pair in state.Child("thread-project-assignments"))
-                {
-                    var row = pair.Value as IDictionary<string, object>;
-                    if (row == null) continue;
-                    var match = new Map(row);
-                    if (match.Text("projectKind") == (remote ? "remote" : "local"))
-                        assignments[pair.Key] = match.Text("projectId");
-                }
+                foreach (var project in state.Rows("remote-projects"))
+                    if (Paths.Same(sshId, project.Text("hostId")))
+                        Remember(project.Text("id"), project.Text("label"));
             }
-            catch (Exception) { } // Preferences can be absent, changing or a different format.
+            else foreach (var value in state.Child("local-projects").Values)
+            {
+                var row = value as IDictionary<string, object>;
+                if (row == null) continue;
+                var project = new Map(row);
+                Remember(project.Text("id"), project.Text("name"));
+            }
+            foreach (var pair in state.Child("thread-project-assignments"))
+            {
+                var row = pair.Value as IDictionary<string, object>;
+                if (row == null) continue;
+                var match = new Map(row);
+                if (remote ? match.Text("projectKind") == "remote" && Paths.Same(sshId, match.Text("hostId")) :
+                    match.Text("projectKind") == "local") assignments[pair.Key] = match.Text("projectId");
+            }
         }
 
         public void Add(Map project)

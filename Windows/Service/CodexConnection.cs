@@ -166,6 +166,35 @@ namespace AgentRoom
             throw new TimeoutException("Codex 响应超时。请检查客户端。");
         }
 
+        // The app may expose its read-only project and conversation lists
+        // through the admin thread's own MCP registration. No tool names,
+        // server names or arguments come from browser input.
+        public Map DesktopDirectory(string admin, string host, string cursor)
+        {
+            if (workspace.Remote || admin != link.thread || (host != null && !CodexRemoteIndex.IsControlHost(host)))
+                throw new InvalidOperationException("无效的桌面目录来源。");
+            var args = new Map();
+            if (host != null)
+            {
+                args["source"] = "codex";
+                args["mode"] = "history";
+                args["archived"] = false;
+                args["hostId"] = host;
+                args["limit"] = 50;
+                if (cursor.Length > 0) args["cursor"] = cursor;
+            }
+            var result = Request("mcpServer/tool/call", new { threadId = admin, server = "codex_app",
+                tool = host == null ? "list_projects" : "list_threads", arguments = args });
+            if (!result.Flag("isError"))
+            {
+                var data = result.Child("structuredContent");
+                if (data.Count > 0) return data;
+                var block = result.Rows("content").FirstOrDefault(b => b.Text("type") == "text");
+                if (block != null) return Map.Parse(block.Text("text"));
+            }
+            throw new InvalidOperationException("当前 Codex 连接未提供桌面目录。");
+        }
+
         Map Describe(Map item, bool browsing = false, CodexProjectNames labels = null)
         {
             Guid uuid;
@@ -258,12 +287,12 @@ namespace AgentRoom
             } while (cursor != "" && cursors.Add(cursor));
         }
 
-        public List<Map> Threads(bool browsing = false)
+        public List<Map> Threads(bool browsing, Map desktop, List<Map> projects)
         {
             var labels = new CodexProjectNames(workspace.Remote);
             if (browsing)
             {
-                labels.ReadDesktopLabels();
+                labels.ReadDesktopLabels(desktop, workspace.Host);
                 try
                 {
                     var cursors = new HashSet<string>();
@@ -273,7 +302,16 @@ namespace AgentRoom
                         var args = new Map { { "limit", 100 } };
                         if (cursor != "") args["cursor"] = cursor;
                         var page = Request("project/list", args);
-                        foreach (var project in page.Rows("data")) labels.Add(project);
+                        foreach (var project in page.Rows("data"))
+                        {
+                            labels.Add(project);
+                            var roots = project.Rows("roots").Select(r => r.Text("path")).Where(p => p.Length > 0).ToList();
+                            if (project.Text("id") == "" || project.Text("name").Trim() == "") continue;
+                            projects.Add(new Map { { "project_id", project.Text("id") },
+                                { "project", CodexRemoteIndex.Clean(project.Text("name"), 160) },
+                                { "root", roots.FirstOrDefault() ?? "" }, { "host", workspace.Host },
+                                { "remote", workspace.Remote } });
+                        }
                         cursor = page.Text("nextCursor");
                     } while (cursor != "" && cursors.Add(cursor));
                 }

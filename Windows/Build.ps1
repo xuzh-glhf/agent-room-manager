@@ -74,7 +74,7 @@ function Write-RoomChecksum([string]$Path) {
     Write-Host "SHA256 $hash"
 }
 
-$service = @('/target:exe', 'Windows\Cli\*.cs', 'Windows\Service\*.cs', 'Windows\Desktop\RecycleBin.cs')
+$service = @('/target:exe', '/r:System.Security.dll', 'Windows\Cli\*.cs', 'Windows\Service\*.cs', 'Windows\Desktop\RecycleBin.cs')
 foreach ($item in @('board.html','board.css','board.js','tasks.js','invite.js','files.js','markdown.js','markdown.css','highlight.js')) { $service += "/resource:Windows\Board\$item,$item" }
 foreach ($item in @('markdown-it.min.js','katex.min.js','prism.min.js','NOTICES.txt')) {
     $service += "/resource:Windows\Board\vendor\$item,$item"

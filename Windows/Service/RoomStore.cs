@@ -119,7 +119,11 @@ namespace AgentRoom
         public Map Execute(Map request, bool browser = false, List<Map> files = null)
         {
             string op = request.Text("op");
-            if (op == "invite.catalog" && browser) return InvitationCatalog(request.Flag("external"), request.Flag("refresh"));
+            if (op == "invite.catalog" && browser)
+            {
+                if (request.Flag("directory")) return InvitationDirectory();
+                return InvitationCatalog(request.Flag("external"), request.Flag("refresh"), null, true);
+            }
             if (op == "admin.plan" && browser) return PreviewMemberPlan(request);
             if (op == "post" && browser && !request.ContainsKey("member_plan"))
                 PrepareAdminRequest(request);
@@ -166,6 +170,10 @@ namespace AgentRoom
                         result["agents"] = Agents();
                         result["claims"] = Claims();
                         AddRoutingStatus(result);
+                        break;
+                    case "admin.directory":
+                        if (!browser) throw new ArgumentException("请从房间看板确认同步。");
+                        result["request"] = RequestDirectorySync(request);
                         break;
                     case "admin.policy":
                         if (!browser) throw new ArgumentException("仅限本机用户调整管理员权限。");

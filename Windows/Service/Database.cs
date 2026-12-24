@@ -19,6 +19,8 @@ namespace AgentRoom
 
         [DllImport(Library, CallingConvention = Cdecl, CharSet = CharSet.Unicode, ExactSpelling = true)]
         static extern int sqlite3_open16(string filename, out IntPtr handle);
+        [DllImport(Library, CallingConvention = Cdecl, ExactSpelling = true)]
+        static extern int sqlite3_open_v2(byte[] filename, out IntPtr handle, int flags, IntPtr vfs);
         [DllImport(Library, CallingConvention = Cdecl)] static extern int sqlite3_close(IntPtr handle);
         [DllImport(Library, CallingConvention = Cdecl)] static extern IntPtr sqlite3_errmsg16(IntPtr handle);
         [DllImport(Library, CallingConvention = Cdecl, CharSet = CharSet.Unicode, ExactSpelling = true)]
@@ -35,6 +37,32 @@ namespace AgentRoom
         [DllImport(Library, CallingConvention = Cdecl)] static extern IntPtr sqlite3_column_text16(IntPtr stmt, int index);
         [DllImport(Library, CallingConvention = Cdecl)] static extern long sqlite3_column_int64(IntPtr stmt, int index);
         [DllImport(Library, CallingConvention = Cdecl)] static extern long sqlite3_last_insert_rowid(IntPtr handle);
+
+        Database() {}
+
+        // Codex owns this database. Never run the room constructor, migrations,
+        // or a read/write open against it, even if it disappears while opening.
+        public static Map ReadCodexProjects(string file, bool remote)
+        {
+            const int OpenReadOnly = 1;
+            using (var source = new Database())
+            {
+                source.Check(sqlite3_open_v2(Shared.Utf8.GetBytes(file + "\0"), out source.db, OpenReadOnly, IntPtr.Zero));
+                source.Query("PRAGMA query_only = ON");
+                source.Query("PRAGMA trusted_schema = OFF");
+                source.Query("PRAGMA busy_timeout = 300");
+                var state = new Map();
+                foreach (var item in source.Query(@"SELECT key,value FROM settings
+                    WHERE scope='global' AND key IN ('local-projects','thread-project-assignments',?)
+                    AND length(value) <= ?", remote ? "remote-projects" : "local-projects", Shared.MaxBytes))
+                {
+                    try { state[item.Text("key")] = Shared.Serializer().DeserializeObject(item.Text("value")); }
+                    catch (ArgumentException) { } // One incompatible preference must not hide all projects.
+                    catch (InvalidOperationException) { }
+                }
+                return state;
+            }
+        }
 
         public Database(Room room)
         {

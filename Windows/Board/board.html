@@ -228,8 +228,18 @@
         </label>
         <div id="project-filters" hidden>
           <label>项目<select id="invite-project"></select></label>
-          <label>搜索对话<input type="search" id="invite-search" autocomplete="off" maxlength="240" placeholder="项目名、对话标题、模型或 ID"></label>
+          <label>搜索对话<input type="search" id="invite-search" autocomplete="off" maxlength="240" placeholder="项目名、主机、对话标题、模型或 ID"></label>
           <div class="catalog-info"><span id="catalog-status" role="status"></span><button type="button" class="link" id="refresh-projects">刷新列表</button></div>
+          <details id="desktop-directory" hidden>
+            <summary><span>Codex 远程目录</span><span id="directory-time"></span></summary>
+            <p>「仅目录」可以查看标题和模型。邀请及后续派发需要通过已配置的 SSH 主机核对原对话。刷新列表会尝试读取桌面目录，不会发送消息。</p>
+            <p>需要更新标题时，可请 Codex RoomAdmin 读取远程项目和对话列表。目录会经过管理员会话，使用一次模型额度。不会邀请成员。</p>
+            <div class="directory-actions">
+              <button id="directory-sync" type="button" class="link">请 RoomAdmin 同步（消耗额度）</button>
+              <button id="directory-copy" class="link" type="button" title="复制给本机 Codex 手动同步">复制同步说明</button>
+            </div>
+            <div id="directory-progress" role="status"></div>
+          </details>
         </div>
         <label id="thread-field" hidden>已有对话<select id="invite-thread"></select></label>
         <label id="uuid-field" hidden>Antigravity 对话 ID

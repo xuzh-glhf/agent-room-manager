@@ -82,7 +82,7 @@ namespace AgentRoom
         static string ConversationLabel(Map target)
         {
             string project = target.Text("project");
-            return (target.Flag("remote") ? "远程 " + target.Text("host") + " · " : "") +
+            return (target.Flag("remote") ? "远程 " + target.Text("host_display", target.Text("host")) + " · " : "") +
                 (project == "" ? "" : project + " / ") + "「" + Short(target.Text("title"), 85) + "」";
         }
 
@@ -107,11 +107,11 @@ namespace AgentRoom
             foreach (string client in new[] { "codex", "antigravity" })
             {
                 var rows = catalog.Rows(client + "_threads");
-                if (client == "codex") rows = rows.Concat(catalog.Rows("other_threads"));
+                if (client == "codex") rows = rows.Concat(catalog.Rows("other_threads")).Concat(catalog.Rows("directory_threads"));
                 foreach (var thread in rows)
                 {
                     if (remote && !thread.Flag("remote")) continue;
-                    if (host != null && !Paths.Same(host, thread.Text("host"))) continue;
+                    if (host != null && !Paths.Same(host, thread.Text("host")) && !Paths.Same(host, thread.Text("host_display"))) continue;
                     if (project != null && !Paths.Same(thread.Text("project"), project) &&
                         !Paths.Same(thread.Text("root"), project)) continue;
                     thread["op"] = "invite";
@@ -162,20 +162,28 @@ namespace AgentRoom
                 matches = candidates;
                 foreach (var choice in matches) choice["choose"] = true;
             }
+            // Cached titles take part in disambiguation, never in plans. A
+            // disconnected exact match must not select a different live chat.
+            bool offline = matches.RemoveAll(m => m.Flag("directory_only")) != 0;
+            if (offline && matches.Count == 0)
+                throw new InvalidOperationException("Codex 远程目录中有匹配的对话，当前尚未通过 SSH 核实原会话。请检查对应主机的 SSH 连接和远程 Codex 服务，再刷新列表。无需再提供对话 ID。");
             if (matches.Count == 0)
             {
                 if (project == null && !remote && namesInText.Count == 0 && id == "") return null;
                 string reason = catalog.Text("project_errors");
                 if (!Allows(OtherProjects)) reason = "本房间的跨项目邀请已关闭。";
-                if (remote && catalog.Number("remote_count") == 0)
-                    reason = "未找到可用的 OpenSSH 主机别名。";
+                if (remote && project != null && catalog.Rows("projects").Any(p => p.Flag("desktop") &&
+                    (Paths.Same(p.Text("project"), project) || Paths.Same(p.Text("root"), project))))
+                    reason = "已找到这个 Codex 远程项目，请刷新成员页的对话目录并核对该主机的连接。";
+                else if (remote && catalog.Number("remote_count") == 0 && reason == "")
+                    reason = "没有发现匹配的 Codex 远程项目或已连接的 SSH 主机。";
                 throw new InvalidOperationException("没有找到匹配的已保存对话。" +
                     (reason == "" ? "请核对项目名、对话标题和客户端在线状态。" : reason));
             }
             foreach (var match in matches)
             {
                 match["note"] = messages.Select(ShortRole).LastOrDefault(s => s.Length > 0) ?? "";
-                if (catalog.Text("project_errors") != "" && host == null && !local && id == "")
+                if (offline || (catalog.Text("project_errors") != "" && host == null && !local && id == ""))
                     match["choose"] = true;
             }
             return matches;

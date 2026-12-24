@@ -36,6 +36,7 @@ namespace AgentRoom
   room.exe mcp-call --admin ROLE [--team] inbox TICKET
   room.exe mcp-call --admin codex [--team] route TICKET local|antigravity|decline TEXT [--actions JSON]
   room.exe mcp-call --admin antigravity [--team] receipt TICKET report|approve|decline [TEXT]
+  room.exe codex-directory import           从标准输入导入 Codex 远程项目和对话标题，只供本机邀请时查找
   room.exe admin bind --project PATH --codex EXE --thread UUID [--ag-thread UUID --ag-project UUID [--ag-profile NAME]]
   room.exe admin ag-profile --ag-profile NAME [--default]    同步管理对话已选择的模型和强度，默认 Gemini Carbon Medium
   room.exe admin status|test|unbind          检查、联通测试或解除管理对话绑定
@@ -91,6 +92,10 @@ NAME 格式为 模型与版本-强度，例如 gpt-6.3-astra-ultra。
             string action = args.Word(0);
             switch (action)
             {
+                case "codex-directory":
+                    args.Require(2);
+                    if (args.Word(1) != "import") throw new ArgumentException("请使用 codex-directory import。");
+                    return CodexRemoteIndex.Import();
                 case "admin": return AdminCommand.Run(args);
                 case "mcp-call": return McpToolClient.Run(args);
                 case "ag":

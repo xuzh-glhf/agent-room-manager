@@ -516,6 +516,13 @@ dialog input, dialog textarea { display: block; margin-top: 6px; width: 100%; re
 .dialog-help, .catalog-info { color: var(--muted); margin: 9px 0 14px; font-size: 13px; overflow-wrap: anywhere }
 .catalog-info { display: flex; gap: 8px; justify-content: space-between; align-items: center; font-size: 12px }
 .catalog-info button { flex-shrink: 0 }
+#desktop-directory { margin: -5px 0 13px; font-size: 12px; line-height: 1.6; color: var(--muted) }
+#desktop-directory summary { cursor: pointer; overflow-wrap: anywhere }
+#desktop-directory summary span:first-child { color: var(--brand); font-weight: 600; margin-right: 9px }
+#desktop-directory[open] { background: #f5f7fb; border-radius: 9px; padding: 10px 12px }
+#desktop-directory p { margin: 6px 0 }
+.directory-actions { display: flex; flex-wrap: wrap; gap: 5px 18px; align-items: center }
+#directory-progress:not(:empty) { margin-top: 6px; color: var(--ink); overflow-wrap: anywhere }
 #task-recipient { display: block; width: 100%; margin-top: 6px; font-weight: 400 }
 #editor :read-only:is(input,textarea) { background: #f7f8fc; color: #555c74 }
 #rights-list, #task-sync-choices { border-block: 1px solid var(--line); margin-block: 12px }

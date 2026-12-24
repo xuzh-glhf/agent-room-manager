@@ -412,8 +412,28 @@ namespace AgentRoom
             var parsed = StructuredReply(reply);
             var args = new Map { { "ticket", ticket }, { "route", parsed.Text("route") }, { "reply", parsed.Text("reply") } };
             if (parsed.ContainsKey("actions")) args["actions"] = parsed["actions"];
-            lock (sync) if (!Active(job, pinned) || currentReview != job) return;
-            McpToolClient.Call(room, "codex", pinned.SharedTeam, "route", args);
+            lock (sync)
+            {
+                if (!Active(job, pinned) || currentReview != job) return;
+                // The actual list stays in memory, scoped to this exact
+                // request. The MCP route carries only a fixed result label.
+                if (job.Text("category") == "directory")
+                {
+                    if (parsed.Text("route") == "local") job["directory"] = parsed.Child("directory");
+                    args["reply"] = parsed.Text("route") == "local" ? "请核对远程目录。" : "Codex 远程目录未能完整同步，已保留上次目录。";
+                }
+            }
+            try { McpToolClient.Call(room, "codex", pinned.SharedTeam, "route", args); }
+            finally
+            {
+                if (job.Text("category") == "directory")
+                    lock (sync)
+                    {
+                        job.Remove("directory");
+                        job.Remove("allowed_projects");
+                        job.Remove("index_revision");
+                    }
+            }
         }
 
         static Map StructuredReply(string text)
@@ -481,6 +501,8 @@ namespace AgentRoom
             string rule;
             switch (job.Text("category"))
             {
+                case "directory":
+                    return DirectoryPrompt(job);
                 case "alignment":
                     rule = PrepareAlignment(job, data);
                     break;
@@ -578,6 +600,11 @@ namespace AgentRoom
                 if (!link.HasDelegate) throw new InvalidOperationException("尚未绑定 Antigravity RoomAdmin。");
                 Stage(job, "forwarded", online ? "Codex 已通过，等待 Antigravity 接收" : "Codex 已通过，等待 Antigravity 连接");
                 delegateReady.Set();
+                return;
+            }
+            if (job.Text("category") == "directory")
+            {
+                CompleteDirectorySync(job);
                 return;
             }
             if (job.Text("category") == "alignment")

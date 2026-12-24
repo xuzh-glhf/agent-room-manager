@@ -56,6 +56,9 @@ namespace AgentRoom
                 db.Query("UPDATE room_jobs SET manage=manage & ? WHERE ended=0 AND category='mention'", next);
                 if (currentReview != null && currentReview.Text("category") == "mention")
                     currentReview["manage"] = currentReview.Number("manage") & next;
+                if (!Allows(DirectoryRights))
+                    foreach (var syncJob in db.Query("SELECT * FROM room_jobs WHERE category='directory' AND ended=0"))
+                        Finish(syncJob, "cancelled", "管理权限已收回，未保存目录。");
                 // A previous authorization must not survive a revocation.
                 foreach (var item in db.Query(@"SELECT * FROM room_jobs WHERE ended=0 AND category IN ('members','invite')"))
                 {

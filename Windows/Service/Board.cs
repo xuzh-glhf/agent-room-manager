@@ -15,7 +15,7 @@ namespace AgentRoom
     {
         static readonly string[] Allowed = { "board", "tail", "message", "search", "post", "task.add", "task.claim", "task.update", "task.dispatch", "task.sync", "decision.add",
             "invite.catalog", "invite.add", "invite.verify", "request.cancel", "admin.upgrade", "admin.plan", "usage.read",
-            "admin.policy" };
+            "admin.policy", "admin.directory" };
         readonly string session = Shared.Secret();
         readonly Action<string> log;
         readonly SemaphoreSlim slots = new SemaphoreSlim(32);

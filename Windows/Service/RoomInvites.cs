@@ -10,7 +10,7 @@ namespace AgentRoom
         readonly object catalogSync = new object();
         sealed class CatalogSnapshot
         {
-            public long At;
+            public long At, DirectoryRevision;
             public string Scope;
             public Map Data;
         }
@@ -38,7 +38,29 @@ namespace AgentRoom
             }).ToList();
         }
 
-        Map InvitationCatalog(bool external = false, bool refresh = false, string onlyHost = null)
+        // Populate the project picker immediately. The current permission
+        // generation is checked on both sides of disk access. This response
+        // is not an invitation session and cannot authorize a target.
+        Map InvitationDirectory()
+        {
+            CodexLink pinned;
+            int generation;
+            lock (sync)
+            {
+                if (closed || link == null || !Allows(InviteMembers | OtherProjects | RemoteProjects)) return new Map();
+                pinned = link;
+                generation = projectGeneration;
+            }
+            var directory = new CodexProjectDirectory(true, null);
+            var result = directory.Merge(pinned, new Map[0], new Map[0]);
+            lock (sync)
+            {
+                if (closed || pinned != link || projectGeneration != generation) return new Map();
+                return result;
+            }
+        }
+
+        Map InvitationCatalog(bool external = false, bool refresh = false, string onlyHost = null, bool browser = false)
         {
             lock (catalogSync)
             {
@@ -46,25 +68,41 @@ namespace AgentRoom
                 int generation;
                 string scope;
                 var projects = new List<CodexWorkspace>();
+                var errors = new List<string>();
                 lock (sync)
                 {
                     if (closed) throw new IOException("房间正在关闭。");
                     pinned = link;
                     external = external && pinned != null && Allows(OtherProjects | InviteMembers);
                     if (!Allows(RemoteProjects)) onlyHost = "";
-                    scope = !external ? "current" : onlyHost == null ? "all" : "host:" + onlyHost;
+                    scope = !external ? "current" : onlyHost == null ? (browser ? "picker" : "all") : "host:" + onlyHost;
                     catalogs.RemoveAll(c => Shared.Now - c.At >= 600000);
                     var recent = catalogs.LastOrDefault(c => c.Scope == scope);
-                    if (!refresh && recent != null && Shared.Now - recent.At < 30000) return recent.Data;
+                    if (!refresh && recent != null && Shared.Now - recent.At < 30000 &&
+                        (!external || onlyHost == "" || recent.DirectoryRevision == CodexRemoteIndex.Revision)) return recent.Data;
                     generation = projectGeneration;
                     if (external && onlyHost != "")
-                        projects = CodexWorkspace.SshHosts().Where(h => onlyHost == null || Paths.Same(h, onlyHost)).Select(h =>
-                            new CodexWorkspace { Key = "scan", Root = "", Host = h, Name = h }).ToList();
+                    {
+                        // A desktop host label can differ from the SSH alias.
+                        // Reuse only past live matches, never run a supplied name.
+                        var aliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        if (onlyHost != null)
+                            foreach (var known in catalogs.SelectMany(c => c.Data.Rows("other_threads")))
+                                if (known.Flag("remote") && Paths.Same(known.Text("host_display"), onlyHost)) aliases.Add(known.Text("host"));
+                        try
+                        {
+                            projects = CodexWorkspace.SshHosts().Where(h => onlyHost == null || Paths.Same(h, onlyHost) || aliases.Contains(h))
+                                .Select(h => new CodexWorkspace { Key = "scan", Root = "", Host = h, Name = h }).ToList();
+                        }
+                        catch (IOException) { errors.Add("无法读取本机 SSH 配置"); }
+                        catch (UnauthorizedAccessException) { errors.Add("没有读取本机 SSH 配置的权限"); }
+                    }
                 }
+                var directory = external ? new CodexProjectDirectory(onlyHost != "", onlyHost) : null;
+                var listed = new List<Map>();
                 var models = new List<Map>();
                 var threads = new List<Map>();
                 var elsewhere = new List<Map>();
-                var errors = new List<string>();
                 string error = "";
                 if (pinned != null)
                 {
@@ -74,8 +112,10 @@ namespace AgentRoom
                         {
                             try { models = rpc.Catalog().Rows("models").ToList(); }
                             catch (InvalidOperationException) { error = "暂时无法读取 Codex 模型列表。"; }
-                            foreach (var row in rpc.Threads(external))
+                            foreach (var row in rpc.Threads(external, directory == null ? null : directory.State, listed))
                                 (row.Text("workspace") == "" ? threads : elsewhere).Add(row);
+                            if (browser && directory != null && (refresh || directory.MissingTitles))
+                                directory.Refresh(rpc, pinned.thread);
                         }
                     }
                     catch (Exception) { error = "暂时无法读取本机 Codex 对话，请核对登录和项目路径。"; }
@@ -83,13 +123,15 @@ namespace AgentRoom
                     // Read metadata only through already configured aliases. The
                     // project is verified again when queuing and resuming.
                     var hosts = new List<Map>[projects.Count];
+                    var hostProjects = new List<Map>[projects.Count];
                     System.Threading.Tasks.Parallel.For(0, projects.Count,
                         new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 3 }, i => {
                         var project = projects[i];
                         try
                         {
+                            hostProjects[i] = new List<Map>();
                             using (var rpc = new CodexConnection(pinned, project))
-                                hosts[i] = rpc.Threads(true);
+                                hosts[i] = rpc.Threads(true, directory.State, hostProjects[i]);
                         }
                         catch (Exception)
                         {
@@ -99,7 +141,11 @@ namespace AgentRoom
                     for (int i = 0; i < hosts.Length; i++)
                     {
                         if (hosts[i] == null) errors.Add(projects[i].Name + "（请检查 SSH 和远程 Codex 服务）");
-                        else elsewhere.AddRange(hosts[i]);
+                        else
+                        {
+                            listed.AddRange(hostProjects[i]);
+                            elsewhere.AddRange(hosts[i]);
+                        }
                     }
                 }
                 else models.Add(ModelOption("gpt-6.3-astra", "low", "medium", "high", "xhigh", "max", "ultra"));
@@ -110,14 +156,26 @@ namespace AgentRoom
                 var result = new Map { { "codex", models }, { "antigravity", GeminiOptions() },
                     { "codex_threads", threads }, { "antigravity_threads", existing }, { "other_threads", elsewhere },
                     { "external", external }, { "project_errors", string.Join("、", errors) },
-                    { "remote_count", projects.Count }, { "error", error },
+                    { "remote_count", 0 }, { "error", error },
                     { "manual", pinned == null }, { "session", Guid.NewGuid().ToString("N") } };
+                long observed = 0;
+                if (directory != null)
+                {
+                    lock (sync)
+                    {
+                        if (closed || pinned != link || generation != projectGeneration)
+                            throw new InvalidOperationException("项目或权限发生变化，请重新打开邀请。");
+                        directory.PublishTitles();
+                        if (onlyHost != "") observed = CodexRemoteIndex.Revision;
+                    }
+                    foreach (var pair in directory.Merge(pinned, listed, threads.Concat(elsewhere))) result[pair.Key] = pair.Value;
+                }
                 lock (sync)
                 {
                     if (closed || pinned != link || generation != projectGeneration)
                         throw new InvalidOperationException("项目或权限发生变化，请重新打开邀请。");
                     if (catalogs.Count >= 8) catalogs.RemoveAt(0);
-                    catalogs.Add(new CatalogSnapshot { Data = result, At = Shared.Now, Scope = scope });
+                    catalogs.Add(new CatalogSnapshot { Data = result, At = Shared.Now, Scope = scope, DirectoryRevision = observed });
                     return result;
                 }
             }

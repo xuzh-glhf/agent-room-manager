@@ -22,7 +22,7 @@
 
 ## 快速开始
 
-[下载 Windows 1.11.0 安装包](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.11.0/AgentRoom-Setup.exe) · [下载便携 ZIP](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.11.0/AgentRoom-Windows.zip) · [版本说明与 SHA-256 校验文件](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.11.0)
+[下载 Windows 1.11.1 安装包](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.11.1/AgentRoom-Setup.exe) · [下载便携 ZIP](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.11.1/AgentRoom-Windows.zip) · [版本说明与 SHA-256 校验文件](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.11.1)
 
 需要 Windows 10 或 11 x64、.NET Framework 4.8 和系统 SQLite。运行程序无需 WSL、Node、Python 或外部 `roomd`。
 
@@ -265,7 +265,7 @@ Codex 通过 `account/rateLimits/read` 读取默认登录账号公开的用量�
 | --- | --- |
 | 邀请成员 | 按用户指定的客户端、模型和强度新建成员，或邀请已有对话。 |
 | 跨项目邀请 | 在「邀请成员」开启时查找或接入其他项目的已有对话。 |
-| 远程邀请 | 同时开启前两项后，可通过已配置的 SSH 主机访问远程 Codex 对话。 |
+| 远程邀请 | 同时开启前两项后，可查找 Codex 远程项目和标题，通过可用的 SSH 主机邀请对话。 |
 | 移除和替换 | 用户确认后，移除普通成员或变更同名成员的绑定。不会删除原对话。 |
 | 维护任务板 | 按用户要求建卡和更新状态。 |
 | 派发任务 | 将指定的已有卡片交给一位已绑定成员。 |
@@ -273,11 +273,28 @@ Codex 通过 `account/rateLimits/read` 读取默认登录账号公开的用量�
 
 **在聊天中邀请**。例如 `@RoomAdmin 把远程项目“资料整理”中的“复核”拉进群，负责核对引用来源`。项目和标题可以用侧栏显示名，标题明确时也可以省略项目。用户回复管理员的追问时，可直接补充项目名、对话标题或确认。服务最多回看 24 小时内同一条未完成邀请的 6 次管理员回复，只取对应的用户原话。其他成员、附件、管理员的猜测和对话标题中的指令不能授权操作。
 
-**在成员页选择**。打开「邀请 → 邀请已有智能体」，选择 Codex，按项目过滤，或搜索标题、项目、模型、对话 ID。列表会分页读取当前账号可见的已保存会话，排除管理员、未保存、已归档、无法识别模型或不接受直接输入的会话。可以「刷新列表」更新缓存。重名时在预览中点选候选。相同模型和强度共用一个房间身份，换绑需再次确认。
+**在成员页选择 Codex 对话**
+
+打开「成员 → 邀请 → 邀请已有智能体」，选择 Codex。按项目过滤，或输入主机、项目名、对话标题、模型、对话 ID 查找。项目菜单会先列出 Codex 桌面版的 Remote Control 项目，再合并本机和已配置 SSH 主机的实时结果。没有可邀请对话的项目仍会显示。相同模型和强度共用一个房间身份，换绑需再次确认。
+
+| 列表中的状态 | 如何处理 |
+| --- | --- |
+| 可邀请 | 使用原项目的已保存会话。服务会在投递前核对目标 ID、工作目录、项目归属、模型与强度。 |
+| 仅目录 | 可以查看标题、模型和强度。先连通对应主机的 SSH 和 Codex 服务，再点「刷新列表」。仅有 Remote Control 项目记录时，房间无法向原会话派发。 |
+| 有项目但没有对话 | 先确认桌面端该项目有未归档的已保存对话，查看「Codex 远程目录」中的同步时间，再刷新或同步标题。 |
+| 看不到远程项目 | 在「管理权限」核对邀请成员、跨项目邀请、远程邀请三项设置。确认房间服务与 Codex 桌面版使用同一 Windows 用户和 `CODEX_HOME`。 |
+
+**更新远程目录**
+
+1. 先点「刷新列表」。程序只读打开 Codex 的 `.codex-global-state.sqlite` 中的项目与归属设置。旧客户端没有该文件时读取 `.codex-global-state.json`。可用时通过已绑定的桌面工具 `list_projects`、`list_threads` 分页获取标题。普通刷新不会唤醒模型、邀请成员或改变客户端配置。
+2. 如果当前连接无法直接列出标题，可展开「Codex 远程目录」，点击「请 RoomAdmin 同步（消耗额度）」。这会把项目范围提交给当前 Codex 管理对话处理一次。目录数据会经过该会话。只允许列项目和未归档对话，服务按主机、项目和会话标识核对后保存。取消、权限收回或核对失败时保留上次目录。成员页可查看进度。
+3. 如果管理对话也没有桌面工具，点「复制同步说明」交给能访问这些主机的本机 Codex。部署智能体可直接把筛选后的 UTF-8 JSON 对象通过标准输入传给 `room.exe codex-directory import --json`，完成后刷新列表。输入的 `projects` 数组使用 `hostId, projectId, hostDisplayName`，`threads` 使用 `hostId, projectId, id, title, model, reasoningEffort`。只保留同主机同项目的 Remote Control 条目。按主机使用 `mode=history`、`archived=false`、`limit=50`，按 `nextCursor` 读完所有页再一起导入。不要把目录放入命令参数、仓库、发行包或聊天室。
+
+远程目录仅保存标识、主机显示名、标题、模型、强度和同步时间。Windows DPAPI 按当前用户加密，默认文件为 `%USERPROFILE%\.agentpet\room-manager\connections\codex-directory.dat`，多个获准访问远程项目的本机房间共用。目录不会保存摘要和聊天正文。目录记录本身不能成为邀请授权。实时查询会排除管理员、未保存、已归档、无法识别模型或不接受直接输入的会话。
 
 **接入远程 Codex**。部署时先和用户确认可接入的主机。本机需有 Windows OpenSSH，`%USERPROFILE%\.ssh\config` 中有明确的 `Host` 别名，主机密钥已核实，支持非交互登录。远程主机需能运行 `codex app-server proxy` 并连接已登录、正在运行的 Codex 后台服务。支持使用绝对路径的 Linux 项目。管理员自行发现这些主机上的项目和对话，无需逐个登记项目或填写 UUID。通过项目名和标题唯一匹配时直接提交，主机不可用时请核对提示。服务不新增主机、不更改 SSH 配置、不转发本机代理、不关闭主机密钥校验。
 
-只有打开已有对话列表或查找已有目标时才读取项目与对话元数据。邀请后，成员在原主机、原项目中接收指令、引用原文、分工、交接和任务摘要。房间不复制完整历史，不自动上传本机附件到远程主机。请另行共享需要的文件。收发沿用原会话权限，管理权限不包含代批沙箱请求或改变客户端安全设置。
+打开邀请列表、同步远程目录或查找已有目标时读取项目和对话元数据。邀请后，成员在原主机、原项目中接收指令、引用原文、分工、交接和任务摘要。房间不复制完整历史，不自动上传本机附件到远程主机。请另行共享需要的文件。收发沿用原会话权限，管理权限不包含代批沙箱请求或改变客户端安全设置。
 
 **接入其他 Antigravity 项目**。在「邀请已有智能体」切换到 Antigravity，选择登记的对话或粘贴会话链接或 ID，核对模型和强度，勾选「允许接入其他项目中的 Antigravity 对话」。需要能访问目标项目的 v1.11.0 或更新的托管监听器。监听器会核实对话的实际项目，并将绑定固定到该项目。原项目收发仍兼容 v1.7.1 及以上的监听器。需要升级时由用户点击「更新监听器」，会使用两位管理员的模型额度。
 
