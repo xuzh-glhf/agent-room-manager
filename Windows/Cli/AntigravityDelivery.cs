@@ -140,7 +140,7 @@ namespace AgentRoom
             return conversation;
         }
 
-        Map DeliverySignal(Room destination, CodexLink local, Map work, string target, string state, string answer = null)
+        Map DeliverySignal(Room destination, CodexLink local, Map work, string target, string state, string answer = null, string milestone = null)
         {
             var req = Message(answer == null ? "ag.delivery" : "ag.result");
             req["listener"] = instance;
@@ -156,6 +156,7 @@ namespace AgentRoom
                 req["offset"] = work.Number("offset");
             }
             if (answer != null) req["body"] = answer;
+            if (milestone != null) req["milestone"] = milestone;
             return Ipc.Call(destination, req);
         }
 
@@ -307,6 +308,8 @@ namespace AgentRoom
             int idleCount = 0, errors = 0;
             long since = Shared.Now;
             string final = null;
+            string marker = work.Text("board_marker");
+            var sent = new HashSet<string>();
             bool actual = false;
             while (true)
             {
@@ -335,6 +338,17 @@ namespace AgentRoom
                                 throw new DeliveryException("execution");
                             if (!step.ContainsKey("plannerResponse")) continue;
                             var answer = step.Child("plannerResponse");
+                            // Forward only a complete, explicitly marked public progress line.
+                            // Never forward the planning trace, tool names, arguments or output.
+                            if (marker.Length > 0 && sent.Count < 16 && MatchesModel(step.Child("metadata"), model))
+                            {
+                                string line = answer.Text("modifiedResponse");
+                                if (string.IsNullOrWhiteSpace(line)) line = answer.Text("response");
+                                line = line.Trim();
+                                if (line.Length <= 1400 && line.StartsWith(marker, StringComparison.Ordinal) &&
+                                    line.EndsWith("}") && !line.Contains("\n") && sent.Add(line))
+                                    DeliverySignal(destination, local, work, target, "read", null, line);
+                            }
                             if (answer.Rows("toolCalls").Any()) { final = null; continue; }
                             string body = AnswerText(answer);
                             if (body == "") continue;

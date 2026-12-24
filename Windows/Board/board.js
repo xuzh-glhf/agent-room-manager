@@ -546,7 +546,7 @@ function showRequest(id) {
 function renderActivity(snapshot) {
   const signals = (snapshot.activity || []).slice();
   for (const job of snapshot.requests || []) {
-    if (job.category === 'connector' && snapshot.admin?.ag_ready && !snapshot.admin.ag_upgrade) continue;
+    if (job.category === 'connector' && snapshot.admin?.ag_ready && snapshot.admin?.ag_progress) continue;
     if (job.category === 'invite' && snapshot.requests.some(later => later.id > job.id &&
         later.category === 'invite' && later.profile === job.profile && later.stage === 'joined')) continue;
     if (job.stage === 'failed' && ['invite', 'discussion', 'connector'].includes(job.category) &&
@@ -878,8 +878,9 @@ function messageNode(message) {
     files.append(...message.attachments.map(file => fileChip(file)));
     content.append(files);
   }
-  content.append(receipt);
+  content.append(el('div', 'message-workflow'), receipt);
   outer.append(avatar(message.agent), content);
+  roomWorkflow.messageLinks(outer, message.id);
   renderedMessages.set(outer, message);
   return outer;
 }
@@ -962,20 +963,6 @@ async function change(op, args, confirmation) {
     notify(error.message);
     await refresh(true);
   }
-}
-
-function renderDecisions(records) {
-  const nodes = records.map(record => {
-    const node = el('article', 'panel record');
-    const meta = el('div', 'meta');
-    meta.append(avatar(record.agent), member(record.agent), el('time', '', time(record.created_at)),
-      el('span', '', '#' + record.id));
-    if (record.edited_at) meta.append(el('span', '', 'RoomAdmin 更新于 ' + time(record.edited_at)));
-    node.append(meta, el('h3', '', record.title), RoomMarkdown.render(record.body));
-    return node;
-  });
-  if (!nodes.length) nodes.push(empty('decision', '还没有决策', '发布决策类消息或在此记录讨论结论。'));
-  $('decision-list').replaceChildren(...nodes);
 }
 
 function renderMembers(snapshot) {
@@ -1127,9 +1114,13 @@ function render(snapshot, force) {
     else refreshMessageIndicators();
   }
   renderSummary(snapshot);
-  if (!previous || renamed || force || JSON.stringify(previous.tasks) !== JSON.stringify(snapshot.tasks)) renderTasks(snapshot.tasks);
+  const taskChanged = !previous || renamed || force || JSON.stringify(previous.tasks) !== JSON.stringify(snapshot.tasks);
+  const decisionsChanged = !previous || renamed || force || JSON.stringify(previous.decisions) !== JSON.stringify(snapshot.decisions);
+  if (taskChanged) renderTasks(snapshot.tasks);
   if (!previous || renamed || force || JSON.stringify(previous.task_sync) !== JSON.stringify(snapshot.task_sync)) renderTaskSync(snapshot);
-  if (!previous || renamed || JSON.stringify(previous.decisions) !== JSON.stringify(snapshot.decisions)) renderDecisions(snapshot.decisions);
+  if (decisionsChanged) roomWorkflow.render(snapshot.decisions);
+  if (taskChanged || decisionsChanged) $('conversation').querySelectorAll('.message').forEach(node =>
+    roomWorkflow.messageLinks(node, Number(node.dataset.id)));
   renderMembers(snapshot);
   updateAdminOptions();
   if (!menu.hidden) showMentions(true);

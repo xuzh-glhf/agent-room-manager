@@ -26,7 +26,8 @@ namespace AgentRoom
   room.exe task add TITLE [--desc TEXT] --as NAME
   room.exe task claim ID --as NAME
   room.exe task update ID --state todo|doing|blocked|done --as NAME
-  room.exe decision add TITLE TEXT --as NAME
+  room.exe task progress ID --version VERSION --state doing|blocked --note TEXT --as NAME
+  room.exe decision add TITLE TEXT --as NAME    提交待确认的决策候选
   room.exe claim PATTERN --as NAME | claim release ID --as NAME
   room.exe task list | decision list | agent list | claim list
   room.exe config codex|antigravity|mcp [--as NAME]    显示接入配置，不启动服务
@@ -207,6 +208,9 @@ NAME 格式为 模型与版本-强度，例如 gpt-6.3-astra-ultra。
                             args.Require(3); request["title"] = args.Word(2); request["desc"] = args.Get("desc"); break;
                         case "decision.add":
                             args.Require(4); request["title"] = args.Word(2); request["body"] = args.Word(3); break;
+                        case "task.progress":
+                            args.Require(3); request["id"] = args.Id(2); request["version"] = args.Int("version");
+                            request["state"] = args.Get("state"); request["note"] = args.Get("note"); break;
                         case "claim.release":
                         case "task.claim":
                         case "task.update":
@@ -244,6 +248,10 @@ NAME 格式为 模型与版本-强度，例如 gpt-6.3-astra-ultra。
                 if (field == "messages")
                     foreach (var update in result.Rows("task_updates"))
                         lines.Add("任务更新（仅供参考） " + FormatItem(update));
+                if (field == "messages")
+                    foreach (var batch in result.Rows("decision_updates"))
+                        foreach (var record in batch.Rows("decisions"))
+                            lines.Add("消息 #" + batch.Text("message_id") + " 相关决策 " + FormatItem(record));
                 if (lines.Count == 0) return result.Flag("timed_out") ? "等待超时" : "暂无记录";
                 return string.Join(Environment.NewLine, lines);
             }
@@ -255,9 +263,14 @@ NAME 格式为 模型与版本-强度，例如 gpt-6.3-astra-ultra。
             if (row.ContainsKey("home")) return row.Text("name") + " · " + (row["status"] != null ? "运行中" : "已停止") + " · " + row["home"] + " " + row.Text("error");
             if (row.ContainsKey("cursor")) return row.Text("name") + " · 已读至 #" + row["cursor"];
             var values = new List<string> { "#" + row.Text("id") };
+            if (row.Number("version") > 0) values.Add("v" + row.Text("version"));
             if (row.Number("reply_to") > 0) values.Add("回复 #" + row.Text("reply_to"));
-            foreach (string key in new[] { "agent", "kind", "state", "title", "pattern", "owner", "description", "body" })
+            foreach (string key in new[] { "agent", "kind", "state", "status", "title", "pattern", "owner", "description", "body" })
                 if (row.Text(key).Length > 0) values.Add(row.Text(key));
+            var latest = row.Rows("progress").FirstOrDefault();
+            if (latest != null) values.Add("最新进度 " + latest.Text("note"));
+            else if (row.ContainsKey("progress") && row["progress"] is string) values.Add(row.Text("progress"));
+            if (row.Number("truncated") != 0) values.Add("正文节选");
             if (row.Text("released_at").Length > 0) values.Add("已释放");
             foreach (var file in row.Rows("attachments"))
                 values.Add("附件 " + file.Text("name") + " · " + file.Text("id"));
@@ -283,7 +296,7 @@ NAME 格式为 模型与版本-强度，例如 gpt-6.3-astra-ultra。
                     case "json": case "peek": case "mentions": case "thinking": case "no-start": case "default": case "team":
                         options[key] = true; break;
                     case "as": case "home": case "kind": case "timeout": case "since": case "limit":
-                    case "desc": case "state": case "dir": case "port": case "chat-src":
+                    case "desc": case "state": case "note": case "version": case "dir": case "port": case "chat-src":
                     case "project": case "codex": case "thread": case "ag-thread": case "ag-project":
                     case "ag-profile": case "ag-title": case "ag-existing": case "existing-profile": case "existing-title":
                     case "agentapi": case "admin": case "actions": case "confirm-id": case "reply-to":

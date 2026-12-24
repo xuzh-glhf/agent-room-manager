@@ -233,6 +233,10 @@ namespace AgentRoom
                         if (request.Number("id") <= 0) throw new ArgumentException("需要消息编号。");
                         result["messages"] = db.Query("SELECT * FROM messages WHERE id=?", request.Number("id"));
                         break;
+                    case "task.context":
+                        if (!browser) throw new ArgumentException("请从任务板预览派发内容。");
+                        result["decisions"] = PreviewDecisions(request);
+                        break;
                     case "decision.list": result["decisions"] = Decisions(); break;
                     case "task.list": result["tasks"] = Tasks(); break;
                     case "tail":
@@ -264,6 +268,12 @@ namespace AgentRoom
                             {
                                 if (!browser) throw new ArgumentException("派发或立即同步任务需要用户从看板发起。");
                                 BoardTask(op, request, result);
+                                revision++;
+                            }
+                            else if (op == "decision.review")
+                            {
+                                if (!browser) throw new ArgumentException("决策确认与归档仅限看板用户。");
+                                result["item"] = ReviewDecision(request);
                                 revision++;
                             }
                             else if (op == "read") Read(request, agent, result);
@@ -336,11 +346,6 @@ namespace AgentRoom
             foreach (var agent in agents) agent["activity"] = MemberState(agent.Text("name"));
             return agents;
         }
-        List<Map> Decisions()
-        {
-            return db.Query(@"SELECT d.*, (SELECT max(e.edited_at) FROM room_decision_edits e WHERE e.decision_id=d.id) AS edited_at
-                FROM decisions d ORDER BY id DESC LIMIT 200");
-        }
         List<Map> Claims() { return db.Query("SELECT * FROM claims WHERE released_at IS NULL ORDER BY id DESC"); }
 
         bool DirectedTo(Map message, string agent)
@@ -385,7 +390,11 @@ namespace AgentRoom
                 foreach (var message in messages) { message.Remove("reply_author"); message.Remove("roster"); }
             }
             else messages = db.Query("SELECT * FROM messages WHERE id > ? ORDER BY id LIMIT ?", since, limit);
-            if (messages.Count > 0) ManualTaskUpdates(agent, result, req.Flag("peek"));
+            if (messages.Count > 0)
+            {
+                ManualTaskUpdates(agent, result, req.Flag("peek"));
+                ManualDecisionUpdates(agent, messages, result);
+            }
             if (!req.Flag("peek") && messages.Count > 0)
             {
                 foreach (var message in messages)
@@ -447,10 +456,14 @@ namespace AgentRoom
                     if (parent > 0 && agent != "web" && kind != "status" &&
                         !Paths.Same(db.One("SELECT agent FROM messages WHERE id=?", parent).Text("agent"), agent))
                         MarkAnswered(parent, agent, message.Number("id"));
-                    if (kind == "decision") AddDecision(agent, "来自消息 #" + message["id"], body, now);
+                    if (kind == "decision") AddDecision(agent, "来自消息 #" + message["id"], body, now,
+                        message.Number("id"), parent > 0 ? parent : message.Number("id"));
                     return message;
                 case "decision.add":
-                    return AddDecision(agent, Required(req, "title", 160), Required(req, "body", 8000), now);
+                    return AddDecision(agent, Required(req, "title", 160), Required(req, "body", 8000), now,
+                        0, 0, 0, agent == "web" ? DecisionScope(req) : "related");
+                case "task.progress":
+                    return MemberProgress(req, agent);
                 case "task.add":
                     string description = req.Text("desc").Trim();
                     if (description.Length > 4000 || description.Contains('\0')) throw new ArgumentException("任务说明过长或含无效字符。");
@@ -468,6 +481,7 @@ namespace AgentRoom
                     if (op == "task.claim")
                     {
                         if (task.Text("state") == "done") throw new InvalidOperationException("该任务已完成。");
+                        if (owner == agent) return task;
                         if (owner.Length > 0 && owner != agent) throw new InvalidOperationException("已由 " + (owner == "web" ? "用户" : names.Display(owner)) + " 认领。");
                         db.Query("UPDATE tasks SET owner = ?, state = 'doing', updated_at = ? WHERE id = ?", agent, now, id);
                     }
@@ -475,7 +489,7 @@ namespace AgentRoom
                     {
                         string state = req.Text("state");
                         if (!States.Contains(state)) throw new ArgumentException("任务状态可选 todo、doing、blocked、done。");
-                        if (owner.Length > 0 && owner != agent && task.Text("creator") != agent &&
+                        if (owner.Length > 0 && owner != agent &&
                             agent != "web" && agent != CodexLink.Admin)
                             throw new InvalidOperationException("任务由 " + (owner == "web" ? "用户" : names.Display(owner)) + " 负责。");
                         if (state == task.Text("state")) return task;
@@ -487,6 +501,8 @@ namespace AgentRoom
                             throw new InvalidOperationException("这张卡还在执行，请先等待交付或取消本次派发。");
                         db.Query("UPDATE tasks SET state = ?, updated_at = ? WHERE id = ?", state, now, id);
                     }
+                    ProgressEntry(id, 0, agent, op == "task.claim" ? "doing" : req.Text("state"),
+                        op == "task.claim" ? "已认领" : req.Text("state") == "done" ? "标记完成" : "更新了任务状态");
                     return db.One("SELECT * FROM tasks WHERE id = ?", id);
                 case "claim":
                     string pattern = Required(req, "pattern", 512).Replace('\\', '/');
@@ -514,12 +530,6 @@ namespace AgentRoom
             if (path.IndexOfAny(new[] { '*', '?' }) >= 0) return false;
             string expr = Regex.Escape(pattern).Replace(@"\*\*", ".*").Replace(@"\*", "[^/]*").Replace(@"\?", "[^/]");
             return Regex.IsMatch(path, @"\A" + expr + @"\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
-        }
-
-        Map AddDecision(string agent, string title, string body, long now)
-        {
-            db.Query("INSERT INTO decisions(agent,title,body,created_at) VALUES(?,?,?,?)", agent, title, body, now);
-            return db.One("SELECT * FROM decisions WHERE id = ?", db.LastId);
         }
 
         public void Dispose()

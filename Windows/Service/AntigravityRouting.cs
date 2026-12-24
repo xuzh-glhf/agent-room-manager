@@ -146,7 +146,11 @@ namespace AgentRoom
                 {
                     Acknowledge(activeTurn, job);
                     if (complete) PublishResult(activeTurn, req.Text("body"), null);
-                    else ExtendTask(job);
+                    else
+                    {
+                        if (req.Text("milestone") != "") ObserveProgress(activeTurn, new[] { req.Text("milestone") });
+                        ExtendTask(job);
+                    }
                 }
                 return result;
             }

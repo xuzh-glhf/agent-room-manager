@@ -29,6 +29,7 @@ namespace AgentRoom
             if (Paths.Same(thread, pinned.thread) || Paths.Same(thread, pinned.ag_thread))
                 throw new InvalidOperationException("不能把管理会话当作普通成员。");
             var receipt = new DesktopReceipt(target, prompt);
+            if (!invitation) receipt.ProgressMarker = session.BoardMarker;
             Action<string,string> progress = (detail, localState) => {
                 lock (sync)
                 {
@@ -40,6 +41,7 @@ namespace AgentRoom
                     if (!invitation && receipt.Read)
                     {
                         Acknowledge(session, row);
+                        if (receipt.Milestones.Count != 0) ObserveProgress(session, receipt.Milestones);
                         ExtendTask(row);
                     }
                     if (state == "approval") detail = "等待 Codex 授权，请在桌面版查看待审核操作。";

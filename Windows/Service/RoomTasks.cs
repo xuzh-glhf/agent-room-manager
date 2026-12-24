@@ -12,6 +12,8 @@ namespace AgentRoom
             // independent of the wall clock (two writes can share a millisecond).
             db.Query(@"CREATE TABLE IF NOT EXISTS room_task_meta (
                 task_id INTEGER PRIMARY KEY,version INTEGER NOT NULL DEFAULT 1,origin_id INTEGER)");
+            if (!db.Query("PRAGMA table_info(room_task_meta)").Any(c => c.Text("name") == "decision_mode"))
+                db.Query("ALTER TABLE room_task_meta ADD COLUMN decision_mode TEXT NOT NULL DEFAULT 'auto'");
             db.Query(@"INSERT OR IGNORE INTO room_task_meta(task_id) SELECT id FROM tasks");
             db.Query(@"CREATE TRIGGER IF NOT EXISTS room_task_created AFTER INSERT ON tasks
                 BEGIN INSERT INTO room_task_meta(task_id) VALUES(NEW.id); END");
@@ -26,7 +28,7 @@ namespace AgentRoom
                 version INTEGER NOT NULL,seen_at INTEGER NOT NULL,PRIMARY KEY(reader,channel,task_id))");
         }
 
-        const string TaskColumns = @"SELECT t.*,v.version,v.origin_id,d.source AS message_id,d.result AS result_id,
+        const string TaskColumns = @"SELECT t.*,v.version,v.origin_id,v.decision_mode,d.source AS message_id,d.result AS result_id,
             d.job_id AS dispatch_id,j.stage AS dispatch_stage,CASE WHEN j.ended=0 THEN 1 ELSE 0 END AS dispatch_active,
             CASE WHEN d.result IS NULL AND j.stage IN ('failed','cancelled') THEN j.detail END AS dispatch_error
             FROM tasks t JOIN room_task_meta v ON v.task_id=t.id
@@ -36,6 +38,7 @@ namespace AgentRoom
         {
             var cards = db.Query(TaskColumns + "ORDER BY (t.state='done'),t.updated_at DESC,t.id DESC LIMIT 200");
             if (cards.Count == 0) return cards;
+            TaskDetails(cards);
             var attempts = db.Query(@"SELECT h.task_id,h.source AS message_id,h.result AS result_id,h.reader,j.stage
                 FROM room_task_history h LEFT JOIN room_jobs j ON j.id=h.job_id
                 WHERE h.task_id IN (SELECT id FROM tasks ORDER BY (state='done'),updated_at DESC,id DESC LIMIT 200)
@@ -76,6 +79,7 @@ namespace AgentRoom
             else id = request.Number("id");
             var card = db.One(TaskColumns + "WHERE t.id=?", id);
             if (card == null) throw new ArgumentException("没有找到这张任务卡。");
+            LinkDecisions(request, id);
             if (create && request.Text("assignee") == "")
             {
                 result["item"] = card;
@@ -95,9 +99,7 @@ namespace AgentRoom
             {
                 // Retire only a terminal attempt. Its original instruction,
                 // failure state and answer remain available from this card.
-                db.Query(@"INSERT INTO room_task_history(task_id,job_id,source,reader,result)
-                    SELECT task_id,job_id,source,reader,result FROM room_dispatches WHERE task_id=?", id);
-                db.Query("DELETE FROM room_dispatches WHERE task_id=?", id);
+                RetireDispatch(id);
                 if (reference == 0)
                 {
                     reference = card.Number("message_id");
@@ -136,12 +138,5 @@ namespace AgentRoom
             return id;
         }
 
-        void RecordTaskResult(Discussion session, int message)
-        {
-            if (session.TaskId <= 0) return;
-            db.Query(@"UPDATE room_dispatches SET result=? WHERE task_id=? AND job_id=? AND reader=?",
-                message, session.TaskId, session.Id, session.Speaker["reader"]);
-            db.Query("UPDATE tasks SET updated_at=? WHERE id=?", Shared.Now, session.TaskId);
-        }
     }
 }

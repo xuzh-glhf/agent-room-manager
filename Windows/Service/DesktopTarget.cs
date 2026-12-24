@@ -82,6 +82,8 @@ namespace AgentRoom
         public bool Read { get; private set; }
         public string Activity { get; private set; }
         public string Answer { get; private set; }
+        public string ProgressMarker;
+        public readonly HashSet<string> Milestones = new HashSet<string>();
         public bool Sent { get; private set; }
         string matchedTurn, sentTurn;
         readonly Dictionary<string,Page> pages = new Dictionary<string,Page>();
@@ -90,6 +92,7 @@ namespace AgentRoom
         {
             public readonly HashSet<string> Users = new HashSet<string>();
             public readonly HashSet<string> Handoffs = new HashSet<string>();
+            public readonly HashSet<string> Milestones = new HashSet<string>();
             public bool Own, Complete;
             public string Answer, Next;
         }
@@ -185,6 +188,13 @@ namespace AgentRoom
                         page.Users.Add(item.Text("id"));
                         if (OwnText(text)) page.Own = true;
                     }
+                    if (ProgressMarker != null && page.Milestones.Count < 16 && item.Text("type") == "agentMessage" &&
+                        item.Text("phase") == "commentary" && !item.Flag("textTruncated"))
+                    {
+                        string line = item.Text("text").Trim();
+                        if (line.Length <= 1400 && !line.Contains("\n") && line.StartsWith(ProgressMarker, StringComparison.Ordinal))
+                            page.Milestones.Add(line);
+                    }
                     if (item.Text("type") == "agentMessage" && item.Text("phase") == "final_answer" &&
                         !item.Flag("textTruncated") && item.Text("text").Trim() != "") page.Answer = item.Text("text").Trim();
                 }
@@ -202,6 +212,9 @@ namespace AgentRoom
                 Read = true;
                 Activity = Status(thread);
                 if (page.Next != "") continue;
+                // Wait for a complete, matched page chain with no foreign input.
+                foreach (string line in page.Milestones)
+                    if (Milestones.Count < 16) Milestones.Add(line);
                 if (turn.Text("status") == "failed" || (turn.Text("status") == "interrupted" && turn.Text("completedAt") != ""))
                     throw new InvalidOperationException("本次远程回合已中断或失败。未重复发送。");
                 if (page.Complete && page.Answer != null) Answer = page.Answer;

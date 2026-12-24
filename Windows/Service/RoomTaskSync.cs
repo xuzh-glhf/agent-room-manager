@@ -22,7 +22,9 @@ namespace AgentRoom
         }
 
         const string TaskSummary = @"SELECT t.id,t.title,t.owner,t.state,v.version,
-            d.source AS message_id,d.result AS result_id FROM tasks t JOIN room_task_meta v ON v.task_id=t.id
+            d.source AS message_id,d.result AS result_id,
+            (SELECT substr(p.note,1,160) FROM room_task_progress p WHERE p.task_id=t.id
+                ORDER BY p.id DESC LIMIT 1) AS progress FROM tasks t JOIN room_task_meta v ON v.task_id=t.id
             LEFT JOIN room_dispatches d ON d.task_id=t.id ";
 
         List<Map> TaskSummaries(List<Map> rows)

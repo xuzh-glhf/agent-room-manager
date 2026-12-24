@@ -49,7 +49,7 @@ nav button {
 }
 nav button:hover { background: transparent; color: var(--brand) }
 nav button[aria-current] { border-bottom-color: var(--brand); color: var(--brand) }
-#task-count:not(:empty) { background: var(--tint); font-size: 12px; color: var(--brand); padding: 0 6px; border-radius: 6px }
+#task-count:not(:empty), #decision-count:not(:empty) { background: var(--tint); font-size: 12px; color: var(--brand); padding: 0 6px; border-radius: 6px }
 #offline { padding: 9px 16px; text-align: center; background: #fff1db; color: #8d5412; font-size: 13px }
 main { padding-block: 24px; }
 .page { min-width: 0 }
@@ -294,6 +294,42 @@ aside { display: grid; gap: 16px }
 #decision-list { display: grid; grid-template-columns: minmax(0,1fr); gap: 13px }
 .record { padding: 20px 24px }
 .record > h3 { font-size: 17px }
+.record:focus { outline: 2px solid var(--brand); outline-offset: 2px }
+.workflow-help { font-size: 13px; color: var(--muted); margin-block: 12px }
+#decision-filters, .workflow-links, .message-workflow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center }
+#decision-filters { margin-bottom: 18px }
+.decision-filter { font-size: 13px; border-radius: 20px; background: transparent; padding: 6px 13px; color: var(--muted) }
+.decision-filter[aria-pressed="true"], .review-button { color: var(--brand); background: var(--tint); border-color: transparent; font-weight: 600 }
+.workflow-tag { color: #895514; background: #fff3d9; border-radius: 6px; padding: 4px 9px; font-weight: 600 }
+.workflow-tag.confirmed, .position.support { background: #e8f6f0; color: #116347 }
+.workflow-tag.consensus { background: var(--tint); color: var(--brand) }
+.workflow-tag.archived { background: #f2f3f8; color: var(--muted) }
+.workflow-links { font-size: 12px; line-height: 1.5; color: var(--muted); margin-top: 9px; overflow-wrap: anywhere }
+.workflow-links .link { font-size: inherit }
+.position { font-size: 12px; padding-inline: 9px; border-radius: 6px }
+.position.oppose { background: #fff1e8; color: #914329 }
+.review-actions { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 14px }
+.review-button { font-size: 13px; padding: 6px 12px }
+.workflow-log, .progress-line, #decision-context { margin-top: 11px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere }
+.workflow-log summary, #decision-context summary { cursor: pointer; font-weight: 550; line-height: 1.6; color: var(--brand) }
+.progress-line { padding: 7px 10px; border-left: 3px solid #a7aae9; border-radius: 3px 8px 8px 3px; background: #f6f7fc }
+.progress-line.blocked { border-color: #efae56; background: #fff8ee }
+.progress-line.done, .progress-line.submitted { border-color: #4dac90; background: #f1f9f6 }
+.progress-line .workflow-links { margin: 0; gap: 4px 8px; font-size: 11.5px }
+.progress-line .link { padding: 0 }
+.progress-line p, .decision-line p { margin-top: 3px; white-space: pre-wrap; color: var(--ink); line-height: 1.6 }
+.decision-line { padding: 5px 0 }
+.decision-line .link { display: block; text-align: left; overflow-wrap: anywhere; padding-left: 0 }
+.decision-line small, #decision-preview small { display: block; font-size: 11.5px; line-height: 1.5 }
+.message-workflow:not(:empty) { margin-top: 7px }
+.message-workflow .link { padding: 3px 9px; background: var(--tint); border-radius: 7px; font-size: 12px; font-weight: 550 }
+#decision-context { background: #f6f7fc; border-radius: 10px; padding: 11px 14px }
+#decision-context h3 { color: var(--ink); font-size: 13px; margin: 0 0 7px }
+#choose-decisions { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 8px }
+#decision-choices { max-height: 180px; overflow-y: auto }
+#decision-choices .check-row { color: var(--ink); font-weight: 400; padding: 7px 0 }
+#decision-context .decision-line summary { color: var(--ink); font-weight: 500 }
+#editor { width: min(540px, 92vw) }
 #agents { display: grid; grid-template-columns: minmax(0,1.3fr) minmax(0,1fr); gap: 18px; align-items: start }
 .member-column { display: grid; gap: 18px; min-width: 0; grid-template-columns: minmax(0,1fr) }
 #agents .panel { padding: 19px 22px }

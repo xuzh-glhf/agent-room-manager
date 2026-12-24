@@ -25,10 +25,13 @@ function taskNode(task) {
     if (task.result_id) {
       links.append(action('查看结果 #' + task.result_id, () => jump(task.result_id)));
       if (task.state === 'doing') links.append(el('span', 'badge', '待验收'));
-    } else if (task.dispatch_active) links.append(el('span', 'badge', task.dispatch_stage === 'talk_queued' ? '排队中' : '等待交付'));
+    } else if (task.dispatch_active) links.append(el('span', 'badge', task.dispatch_stage === 'talk_queued' ? '排队中' :
+      task.activity === 'approval' ? '待审核' : task.activity === 'input' ? '等你输入' :
+      task.dispatch_stage === 'talk_read' ? '处理中' : '等待接收'));
   }
   if (task.message_id || task.origin_id) card.append(links);
   if (task.dispatch_error) card.append(el('p', 'dispatch-error', task.dispatch_error));
+  roomWorkflow.taskDetails(card, task);
   if (task.history?.length) {
     const past = el('details', 'task-history');
     past.append(el('summary', '', '历史派发 · ' + task.history.length));
@@ -110,11 +113,13 @@ function edit(type, card = null, origin = null) {
   const rows = state.snapshot?.task_sync || [];
   state.editing = { type, card, origin, rows };
   $('edit-form').reset();
-  $('edit-title').textContent = card ? '派发任务 #' + card.id : origin ? '将消息转为任务' : task ? '新建任务' : '记录决策';
+  const dispatch = task && !!card;
+  $('edit-title').textContent = !task ? (card ? '核对决策 #' + card.id : '记录决策') :
+    dispatch ? '派发任务 #' + card.id : origin ? '将消息转为任务' : '新建任务';
   $('edit-label').textContent = task ? '任务说明（可选）' : '决策正文';
   $('description').required = !task;
   $('description').maxLength = task ? 4000 : 8000;
-  $('title').readOnly = $('description').readOnly = !!card;
+  $('title').readOnly = $('description').readOnly = dispatch;
   $('title').value = card?.title || '';
   $('description').value = card?.description || '';
   if (origin?.agent === 'web') $('title').value = Array.from((origin.body || '').trim().split('\n')[0]).slice(0, 90).join('');
@@ -122,26 +127,27 @@ function edit(type, card = null, origin = null) {
   $('task-origin').textContent = origin ? '将引用消息 #' + origin.id + ' 的原文。请在下面写明你要派发的任务。' :
     card?.origin_id ? '原始引用 · 消息 #' + card.origin_id : '';
   $('task-fields').hidden = !task;
-  $('instruction-label').hidden = !card;
+  $('instruction-label').hidden = !dispatch;
   $('dispatch-instruction').value = '';
   const recipient = $('task-recipient');
   recipient.replaceChildren(new Option(card ? '选择一位执行者' : '暂不派发，只保存任务卡', ''),
     ...rows.map(row => new Option(activityName(row.name) + (row.busy ? ' · 排队处理' : ''), row.name)));
-  recipient.required = !!card;
+  recipient.required = dispatch;
   if (card && rows.some(row => row.name === card.owner)) recipient.value = card.owner;
   recipient.onchange = () => {
     const selected = recipient.value;
-    $('edit-submit').textContent = card ? '确认派发' : selected && task ? '保存并派发' : '保存';
-    $('edit-submit').disabled = !!card && !selected;
+    $('edit-submit').textContent = !task ? '确认决策' : dispatch ? '确认派发' : selected ? '保存并派发' : '保存';
+    $('edit-submit').disabled = dispatch && !selected;
     $('task-notice').textContent = !rows.length ? '暂无已绑定成员，可先在成员页邀请。' : selected ?
       ((card?.owner && card.owner !== selected ? '负责人将从 ' + activityName(card.owner) + ' 改为 ' + activityName(selected) + '。' : '') +
         '会将本卡内容和原始引用发送给执行者，使用模型额度。结果会回到这张卡，等待你验收。') :
       card ? '指定一位执行者。之前的派发和结果会保留。' : '保存后可随时派发。普通的进度同步不会启动任务。';
   };
   recipient.onchange();
+  roomWorkflow.configure(task, card);
   $('form-error').textContent = '';
   $('editor').showModal();
-  (card ? recipient : $('title')).focus();
+  (dispatch ? recipient : $('title')).focus();
 }
 
 function setupTasks() {
@@ -161,9 +167,14 @@ function setupTasks() {
       if (type === 'task') {
         const data = card ? { id: card.id, version: card.version, instruction: $('dispatch-instruction').value.trim() } :
           { title, desc: body, origin_id: origin?.id };
+        Object.assign(data, roomWorkflow.selection());
         if (actor) Object.assign(data, { assignee: actor.name, contact: actor.contact });
         await api(card ? 'task.dispatch' : 'task.add', data);
-      } else await api('decision.add', { title, body });
+      } else {
+        const record = { title, body, scope: $('decision-room').checked ? 'room' : 'related' };
+        if (card) Object.assign(record, { id: card.id, version: card.version, status: 'confirmed' });
+        await api(card ? 'decision.review' : 'decision.add', record);
+      }
       $('editor').close();
       notify(actor ? '已派发给 ' + activityName(actor.name) : type === 'task' ? '已保存到任务板' : '已记录决策');
       await refresh(true);
@@ -192,7 +203,7 @@ function setupTasks() {
       const info = el('span');
       info.append(el('strong', '', activityName(row.name) + (row.busy ? ' · 正在处理消息' : '')));
       for (const task of row.updates) info.append(el('small', '', '#' + task.id + ' ' + task.title + ' · ' +
-        (task.owner ? activityName(task.owner) : '未指派') + ' · ' + task.status + (task.result_id ? ' · 结果 #' + task.result_id : '')));
+        (task.owner ? activityName(task.owner) : '未指派') + ' · ' + task.status + (task.progress ? ' · ' + task.progress : '') + (task.result_id ? ' · 结果 #' + task.result_id : '')));
       label.append(check, info);
       list.append(label);
       choices.push({ check, row });

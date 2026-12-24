@@ -20,7 +20,11 @@ namespace AgentRoom
             public bool Alignment { get { return Mode == "align_share" || Mode == "align_join"; } }
             public bool Synchronizing { get { return Mode == "task_sync"; } }
             public bool Direct { get { return Mode == "direct" || Alignment || Synchronizing; } }
-            public List<Map> TaskUpdates;
+            public List<Map> TaskUpdates, DecisionUpdates, Candidates;
+            public string BoardMarker;
+            public int TaskVersion;
+            public Map FollowUp;
+            public readonly HashSet<string> Milestones = new HashSet<string>();
             public AlignmentBrief Brief;
             public int Round { get { return Direct ? 0 : 1 + Index / Members.Count; } }
             public int Position { get { return Index % Members.Count; } }

@@ -32,6 +32,13 @@ namespace AgentRoom
             get { return online && listenerRelease != null && listenerRelease >= new Version(1, 11, 0); }
         }
 
+        // Final annotations still travel as part of the ordinary native
+        // reply on older clients. Only live milestone forwarding is new.
+        bool ProgressListener
+        {
+            get { return online && listenerRelease != null && listenerRelease >= new Version(1, 14, 0); }
+        }
+
         void ResetAdminHealth()
         {
             online = supportsAuto = listenerReady = codexOnline = false;
@@ -170,7 +177,7 @@ namespace AgentRoom
         // instance are required. Either may arrive first.
         void ConfirmListenerUpgrade()
         {
-            if (!online || !listenerReady || !ProjectListener) return;
+            if (!online || !listenerReady || !ProgressListener) return;
             var job = db.One("SELECT * FROM room_jobs WHERE category='connector' AND stage='ag_starting' AND ended=0");
             if (job == null) return;
             if (supportsAuto) Finish(job, "done", "Antigravity 监听器 v" + listenerVersion + " 已接管，支持 Auto。");

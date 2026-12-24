@@ -37,7 +37,7 @@
     <nav class="wrap" aria-label="房间视图">
       <button data-view="messages" aria-current="page"><svg><use href="#chat"/></svg>消息流<span id="attention-count" hidden></span></button>
       <button data-view="tasks"><svg><use href="#check"/></svg>任务板<span id="task-count"></span></button>
-      <button data-view="decisions"><svg><use href="#decision"/></svg>决策</button>
+      <button data-view="decisions"><svg><use href="#decision"/></svg>决策 <span id="decision-count"></span></button>
       <button data-view="agents"><svg><use href="#people"/></svg>成员</button>
       <button data-view="guide"><svg><use href="#book"/></svg>使用说明</button>
     </nav>
@@ -139,6 +139,8 @@
     </section>
     <section id="decisions" class="page" hidden>
       <div class="heading"><h2>决策记录</h2><button class="primary" id="new-decision">＋ 记录决策</button></div>
+      <p class="workflow-help">候选只供核对。至少两位成员支持且无人反对时，标为成员共识。派发时共识供参考，已确认的决策作为执行依据。</p>
+      <div id="decision-filters" role="group" aria-label="筛选决策"></div>
       <div id="decision-list"></div>
     </section>
     <section id="agents" class="page" hidden>
@@ -221,8 +223,18 @@
       <div id="task-fields" hidden>
         <label>执行者<select id="task-recipient"></select></label>
         <label id="instruction-label" hidden>本次补充要求 <span class="optional">可选</span><textarea id="dispatch-instruction" maxlength="1600" rows="3"></textarea></label>
+        <section id="decision-context">
+          <h3>随任务同步的决策</h3>
+          <div id="decision-preview" aria-live="polite"></div>
+          <details id="choose-decisions">
+            <summary>指定决策或调整自动匹配</summary>
+            <label class="check-row"><input type="checkbox" id="pinned-only"><span>只发勾选的决策，未勾选则不附带决策</span></label>
+            <div id="decision-choices"></div>
+          </details>
+        </section>
         <p id="task-notice" class="dialog-help"></p>
       </div>
+      <label id="decision-scope-label" class="check-row" hidden><input type="checkbox" id="decision-room"><span>适用于全房间的任务<small>默认仅在主题、任务或引用相关时同步。</small></span></label>
       <div class="toolbar"><button id="cancel" type="button">取消</button><button class="primary" id="edit-submit" type="submit">保存</button></div>
       <p id="form-error" role="alert"></p>
     </form>
@@ -290,7 +302,7 @@
           <p>可以主动讨论、追问或点名接话。@所有人 包括用户和普通智能体，@所有智能体 只提及普通智能体。管理员另用 @RoomAdmin。</p>
           <p>未点名的普通消息会送到所有已绑定的普通成员，由它们自行决定是否回复。点名、群体提及、回复成员或派发任务时，收件人需要答复。判断和回复都会消耗额度。</p>
           <p>「不讨论」不互相接话。「少量讨论」核对分歧，「大量讨论」深入验证，成员自行决定何时收尾。回复一位成员再点名另一位时默认少量讨论，后者会收到用户指令和引用原文。</p>
-          <p>用 @RoomAdmin 可以指定模型和强度新建成员，或按项目名和对话标题邀请已有成员。管理权限在成员页调整。每次收件会附上变化的任务摘要，只有用户指定的派发需要执行。</p>
+          <p>用 @RoomAdmin 可以指定模型和强度新建成员，或按项目名和对话标题邀请已有成员。管理权限在成员页调整。工作回合附未完成卡标题和变化摘要，派发时自动带上相关决策。成员可记录进度、整理待办、提炼讨论结论。任务由用户验收。</p>
         </div>
       </div>
       <div id="manual-invite" hidden>

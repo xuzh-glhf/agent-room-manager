@@ -25,7 +25,7 @@ function renderAdministration(snapshot) {
     if (admin.delegate) {
       adminRow('Antigravity', admin.ag_profile, admin.ag_title, admin.ag_online);
     }
-    if (admin.delegate && admin.ag_online && (admin.ag_upgrade || admin.ag_projects === false)) {
+    if (admin.delegate && admin.ag_online && (admin.ag_upgrade || admin.ag_projects === false || admin.ag_progress === false)) {
       const upgrade = action('更新监听器', async () => {
         if (upgrade.disabled) return;
         upgrade.disabled = true;
@@ -37,7 +37,8 @@ function renderAdministration(snapshot) {
       });
       upgrade.disabled = snapshot.requests.some(j => j.category === 'connector' && !j.ended);
       if (upgrade.disabled) upgrade.textContent = '正在更新监听器…';
-      team.append(upgrade, el('small', 'admin-help', (admin.ag_upgrade ? '' : '接入其他 Antigravity 项目需新版。') +
+      team.append(upgrade, el('small', 'admin-help', (admin.ag_upgrade ? '' :
+        admin.ag_projects === false ? '接入其他 Antigravity 项目需新版。' : '新版可在任务执行中回传里程碑。') +
         '将调用两位管理员并使用模型额度。'));
     }
     if (admin.delegate && (!admin.ag_online || !admin.ag_auto) && admin.reconnect) {
