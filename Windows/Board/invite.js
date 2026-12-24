@@ -55,7 +55,9 @@ function renderAdministration(snapshot) {
       talk_queued: '排队中', talk_ready: '待连接', talk_wait: '待接收', talk_read: '已读', ag_starting: '等待接管', reconciling: '核对回执' };
     const subject = job.category === 'test' ? '双端联通测试' :
       job.category === 'connector' ? '更新 Antigravity 监听器' :
-      job.category === 'discussion' ? ({ direct: '直接回复', light: '少量讨论', deep: '大量讨论' }[job.mode] || '自动讨论') + ' · 消息 #' + job.source :
+      job.category === 'alignment' ? 'RoomAdmin 状态对齐 · 问候 #' + job.source :
+      job.category === 'discussion' ? ({ direct: '处理消息', light: '少量讨论', deep: '大量讨论',
+        align_share: '补充进度并确认分工', align_join: '接收交接并确认分工' }[job.mode] || '自动讨论') + ' · 消息 #' + job.source :
       job.category === 'members' ? '成员管理 · 消息 #' + job.source :
       job.category === 'mention' ? '提及 RoomAdmin · 消息 #' + job.source :
       (job.mode === 'new' ? '新建智能体' : job.mode === 'resume' ? '恢复空会话邀请' : '邀请已有智能体');
@@ -82,13 +84,13 @@ function renderAdministration(snapshot) {
     const foot = el('div', 'job-foot');
     foot.append(el('time', '', '#' + job.id + ' · ' + time(job.updated_at)));
     if (job.can_verify) {
-      const verify = action('核对回执', async () => {
+      const verify = action('核对回执并继续入房', async () => {
         verify.disabled = true;
-        try { await api('invite.verify', { id: job.id }); await refresh(true); }
+        try { await api('invite.verify', { id: job.id, align: true }); await refresh(true); }
         catch (error) { notify(error.message); }
         finally { verify.disabled = false; }
       });
-      verify.title = '只核对原邀请和模型，不重新发送';
+      verify.title = '不重发邀请。核对到入房问候后，会继续发起交接并使用模型额度。';
       foot.append(verify);
     }
     if (!job.ended) {
@@ -170,7 +172,7 @@ function setupInvitations() {
     let tip = catalog.manual ?
       '未绑定 RoomAdmin。请选择与目标一致的模型和强度，再将邀请提示发到' + (existing ? '已有对话。' : '新对话。') :
       '提交后由 Codex RoomAdmin 判断' + (ag ? '，通过 MCP 转交 Antigravity。' : '。') +
-        '处理会消耗模型额度，目标确认后加入。';
+        '入房后，RoomAdmin 和每位已绑定成员会各进行一次交接，消耗模型额度。';
     if (chosen) tip = '沿用此对话的模型和强度。' + tip;
     else if (ag && existing && !catalog.manual) tip = '请按目标对话当前的实际模型和强度填写。' + tip;
     if (!review.disabled && review.value === 'auto') {

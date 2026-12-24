@@ -110,9 +110,10 @@ namespace AgentRoom
                     if (complete)
                     {
                         bool joined = false;
-                        try { joined = AcceptedInvitation(req.Text("body")); }
+                        Introduction intro;
+                        try { joined = AcceptedInvitation(req.Text("body"), out intro); }
                         catch (InvalidOperationException) { Finish(job, "failed", "目标会话未返回可核对的加入确认。"); return result; }
-                        if (joined) AcceptMember(job, Client.Token(room, names.Login(job.Text("profile"))), job.Text("target"));
+                        if (joined) AcceptMember(job, Client.Token(room, names.Login(job.Text("profile"))), job.Text("target"), intro);
                         else Finish(job, "declined", "目标会话拒绝加入。");
                         ClearCatalog();
                     }
@@ -152,7 +153,7 @@ namespace AgentRoom
                         !Paths.Same(job.Text("target"), sender)) ||
                     req.Text("agent") != job.Text("profile"))
                     throw new InvalidOperationException("请用受邀对话核对实际模型和强度。");
-                AcceptMember(job, Required(req, "token", 128), sender);
+                AcceptMember(job, Required(req, "token", 128), sender, Introduction.Read(req));
                 return result;
             }
             if (job.Text("stage") != "ag_read") throw new InvalidOperationException("回执类型不匹配。");

@@ -55,9 +55,9 @@ namespace AgentRoom
                     // notice (e.g. a delivery error) is not a participant's answer.
                     db.Query(@"INSERT OR IGNORE INTO room_receipts(message_id,reader,read_at)
                         SELECT m.reply_to,m.agent,min(m.created_at) FROM messages m JOIN messages p ON m.reply_to=p.id
-                        WHERE m.agent<>'web' AND m.agent<>p.agent AND m.kind<>'status' GROUP BY m.reply_to,m.agent");
+                        WHERE m.agent<>'web' AND m.agent<>p.agent AND m.kind NOT IN ('status','greeting') GROUP BY m.reply_to,m.agent");
                     db.Query(@"UPDATE room_receipts SET response_id=(SELECT m.id FROM messages m
-                        WHERE m.reply_to=room_receipts.message_id AND m.agent=room_receipts.reader AND m.kind<>'status'
+                        WHERE m.reply_to=room_receipts.message_id AND m.agent=room_receipts.reader AND m.kind NOT IN ('status','greeting')
                         ORDER BY m.id LIMIT 1)");
                     db.Query(@"UPDATE room_receipts SET answered_at=(SELECT m.created_at FROM messages m
                         WHERE m.id=room_receipts.response_id) WHERE response_id IS NOT NULL");
@@ -122,12 +122,20 @@ namespace AgentRoom
         {
             var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             string author = row.Text("agent");
-            if (author == CodexLink.Admin || author == "AntigravityRoomAdmin") return targets;
+            if (row.Text("kind") == "greeting")
+            {
+                // Mentioning everyone does not imply that every agent has read
+                // this greeting or owes its author a separate answer.
+                foreach (string reader in read)
+                    if (!Paths.Same(reader, names.Display(author))) targets.Add(reader);
+                return targets;
+            }
             if (row.Text("roster").Length > 0)
             {
                 foreach (string login in row.Text("roster").Split(',')) targets.Add(names.Display(login));
                 return targets;
             }
+            if (author == CodexLink.Admin || author == "AntigravityRoomAdmin") return targets;
             var mentions = MemberId.Mention.Matches(row.Text("body")).Cast<Match>()
                 .Select(m => m.Groups[1].Value).ToList();
             if (author == "web" && mentions.Any(m => Paths.Same(m, CodexLink.Admin)))
@@ -181,7 +189,7 @@ namespace AgentRoom
                 var jobs = db.Query(@"SELECT source,category,mode,profile,stage,detail,note FROM room_jobs
                     WHERE category IN ('discussion','mention','members') AND source IN " + parameters + " ORDER BY id", values)
                     .ToLookup(r => r.Number("source"));
-                foreach (var row in db.Query(@"SELECT m.id,m.agent,m.body,p.agent AS reply_author,
+                foreach (var row in db.Query(@"SELECT m.id,m.agent,m.kind,m.body,p.agent AS reply_author,
                     (SELECT group_concat(note, ',') FROM room_jobs j WHERE j.source=m.id AND j.category='discussion') AS roster,
                     EXISTS(SELECT 1 FROM room_jobs j WHERE j.source=m.id AND j.category='mention'
                         AND j.ended=0 AND j.stage IN ('forwarded','ag_wait','ag_read')) AS delegated
@@ -200,7 +208,7 @@ namespace AgentRoom
                     var targets = ReceiptTargets(row, read);
                     if (targets != null)
                     {
-                        if (row.Text("agent") != "web" && row.Text("agent") != CodexLink.Admin &&
+                        if (row.Text("kind") != "greeting" && row.Text("agent") != "web" && row.Text("agent") != CodexLink.Admin &&
                             row.Text("agent") != "AntigravityRoomAdmin")
                             foreach (var receipt in rows.Values)
                                 if (receipt.Number("response_id") > 0) targets.Add(receipt.Text("reader"));
@@ -225,6 +233,9 @@ namespace AgentRoom
                             if (job.Text("mode") == "discussion" && !Paths.Same(item.Text("reader"), job.Text("profile")) &&
                                 stage != "failed" && stage != "cancelled" && stage != "talk_queued") continue;
                             item["stage"] = stage;
+                            if (talk && job.Text("mode") == "direct" && stage == "done" &&
+                                item.Text("answered_at") != "" && item.Number("response_id") == 0)
+                                item["skipped"] = true;
                             if (stage == "failed" || stage == "cancelled" || stage == "talk_queued" ||
                                 stage == "talk_wait" || stage == "talk_ready" || stage == "review_dispatch")
                                 item["detail"] = Short(job.Text("detail"), 220);

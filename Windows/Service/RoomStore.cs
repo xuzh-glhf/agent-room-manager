@@ -171,7 +171,7 @@ namespace AgentRoom
                         break;
                     case "invite.verify":
                         ExpireRequests();
-                        result["request"] = VerifyInvitation(request.Number("id"));
+                        result["request"] = VerifyInvitation(request.Number("id"), browser && request.Flag("align"));
                         break;
                     case "admin.reload":
                     case "admin.resume":
@@ -291,9 +291,15 @@ namespace AgentRoom
         }
         List<Map> Agents()
         {
-            var agents = db.Query(@"SELECT name,created_at,last_seen,cursor,
-                (SELECT max(message_id) FROM room_receipts r WHERE r.reader=a.name) AS last_read
-                FROM agents a WHERE a.removed_at IS NULL ORDER BY last_seen DESC LIMIT 200");
+            var agents = db.Query(@"SELECT a.name,a.created_at,a.last_seen,a.cursor,
+                (SELECT max(message_id) FROM room_receipts r WHERE r.reader=a.name) AS last_read,
+                i.message_id AS introduction_id,i.context AS initial_context,i.responsibility,
+                f.focus AS confirmed_focus,f.message_id AS confirmation_id,
+                CASE WHEN j.note<>'' THEN 1 ELSE 0 END AS assigned
+                FROM agents a LEFT JOIN room_introductions i ON i.reader=a.name
+                LEFT JOIN room_jobs j ON j.id=i.job_id LEFT JOIN room_channels c ON c.reader=a.name
+                LEFT JOIN room_responsibilities f ON f.reader=c.reader AND f.fingerprint=c.fingerprint
+                WHERE a.removed_at IS NULL ORDER BY a.last_seen DESC LIMIT 200");
             foreach (var agent in agents) agent["activity"] = MemberState(agent.Text("name"));
             return agents;
         }
@@ -366,6 +372,14 @@ namespace AgentRoom
                             ((System.Collections.IList)req["speakers"]).Count == 0)
                             throw new ArgumentException("请为任务选择已关联的执行者。");
                     }
+                    else if (kind == "greeting")
+                    {
+                        if (agent == "web" || nativeReply || req.ContainsKey("reply_to") || body.Length > 360)
+                            throw new ArgumentException("入房问候仅限受邀成员本人发送，不引用消息，最多 360 字。");
+                        if (db.One("SELECT message_id FROM room_introductions WHERE reader=? AND message_id IS NOT NULL", agent) != null)
+                            throw new InvalidOperationException("本次入房已经发送过问候。");
+                        if (!Regex.IsMatch(body, @"^[@＠](?:所有人|全员|all\b)", RegexOptions.IgnoreCase)) body = "@所有人 " + body;
+                    }
                     else if (!Kinds.Contains(kind)) throw new ArgumentException("未知消息类型。");
                     int parent = req.Number("reply_to");
                     if (req.ContainsKey("reply_to") && (parent <= 0 || db.One("SELECT id FROM messages WHERE id=?", parent) == null))
@@ -373,6 +387,13 @@ namespace AgentRoom
                     db.Query("INSERT INTO messages(agent,kind,body,created_at,reply_to) VALUES(?,?,?,?,?)",
                         agent, kind, body, now, parent == 0 ? null : (object)parent);
                     var message = db.One("SELECT * FROM messages WHERE id = ?", db.LastId);
+                    if (kind == "greeting")
+                    {
+                        db.Query(@"INSERT OR IGNORE INTO room_introductions(reader,job_id,message_id,context,responsibility)
+                            VALUES(?,NULL,?,'','')", agent, message.Number("id"));
+                        db.Query(@"UPDATE room_introductions SET message_id=?,alignment_id=0
+                            WHERE reader=? AND message_id IS NULL", message.Number("id"), agent);
+                    }
                     if (parent > 0 && agent != "web" && kind != "status" &&
                         !Paths.Same(db.One("SELECT agent FROM messages WHERE id=?", parent).Text("agent"), agent))
                         MarkAnswered(parent, agent, message.Number("id"));

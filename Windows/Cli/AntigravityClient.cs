@@ -63,6 +63,8 @@ namespace AgentRoom
             req["code"] = args.Word(2);
             string member = MemberId.Parse(args.Get("as")).Name;
             req["agent"] = member;
+            foreach (string key in new[] { "greeting", "context", "responsibility" })
+                if (args.Has(key)) req[key] = args.Get(key);
             req["token"] = Client.Token(client.room, new MemberNames(client.room).Login(member));
             return Ipc.Call(client.room, req);
         }

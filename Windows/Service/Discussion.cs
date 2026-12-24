@@ -16,7 +16,10 @@ namespace AgentRoom
             public volatile bool Cancelled;
             public List<Map> Members;
             public Dictionary<string, int> Latest;
-            public bool Direct { get { return Mode == "direct"; } }
+            public bool Optional, Skipped;
+            public bool Alignment { get { return Mode == "align_share" || Mode == "align_join"; } }
+            public bool Direct { get { return Mode == "direct" || Alignment; } }
+            public AlignmentBrief Brief;
             public int Round { get { return Direct ? 0 : 1 + Index / Members.Count; } }
             public int Position { get { return Index % Members.Count; } }
             public Map Speaker { get { return Members[Position]; } }
@@ -48,7 +51,13 @@ namespace AgentRoom
             // discussion turn. Direct task output is never interpreted as a vote.
             public string Contribution(string text, MemberNames names)
             {
-                if (Direct) return text;
+                if (Direct)
+                {
+                    // Only a standalone opt-out in an untargeted ordinary
+                    // message is control data. Never strip text from a task.
+                    Skipped = Optional && text.Trim('`').Trim().Equals("[[room:pass]]", StringComparison.OrdinalIgnoreCase);
+                    return Skipped ? "" : text;
+                }
                 var match = Control.Match(text);
                 if (!match.Success) { allDecided = false; return text; }
                 string body = text.Substring(0, match.Index).TrimEnd();
@@ -81,7 +90,8 @@ namespace AgentRoom
             {
                 if (Direct)
                 {
-                    EndReason = "已收到直接回复。";
+                    EndReason = Alignment ? "已完成状态对齐并确认分工。" :
+                        Skipped ? "成员判断无需回复。" : "已收到直接回复。";
                     return Index == 0;
                 }
                 if (Position == 0 && Index > 0)

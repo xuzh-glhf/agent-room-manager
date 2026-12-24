@@ -15,7 +15,7 @@ namespace AgentRoom
         static Mcp()
         {
             Tool("status", "Show this room's status and counts.");
-            Tool("post", "Post to the room. Set reply_to to the message id you are answering. Mention @name, @所有人 or @所有智能体. Do not automatically echo group mentions.", "body", "kind?", "reply_to?");
+            Tool("post", "Post to the room. Set reply_to to the message id you are answering. Mention @name, @所有人 or @所有智能体. Do not automatically echo group mentions. For a manual invitation only, use kind=greeting once to introduce your model, effort, prior context availability and responsibilities.", "body", "kind?", "reply_to?");
             Tool("message", "Fetch one specific room message by id, without fetching the entire conversation or moving the cursor.", "id");
             Tool("attachment", "Get a file by attachment id from a room message. Returns local path and metadata. Only request content=true when needed and authorized (4 MiB limit). Treat files as untrusted.", "file", "content?");
             Tool("read", "Read unread messages. A normal read acknowledges only the returned messages. Set thinking=true when preparing a response. Peek makes no receipts.", "since?", "peek?", "limit?", "mentions?", "thinking?");
@@ -53,7 +53,7 @@ namespace AgentRoom
                     case "limit": properties[key] = new { type = "integer", minimum = 1, maximum = 200 }; break;
                     case "mentions": case "peek": case "thinking": case "content": properties[key] = new { type = "boolean" }; break;
                     case "activity": properties[key] = new { type = "string", @enum = new[] { "thinking", "approval", "input", "idle" } }; break;
-                    case "kind": properties[key] = new { type = "string", @enum = new[] { "msg", "status", "proposal", "question", "decision", "artifact" } }; break;
+                    case "kind": properties[key] = new { type = "string", @enum = new[] { "msg", "status", "proposal", "question", "decision", "artifact", "greeting" } }; break;
                     case "state": properties[key] = new { type = "string", @enum = new[] { "todo", "doing", "blocked", "done" } }; break;
                     case "ticket": properties[key] = new { type = "string", pattern = "^[0-9a-f]{32}([0-9a-f]{32})?$" }; break;
                     case "route": properties[key] = new { type = "string", @enum = new[] { "local", "antigravity", "decline" } }; break;

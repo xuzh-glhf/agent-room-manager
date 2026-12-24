@@ -55,6 +55,7 @@ static class MockClient
                 var user = new { type = "userMessage", clientId };
                 if (queuedThread == Primary && !File.Exists(file))
                     return new { data = new[] { new { items = new[] { user }, status = "interrupted" } } };
+                if (queuedThread == Member && !File.Exists(file)) file = "member-reply.txt";
                 var text = File.Exists(file) ? File.ReadAllText(file, Utf8) : "{\"joined\":true}";
                 var items = new object[] { user,
                     new { type = "agentMessage", phase = "commentary", text = "private progress" },

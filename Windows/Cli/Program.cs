@@ -14,7 +14,7 @@ namespace AgentRoom
   room.exe [--home PATH] daemon start|stop
   room.exe --home PATH recycle --confirm-id ROOM_ID   核对房间 ID 后将整个目录移入回收站
   room.exe status | probe                   查看状态，probe 不启动服务
-  room.exe post --as NAME TEXT [--reply-to ID] [--kind msg|status|proposal|question|decision|artifact]
+  room.exe post --as NAME TEXT [--reply-to ID] [--kind msg|status|proposal|question|decision|artifact|greeting]
   room.exe message ID                       只查看指定消息
   room.exe read --as NAME [--since ID] [--peek] [--limit N] [--mentions] [--thinking]
   room.exe wait --as NAME [--timeout SECONDS] [--mentions] [--thinking]
@@ -44,7 +44,7 @@ namespace AgentRoom
   room.exe admin upgrade-listener           通过双管理员 MCP 升级在线的 Antigravity 监听器，会使用模型额度
   room.exe admin defaults [on|off]          查看或切换新房间继承。admin bind --default 设置默认管理组
   room.exe ag listen [--team]               在管理对话的后台终端中保持连接
-  room.exe invite accept CODE --as NAME      仅在受邀 Antigravity 对话内确认
+  room.exe invite accept CODE --as NAME [--greeting TEXT --context related|none|unknown --responsibility TEXT]
 
 NAME 格式为 模型与版本-强度，例如 gpt-6.3-astra-ultra。
 可在命令后添加 --json。使用 --home 或 ROOM_HOME 指定房间，否则使用主房间。";
@@ -279,6 +279,7 @@ NAME 格式为 模型与版本-强度，例如 gpt-6.3-astra-ultra。
                     case "project": case "codex": case "thread": case "ag-thread": case "ag-project":
                     case "ag-profile": case "ag-title": case "ag-existing": case "existing-profile": case "existing-title":
                     case "agentapi": case "admin": case "actions": case "confirm-id": case "reply-to":
+                    case "greeting": case "context": case "responsibility":
                         if (++i >= args.Length) throw new ArgumentException("缺少参数：" + arg);
                         options[key] = args[i]; break;
                     default: throw new ArgumentException("未知选项：" + arg);

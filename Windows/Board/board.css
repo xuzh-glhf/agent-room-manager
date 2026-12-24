@@ -104,6 +104,7 @@ h3 { font-size: 15px }
 .tag.decision { background: #e1f5ef; color: #08765f }
 .tag.question { background: #fff0dc; color: #9b5c10 }
 .tag.status { background: #e9f2fc; color: #356691 }
+.tag.greeting { color: #176453; background: #e4f6f0 }
 .tag.assignment { background: #ebeaff; color: #4b48aa }
 .receipt { margin-top: 6px; width: fit-content; max-width: 100%; font-size: 12px; color: var(--muted) }
 .receipt-toggle { display: inline-flex; align-items: center; gap: 9px; max-width: 100%; padding: 2px 0; border: 0; background: none; text-align: left; font-weight: 400; border-radius: 7px }
@@ -298,6 +299,11 @@ aside { display: grid; gap: 16px }
 #agents .mini { border-top: 1px solid var(--line); padding-block: 15px }
 #agents .mini span { white-space: normal; overflow-wrap: anywhere }
 #agents .mini small { text-align: right; white-space: normal; overflow-wrap: anywhere; color: var(--muted) }
+.member-data { min-width: 0; display: grid; gap: 4px; overflow-wrap: anywhere }
+.member-context { color: var(--muted); font-size: 12px }
+.member-duty { font-size: 13px; color: #394667 }
+.member-duty.confirmed { color: #196653; font-weight: 600 }
+.member-state .link { padding: 1px 4px; font-size: 12px }
 #member-total { font-size: 13px; color: var(--muted); margin-left: 5px; font-weight: 500 }
 .admin-avatar { background: var(--brand); color: white }
 .group-avatar { background: #e8f5fd; color: #285f91; font-size: 18px }

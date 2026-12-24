@@ -4,7 +4,7 @@
 // Keep the source string intact for copy, replies, search and model input.
 const RoomMarkdown = (() => {
   let parser;
-  const mention = /(?<![a-zA-Z0-9_.-])([@＠](?:所有智能体|所有人|[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*))/g;
+  const mention = /(?<![a-zA-Z0-9_.-])([@＠](?:所有智能体|所有人|全员|[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*))/g;
   const tags = new Set(['p', 'strong', 'em', 's', 'blockquote', 'ul', 'ol', 'li',
     'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'table', 'thead', 'tbody', 'tr', 'th', 'td']);
   const maxFormula = 5000;

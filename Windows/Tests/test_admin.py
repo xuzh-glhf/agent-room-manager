@@ -362,6 +362,77 @@ class AdminTests:
         self.board('task.update', id=card['id'], state='done')
         self.assertEqual(self.board()['tasks'][0]['state'], 'done')
 
+    def test_greeting_handoff_and_optional_replies(self):
+        self.setup_admin()
+        self.listen()
+        # Pre-existing member with a legacy acknowledgement, no invented greeting.
+        catalog = self.board('invite.catalog')
+        incumbent = self.board('invite.add', client='codex', mode='existing', model='gpt-6.3-astra',
+                               effort='ultra', session=catalog['session'], target=MEMBER)
+        self.judge(self.pickup()[0])
+        self.finished(incumbent['request']['id'], 'joined')
+        self.assertFalse(self.board()['messages'])
+        old, new = 'gpt-6.3-astra-ultra', 'gemini-4-carbon-high'
+        self.board('post', body='@' + old + ' 不转发这条定向消息')
+        self.board('post', body='本周目标是核对来源')
+        self.board('task.add', title='核对来源清单')
+        self.board('decision.add', title='范围', body='优先一手资料')
+        body = '@RoomAdmin 邀请 Carbon High，负责核对资料和来源'
+        plan = self.board('admin.plan', body=body)
+        self.assertIn('核对资料和来源', plan['summary'])
+        request = self.board('post', body=body, member_plan=plan['plan'])['item']
+        code, review = self.pickup(index=2)
+        self.assertEqual(review['data']['changes'][0]['responsibility'], '核对资料和来源')
+        self.judge(code)
+        ticket, _ = self.pickup('antigravity')
+        self.native.reply = json.dumps(dict(joined=True, greeting='大家好！', context='none',
+                                            responsibility='核对来源'))
+        self.mcp_admin('antigravity', 'receipt', ticket=ticket, decision='approve')
+        code, alignment = self.pickup(index=3, forbidden='不转发这条定向消息')
+        self.assertEqual(alignment['category'], 'alignment')
+        facts = alignment['data']['brief']
+        self.assertEqual(facts['tasks'][0]['title'], '核对来源清单')
+        self.assertEqual(facts['decisions'][0]['excerpt'], '优先一手资料')
+        self.assertEqual(facts['recent_public'][-1]['excerpt'], '本周目标是核对来源')
+        hello = self.board()['messages'][-1]
+        self.assertEqual((hello['kind'], hello['agent'], hello['reply_to']), ('greeting', new, request['id']))
+        self.assertTrue(hello['body'].startswith('@所有人 大家好！'))
+        self.assertIn('Gemini Carbon', hello['body'])
+        self.assertIn('High', hello['body'])
+        self.assertIn('没有相关项目上下文', hello['body'])
+        answer = self.root / 'member-reply.txt'
+        answer.write_text(json.dumps(dict(update='清单已经整理好。', responsibility='复核方案')), encoding='utf-8')
+        self.native.reply = json.dumps(dict(update='已收到清单。', responsibility='逐项核对原始资料'))
+        self.judge(code, reply='请交接资料来源，分别确认下一步。')
+        self.eventually(lambda: any(a.get('confirmed_focus') == '逐项核对原始资料'
+                                    for a in self.board()['agents']), seconds=25)
+        board = self.board()
+        kickoff, shared, confirmed = board['messages'][-3:]
+        self.assertEqual((kickoff['agent'], kickoff['reply_to']), ('RoomAdmin', hello['id']))
+        self.assertTrue(kickoff['body'].startswith('@所有智能体 '))
+        self.assertEqual([shared['agent'], confirmed['agent']], [old, new])
+        self.assertEqual([shared['reply_to'], confirmed['reply_to']], [kickoff['id']] * 2)
+        self.assertEqual(set(board['receipt_to'][str(request['id'])]), {'RoomAdmin'})
+        self.assertEqual(set(board['receipt_to'][str(kickoff['id'])]), {old, new})
+        brief = json.loads(self.native.deliveries[1]['items'][0]['text'].split('\n', 1)[1])
+        self.assertEqual(brief['updates'][0]['id'], shared['id'])
+        self.assertEqual(brief['room_assignment'], '核对资料和来源')
+        self.assertNotIn('不转发这条定向消息', str(brief))
+        answer.write_text('[[room:pass]]', encoding='utf-8')
+        self.native.reply = '有一项资料需要补充。'
+        sent = self.board('post', body='补充一个背景', speakers=[old, new], discussion='light')
+        self.assertTrue(sent['optional_reply'])
+        topic = sent['item']['id']
+        self.eventually(lambda: all(r['ended'] for r in self.board()['requests']
+                                    if r['source'] == topic), seconds=25)
+        board = self.board()
+        self.assertEqual([m['agent'] for m in board['messages'] if m.get('reply_to') == topic], [new])
+        progress = {r['reader']: r for r in board['receipt_progress'][str(topic)]}
+        self.assertTrue(progress[old]['skipped'])
+        self.assertEqual(progress[old]['state'], 'answered')
+        self.assertEqual(progress[new]['response_id'], board['messages'][-1]['id'])
+        self.assertEqual(sum(r['category'] == 'alignment' for r in board['requests']), 1)
+
     def test_unbound_and_cancel_on_rebind(self):
         self.setup_admin(bind=False)
         cfg = self.call(self.home, 'config', 'admin-antigravity')

@@ -107,16 +107,52 @@ namespace AgentRoom
             }
         }
 
+        // Keep each optional assignment attached to a single, explicit
+        // invitation. Do not split the words "研究和复核" into new members.
+        sealed class MemberClause
+        {
+            public string Target, Note;
+        }
+
+        static IEnumerable<MemberClause> MemberClauses(string request)
+        {
+            const string separators = @"[，,、]+|以及|还有|然后|同时|再|并且|并|和|及|\band\b";
+            const string next = @"[;；。！!\r\n]+|(?:" + separators + @")\s*(?=(?:再|请|然后|同时)?(?:"
+                + InviteVerbs + "|" + RemoveVerbs + "))";
+            foreach (string clause in Regex.Split(request.Trim(), next, RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(100)))
+            {
+                var duty = Regex.Match(clause,
+                    @"[，,\s]*(?:让[他她它]|由[他她它]|让其|由其|请其|来)?\s*(?:负责|分工|职责)\s*(?:是|为)?\s*[:：]?\s*(?<value>.*)$",
+                    RegexOptions.None, TimeSpan.FromMilliseconds(100));
+                var target = duty.Success ? clause.Substring(0, duty.Index) : clause;
+                string note = duty.Success ? duty.Groups["value"].Value.Trim() : "";
+                var parts = Regex.Split(target, separators, RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(100))
+                    .Where(s => !string.IsNullOrWhiteSpace(s)).ToList();
+                if (duty.Success)
+                {
+                    if (note.Length == 0 || note.Length > 240 || note.Contains('\0'))
+                        throw new ArgumentException("请用 1–240 字说明受邀成员负责什么。");
+                    if (parts.Count != 1)
+                        throw new ArgumentException("请分行写每位成员的邀请和职责，例如“邀请 Carbon High，负责资料核对”。");
+                }
+                foreach (string part in parts) yield return new MemberClause { Target = part, Note = note };
+            }
+        }
+
         List<Map> ParseMembers(string body, Map catalog)
         {
             string request = MemberId.Mention.Replace(body, m => Paths.Same(m.Groups[1].Value, CodexLink.Admin) ? " " : m.Value);
             string operation = "";
             var changes = new List<Map>();
             var profiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (string part in Regex.Split(request.Trim(), @"[，,、;；。！!\r\n]+|以及|还有|然后|同时|再|并且|并|和|及|\band\b", RegexOptions.IgnoreCase))
+            foreach (var clause in MemberClauses(request))
             {
-                string target = MemberPhrase(part);
-                if (target.Length == 0) continue;
+                string target = MemberPhrase(clause.Target);
+                if (target.Length == 0)
+                {
+                    if (clause.Note.Length > 0) throw new ArgumentException("请写明分工对应的受邀成员。");
+                    continue;
+                }
                 var verb = MemberVerb.Match(target);
                 if (verb.Success)
                 {
@@ -154,6 +190,11 @@ namespace AgentRoom
                     throw new ArgumentException(hint + "请核对「" + Short(target, 65) + "」。");
                 }
                 var change = matches[0];
+                if (clause.Note.Length > 0)
+                {
+                    if (operation == "remove") throw new ArgumentException("职责说明只用于邀请成员。");
+                    change["note"] = clause.Note;
+                }
                 if (!profiles.Add(change.Text("profile"))) throw new ArgumentException("同一成员只能在本次清单中出现一次。");
                 changes.Add(change);
                 if (changes.Count > 6) throw new ArgumentException("一条消息最多管理 6 位成员。");
@@ -203,7 +244,10 @@ namespace AgentRoom
                 string summary = string.Join("，", changes.Select(c =>
                     (c.Text("op") == "remove" ? "移除 " : c.Text("mode") == "existing" ? "邀请已有对话 " : "新建并邀请 ") +
                     MemberTitle(c.Text("profile")) + (c.Text("mode") == "existing" ? "「" + c.Text("title") + "」" :
-                    c.Text("review") == "auto" ? "（Auto）" : "")));
+                    c.Text("review") == "auto" ? "（Auto）" : "") +
+                    (c.Text("note") == "" ? "" : "，负责" + c.Text("note"))));
+                if (changes.Any(c => c.Text("op") != "remove"))
+                    summary += "。问候后，RoomAdmin 和每位已绑定成员各参与一次交接，会消耗模型额度。";
                 return new Map { { "plan", key }, { "summary", summary } };
             }
         }
@@ -244,6 +288,8 @@ namespace AgentRoom
                             long now = Shared.Now;
                             db.Query("UPDATE agents SET removed_at=? WHERE name=?", now, login);
                             db.Query("DELETE FROM room_channels WHERE reader=?", login);
+                            db.Query("DELETE FROM room_introductions WHERE reader=?", login);
+                            db.Query("DELETE FROM room_responsibilities WHERE reader=?", login);
                             db.Query("UPDATE claims SET released_at=? WHERE agent=? AND released_at IS NULL", now, login);
                             db.Query("UPDATE tasks SET owner=NULL,updated_at=? WHERE owner=? AND state<>'done'", now, login);
                             removed.Add(login);
@@ -252,7 +298,7 @@ namespace AgentRoom
                         }
                         string client = change.Text("client");
                         var invite = Enqueue("invite", job.Number("source"), client, change.Text("mode"), profile,
-                            change.Text("target"), "", 0, change.Text("review"));
+                            change.Text("target"), change.Text("note"), 0, change.Text("review"));
                         Stage(invite, client == "codex" ? "codex_ready" : "forwarded", "成员变更已通过，等待发送邀请");
                         lines.Add("已安排邀请 " + title + "，等待确认。");
                     }

@@ -17,6 +17,11 @@ namespace AgentRoom
         void MarkAdminRead(Map job, string reader)
         {
             int source = job.Number("source");
+            if (job.Text("category") == "alignment")
+            {
+                ReadGreetings((AlignmentBrief)job["brief"], reader);
+                return;
+            }
             if (source == 0 || (job.Text("category") != "mention" && job.Text("category") != "members")) return;
             MarkRead(source, reader);
             foreach (var parent in DirectParent(source))
