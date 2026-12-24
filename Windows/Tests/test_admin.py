@@ -236,6 +236,25 @@ class AdminTests:
         self.finished(data['request_id'], 'cancelled')
         self.assertEqual(self.board()['decisions'][0]['body'], 'A')
 
+    def test_named_project_and_per_room_revocation(self):
+        self.setup_admin()
+        policy = self.board()['admin_policy']
+        rights = {k: flag for k, flag in policy.items() if k != 'version'}
+        self.assertEqual(set(rights), {'tasks', 'decisions', 'dispatch', 'invite', 'remove', 'projects', 'remote'})
+        self.assertTrue(all(rights.values()))
+        # Local-only lookup must never contact any SSH aliases on the test machine.
+        body = '@RoomAdmin 把本机项目“其他项目”中的“已保存的对话”拉进群，负责复核报告'
+        plan = self.board('admin.plan', body=body)
+        self.assertIn('其他项目', plan['summary'])
+        self.assertIn('复核报告', plan['summary'])
+        self.assertFalse(plan['confirm'])
+        rights['projects'] = False
+        self.board('admin.policy', version=policy['version'], rights=rights)
+        self.board('admin.policy', 409, version=policy['version'], rights=rights)
+        self.board('post', 409, body=body, member_plan=plan['plan'])
+        self.board('admin.plan', 409, body=body)
+        self.assertFalse(self.board()['requests'])
+
     def test_invite_modes_and_acknowledgement(self):
         self.setup_admin()
         self.listen()

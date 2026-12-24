@@ -84,10 +84,10 @@
             <span>本次交给 RoomAdmin 处理，会使用模型额度。</span>
             <div class="admin-permissions">
               <label><input type="checkbox" id="decide" checked>更新决策</label>
-              <label><input type="checkbox" id="manage">更新任务</label>
+              <label><input type="checkbox" id="manage" checked>更新任务</label>
             </div>
             <div id="member-plan" hidden>
-              <label id="allow-members" hidden><input type="checkbox" id="manage-members" checked>管理成员</label>
+              <label id="allow-members" hidden><input type="checkbox" id="manage-members" checked><span id="plan-action">按清单执行</span></label>
               <span id="member-preview" role="status"></span>
             </div>
           </div>
@@ -131,7 +131,10 @@
       </aside>
     </section>
     <section id="tasks" class="page" hidden>
-      <div class="heading"><h2>任务板</h2><button class="primary" id="new-task">＋ 新建任务</button></div>
+      <div class="heading"><h2>任务板</h2><div class="toolbar">
+        <button id="sync-tasks" disabled>立即同步</button><button class="primary" id="new-task">＋ 新建任务</button>
+      </div></div>
+      <div id="task-sync-status"></div>
       <div id="task-list"></div>
     </section>
     <section id="decisions" class="page" hidden>
@@ -145,7 +148,7 @@
           <div id="members"></div>
         </div>
         <div class="panel">
-          <div class="heading"><h2>房间管理</h2><button class="link" id="ask-admin" hidden>提及 @RoomAdmin</button></div>
+          <div class="heading"><h2>房间管理</h2><div class="admin-actions"><button class="link" id="admin-permissions" hidden>管理权限</button><button class="link" id="ask-admin" hidden>提及 @RoomAdmin</button></div></div>
           <div id="admin-team"></div>
         </div>
       </div>
@@ -175,12 +178,37 @@
     <div class="heading"><strong id="image-label"></strong><button class="link" id="image-close" type="button" aria-label="关闭图片预览">关闭</button></div>
     <img id="large-image" alt="">
   </dialog>
-  <dialog id="editor">
+  <dialog id="rights-dialog" aria-labelledby="rights-title">
+    <form id="rights-form">
+      <h2 id="rights-title">RoomAdmin 管理权限</h2>
+      <p class="dialog-help">只在本房间生效。由用户授权，管理员按消息中指定的目标执行。</p>
+      <div id="rights-list"></div>
+      <p class="dialog-help">关闭权限会阻止尚未执行的操作。已发给客户端的请求无法撤回，已入房的对话继续保留。</p>
+      <p id="rights-error" role="alert"></p>
+      <div class="toolbar"><button id="rights-cancel" type="button">取消</button><button class="primary" type="submit">保存权限</button></div>
+    </form>
+  </dialog>
+  <dialog id="task-sync-dialog" aria-labelledby="sync-title">
+    <form id="task-sync-form">
+      <h2 id="sync-title">立即同步任务板</h2>
+      <p class="dialog-help">每位成员只收到自己尚未读取的任务摘要，每次最多 12 条。会使用模型额度，只要求确认收到，不会派发任务。</p>
+      <div id="task-sync-choices"></div>
+      <p id="sync-error" role="alert"></p>
+      <div class="toolbar"><button id="sync-cancel" type="button">取消</button><button id="sync-submit" class="primary" type="submit">发送摘要</button></div>
+    </form>
+  </dialog>
+  <dialog id="editor" aria-labelledby="edit-title">
     <form id="edit-form">
       <h2 id="edit-title"></h2>
+      <p id="task-origin" class="dialog-help" hidden></p>
       <label>标题<input id="title" required maxlength="160" autocomplete="off"></label>
       <label><span id="edit-label"></span><textarea id="description" rows="5"></textarea></label>
-      <div class="toolbar"><button id="cancel" type="button">取消</button><button class="primary" type="submit">保存</button></div>
+      <div id="task-fields" hidden>
+        <label>执行者<select id="task-recipient"></select></label>
+        <label id="instruction-label" hidden>本次补充要求 <span class="optional">可选</span><textarea id="dispatch-instruction" maxlength="1600" rows="3"></textarea></label>
+        <p id="task-notice" class="dialog-help"></p>
+      </div>
+      <div class="toolbar"><button id="cancel" type="button">取消</button><button class="primary" id="edit-submit" type="submit">保存</button></div>
       <p id="form-error" role="alert"></p>
     </form>
   </dialog>
@@ -193,14 +221,22 @@
         <button type="button" value="new" aria-pressed="true">新建智能体</button>
         <button type="button" value="existing" aria-pressed="false">邀请已有智能体</button>
       </div>
-      <div id="invite-loading" role="status">正在读取本项目的对话和模型…</div>
+      <div id="invite-loading" role="status">正在读取可用的对话和模型…</div>
       <div id="invite-fields" hidden>
         <label>客户端
           <select id="invite-client"><option value="codex">Codex</option><option value="antigravity">Antigravity</option></select>
         </label>
+        <div id="project-filters" hidden>
+          <label>项目<select id="invite-project"></select></label>
+          <label>搜索对话<input type="search" id="invite-search" autocomplete="off" maxlength="240" placeholder="项目名、对话标题、模型或 ID"></label>
+          <div class="catalog-info"><span id="catalog-status" role="status"></span><button type="button" class="link" id="refresh-projects">刷新列表</button></div>
+        </div>
         <label id="thread-field" hidden>已有对话<select id="invite-thread"></select></label>
         <label id="uuid-field" hidden>Antigravity 对话 ID
           <input id="invite-uuid" autocomplete="off" maxlength="512" placeholder="粘贴对话 ID 或本机对话链接">
+        </label>
+        <label id="ag-project-field" class="check-row" hidden><input type="checkbox" id="ag-cross-project">
+          <span>允许接入其他项目中的 Antigravity 对话<small id="ag-project-note"></small></span>
         </label>
         <div class="model-fields">
           <label>模型与版本<select id="invite-model"></select></label>
@@ -216,6 +252,7 @@
           <textarea id="invite-note" rows="2" maxlength="240" placeholder="例如，核对资料来源并整理分歧。成员会在房间中概述分工。"></textarea>
         </label>
         <div id="invite-summary"></div>
+        <label id="replace-field" class="check-row" hidden><input type="checkbox" id="invite-replace">确认用所选对话替换同名成员的现有绑定</label>
         <p id="invite-tip"></p>
         <div class="invite-rules">
           <strong>入房问候与讨论规则</strong>
@@ -224,7 +261,7 @@
           <p>可以主动讨论、追问或点名接话。@所有人 包括用户和普通智能体，@所有智能体 只提及普通智能体。管理员另用 @RoomAdmin。</p>
           <p>未点名的普通消息会送到所有已绑定的普通成员，由它们自行决定是否回复。点名、群体提及、回复成员或派发任务时，收件人需要答复。判断和回复都会消耗额度。</p>
           <p>「不讨论」不互相接话。「少量讨论」核对分歧，「大量讨论」深入验证，成员自行决定何时收尾。回复一位成员再点名另一位时默认少量讨论，后者会收到用户指令和引用原文。</p>
-          <p>用 @RoomAdmin 可以直接邀请或移除普通成员。请写清模型和强度，发送前核对变更名单。默认允许记录和更新决策，修改时请注明决策编号。更新任务需单独勾选。</p>
+          <p>用 @RoomAdmin 可以指定模型和强度新建成员，或按项目名和对话标题邀请已有成员。管理权限在成员页调整。每次收件会附上变化的任务摘要，只有用户指定的派发需要执行。</p>
         </div>
       </div>
       <div id="manual-invite" hidden>

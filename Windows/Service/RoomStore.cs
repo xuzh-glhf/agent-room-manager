@@ -119,8 +119,10 @@ namespace AgentRoom
         public Map Execute(Map request, bool browser = false, List<Map> files = null)
         {
             string op = request.Text("op");
-            if (op == "invite.catalog" && browser) return InvitationCatalog();
+            if (op == "invite.catalog" && browser) return InvitationCatalog(request.Flag("external"), request.Flag("refresh"));
             if (op == "admin.plan" && browser) return PreviewMemberPlan(request);
+            if (op == "post" && browser && !request.ContainsKey("member_plan"))
+                PrepareAdminRequest(request);
             if (op == "ag.take" && !browser && request.Flag("wait")) delegateReady.WaitOne(4200);
             lock (sync)
             {
@@ -128,7 +130,7 @@ namespace AgentRoom
                 var result = new Map();
                 if (op == "board" || op == "agent.list" || op == "admin.status") ExpireActivity();
                 if (op == "board" || op == "admin.status") MonitorCodex();
-                if (op == "board" || op == "request.cancel" || op == "invite.add" || op == "post" ||
+                if (op == "board" || op == "request.cancel" || op == "invite.add" || op == "post" || op.StartsWith("task.") ||
                     op.StartsWith("admin.") || op.StartsWith("ag.") || op.StartsWith("discussion.") || op == "invite.accept")
                     ExpireRequests();
                 switch (op)
@@ -155,11 +157,19 @@ namespace AgentRoom
                         if (after > 0) result["after"] = after;
                         result["activity"] = Activity();
                         result["tasks"] = Tasks();
+                        if (browser)
+                        {
+                            result["task_sync"] = TaskDeliveryStatus();
+                            result["admin_policy"] = AdminPolicy();
+                        }
                         result["decisions"] = Decisions();
                         result["agents"] = Agents();
                         result["claims"] = Claims();
                         AddRoutingStatus(result);
                         break;
+                    case "admin.policy":
+                        if (!browser) throw new ArgumentException("仅限本机用户调整管理员权限。");
+                        return SaveAdminPolicy(request);
                     case "invite.add":
                     case "request.cancel":
                         if (!browser) throw new ArgumentException("请从房间看板提交。");
@@ -226,7 +236,13 @@ namespace AgentRoom
                         try
                         {
                             string agent = Identify(request, browser);
-                            if (op == "read") Read(request, agent, result);
+                            if (op == "task.dispatch" || op == "task.sync" || (browser && op == "task.add"))
+                            {
+                                if (!browser) throw new ArgumentException("派发或立即同步任务需要用户从看板发起。");
+                                BoardTask(op, request, result);
+                                revision++;
+                            }
+                            else if (op == "read") Read(request, agent, result);
                             else if (op == "discussion.read" || op == "discussion.reply")
                             {
                                 if (browser) throw new ArgumentException("仅限受邀讨论成员。");
@@ -282,13 +298,6 @@ namespace AgentRoom
                 ORDER BY id DESC LIMIT ?) ORDER BY id", before, before, limit);
         }
 
-        List<Map> Tasks()
-        {
-            return db.Query(@"SELECT t.*,d.source AS message_id,d.result AS result_id,j.stage AS dispatch_stage,
-                CASE WHEN d.result IS NULL AND j.stage IN ('failed','cancelled') THEN j.detail END AS dispatch_error
-                FROM tasks t LEFT JOIN room_dispatches d ON d.task_id=t.id LEFT JOIN room_jobs j ON j.id=d.job_id
-                ORDER BY (t.state='done'), t.updated_at DESC,t.id DESC LIMIT 200");
-        }
         List<Map> Agents()
         {
             var agents = db.Query(@"SELECT a.name,a.created_at,a.last_seen,a.cursor,
@@ -310,6 +319,23 @@ namespace AgentRoom
         }
         List<Map> Claims() { return db.Query("SELECT * FROM claims WHERE released_at IS NULL ORDER BY id DESC"); }
 
+        bool DirectedTo(Map message, string agent)
+        {
+            if (message.Text("agent") == "web")
+            {
+                // Only the explicit roster counts for a task. Additional
+                // mentions in a task description, assignment or admin request
+                // are not recipients of the current instruction.
+                var roster = message.Text("roster");
+                if (roster != "") return roster.Split(',').Any(reader => Paths.Same(reader, agent));
+                if (MemberId.Mention.Matches(message.Text("body")).Cast<Match>()
+                    .Any(m => Paths.Same(m.Groups[1].Value, CodexLink.Admin))) return false;
+            }
+            return Paths.Same(message.Text("reply_author"), agent) ||
+                MemberId.Mention.Matches(message.Text("body")).Cast<Match>()
+                .Any(m => MemberId.Broadcast(m.Groups[1].Value) || Paths.Same(names.Login(m.Groups[1].Value), agent));
+        }
+
         void Read(Map req, string agent, Map result)
         {
             int cursor = db.One("SELECT cursor FROM agents WHERE name = ?", agent).Number("cursor");
@@ -322,20 +348,20 @@ namespace AgentRoom
                 messages = new List<Map>();
                 while (messages.Count < limit)
                 {
-                    var page = db.Query(@"SELECT m.*,p.agent AS reply_author FROM messages m
+                    var page = db.Query(@"SELECT m.*,p.agent AS reply_author,
+                        (SELECT group_concat(j.note, ',') FROM room_jobs j WHERE j.source=m.id AND j.category='discussion') AS roster
+                        FROM messages m
                         LEFT JOIN messages p ON p.id=m.reply_to WHERE m.id > ? AND m.agent<>? COLLATE NOCASE AND
                         (instr(m.body,'@') > 0 OR instr(m.body,'＠') > 0 OR p.agent=? COLLATE NOCASE)
                         ORDER BY m.id LIMIT 100", since, agent, agent);
-                    messages.AddRange(page.Where(m => Paths.Same(m.Text("reply_author"), agent) ||
-                        MemberId.Mention.Matches(m.Text("body")).Cast<Match>()
-                        .Any(mention => MemberId.Broadcast(mention.Groups[1].Value) ||
-                            Paths.Same(names.Login(mention.Groups[1].Value), agent))).Take(limit - messages.Count));
+                    messages.AddRange(page.Where(m => DirectedTo(m, agent)).Take(limit - messages.Count));
                     if (page.Count < 100) break;
                     since = page.Last().Number("id");
                 }
-                foreach (var message in messages) message.Remove("reply_author");
+                foreach (var message in messages) { message.Remove("reply_author"); message.Remove("roster"); }
             }
             else messages = db.Query("SELECT * FROM messages WHERE id > ? ORDER BY id LIMIT ?", since, limit);
+            if (messages.Count > 0) ManualTaskUpdates(agent, result, req.Flag("peek"));
             if (!req.Flag("peek") && messages.Count > 0)
             {
                 foreach (var message in messages)
@@ -411,6 +437,9 @@ namespace AgentRoom
                 case "task.update":
                     Map task = db.One("SELECT * FROM tasks WHERE id = ?", id);
                     if (task == null) throw new ArgumentException("任务不存在。");
+                    if (req.ContainsKey("version") && req.Number("version") !=
+                        db.One("SELECT version FROM room_task_meta WHERE task_id=?", id).Number("version"))
+                        throw new InvalidOperationException("任务已更新，请核对最新状态。");
                     string owner = task.Text("owner");
                     if (op == "task.claim")
                     {
@@ -425,6 +454,13 @@ namespace AgentRoom
                         if (owner.Length > 0 && owner != agent && task.Text("creator") != agent &&
                             agent != "web" && agent != CodexLink.Admin)
                             throw new InvalidOperationException("任务由 " + (owner == "web" ? "用户" : names.Display(owner)) + " 负责。");
+                        if (state == task.Text("state")) return task;
+                        if (state == "done" && agent != "web" && agent != CodexLink.Admin &&
+                            db.One("SELECT task_id FROM room_dispatches WHERE task_id=?", id) != null)
+                            throw new InvalidOperationException("已派发任务请先提交结果，等待用户验收。");
+                        if (state == "done" && db.One(@"SELECT d.task_id FROM room_dispatches d JOIN room_jobs j
+                            ON j.id=d.job_id WHERE d.task_id=? AND j.ended=0", id) != null)
+                            throw new InvalidOperationException("这张卡还在执行，请先等待交付或取消本次派发。");
                         db.Query("UPDATE tasks SET state = ?, updated_at = ? WHERE id = ?", state, now, id);
                     }
                     return db.One("SELECT * FROM tasks WHERE id = ?", id);

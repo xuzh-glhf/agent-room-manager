@@ -15,7 +15,7 @@ namespace AgentRoom
             public string State;
             public long Until;
             public string Stage;
-            public string Client, Target, Generation;
+            public string Client, Target, Generation, WorkspaceKey;
             public long Deadline, ObservedUntil;
             public bool WasActive;
         }
@@ -236,6 +236,8 @@ namespace AgentRoom
                             if (talk && job.Text("mode") == "direct" && stage == "done" &&
                                 item.Text("answered_at") != "" && item.Number("response_id") == 0)
                                 item["skipped"] = true;
+                            if (talk && job.Text("mode") == "task_sync" && stage == "done")
+                                item["synchronized"] = true;
                             if (stage == "failed" || stage == "cancelled" || stage == "talk_queued" ||
                                 stage == "talk_wait" || stage == "talk_ready" || stage == "review_dispatch")
                                 item["detail"] = Short(job.Text("detail"), 220);
@@ -276,6 +278,7 @@ namespace AgentRoom
                     if (channel != null)
                     {
                         signal.Client = channel.Text("client");
+                        signal.WorkspaceKey = channel.Text("workspace");
                         signal.Target = target.ToString();
                         signal.Generation = Guid.NewGuid().ToString("N");
                     }
@@ -297,7 +300,7 @@ namespace AgentRoom
         {
             try
             {
-                using (var rpc = new CodexConnection(pinned))
+                using (var rpc = new CodexConnection(pinned, Workspace(pinned, signal.WorkspaceKey)))
                 {
                     while (true)
                     {

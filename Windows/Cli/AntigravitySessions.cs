@@ -99,14 +99,15 @@ namespace AgentRoom
             Ipc.Call(destination, started);
         }
 
-        string ObserveSession(string target)
+        string ObserveSession(string target, string workspace)
         {
             Guid id;
             if (!Guid.TryParseExact(target, "D", out id) || id == Guid.Empty || string.IsNullOrEmpty(projectId)) return null;
             var conversation = LocalCall(Conversations, "GetConversation", new { conversationId = target });
             if (conversation.ContainsKey("conversation")) conversation = conversation.Child("conversation");
-            if (!Paths.Same(conversation.Text("id"), target) ||
-                !Paths.Same(conversation.Child("metadata").Text("projectId"), projectId)) return null;
+            string actual = conversation.Child("metadata").Text("projectId");
+            if (!Paths.Same(conversation.Text("id"), target) || string.IsNullOrEmpty(actual) ||
+                (workspace == "" ? !Paths.Same(actual, projectId) : !Paths.Same(workspace, "ag:" + actual))) return null;
             string state = conversation.Child("state").Text("runState");
             if (state != "RUN_STATE_RUNNING" && state != "RUN_STATE_IDLE") return null;
             // Limit inspection to the tail of this one pending operation. Only
@@ -154,7 +155,7 @@ namespace AgentRoom
                     {
                         try
                         {
-                            string state = ObserveSession(signal.Text("target"));
+                            string state = ObserveSession(signal.Text("target"), signal.Text("workspace"));
                             if (state == null) continue;
                             signal["state"] = state;
                             var req = Message("ag.activity");

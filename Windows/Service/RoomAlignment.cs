@@ -49,10 +49,8 @@ namespace AgentRoom
 
         Map AlignmentFacts()
         {
-            var tasks = db.Query(@"SELECT id,substr(title,1,130) AS title,owner,state FROM tasks
-                WHERE state<>'done' ORDER BY updated_at DESC,id DESC LIMIT 8");
-            foreach (var task in tasks)
-                if (task.Text("owner") != "") task["owner"] = names.Display(task.Text("owner"));
+            var tasks = TaskSummaries(db.Query(TaskSummary +
+                "WHERE t.state<>'done' ORDER BY t.updated_at DESC,t.id DESC LIMIT 8"));
             var decisions = db.Query(@"SELECT id,substr(title,1,100) AS title,substr(body,1,200) AS excerpt
                 FROM decisions d ORDER BY coalesce((SELECT max(e.edited_at) FROM room_decision_edits e
                     WHERE e.decision_id=d.id), d.created_at) DESC, d.id DESC LIMIT 5");
@@ -88,7 +86,6 @@ namespace AgentRoom
             {
                 string reader = actor.Text("reader");
                 var intro = db.One("SELECT i.context,i.responsibility,i.message_id,i.job_id,m.body FROM room_introductions i LEFT JOIN messages m ON m.id=i.message_id WHERE i.reader=?", reader);
-                actor["invitation"] = intro == null ? 0 : intro.Number("job_id");
                 roster.Add(new Map {
                     { "name", names.Display(reader) }, { "newcomer", newIds.Contains(reader) },
                     { "confirmed_focus", ConfirmedFocus(actor) },
@@ -126,7 +123,7 @@ namespace AgentRoom
             Map channel = Channel(reader, actor.Text("target"));
             if (channel == null || channel.Text("fingerprint") != actor.Text("fingerprint")) return false;
             var invite = db.One("SELECT job_id FROM room_introductions WHERE reader=?", reader);
-            return actor.Number("invitation") == (invite == null ? 0 : invite.Number("job_id"));
+            return actor.Number("membership") == (invite == null ? 0 : invite.Number("job_id"));
         }
 
         void StartAlignment(Map job, string reply)

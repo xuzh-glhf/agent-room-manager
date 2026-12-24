@@ -4,6 +4,7 @@ function renderAdministration(snapshot) {
   const admin = snapshot.admin || {};
   $('member-total').textContent = snapshot.agents.length;
   $('ask-admin').hidden = !admin.bound;
+  $('admin-permissions').hidden = !admin.bound || !snapshot.admin_policy;
   const team = $('admin-team');
   team.replaceChildren();
   function adminRow(client, profile, title, active) {
@@ -21,7 +22,7 @@ function renderAdministration(snapshot) {
     if (admin.delegate) {
       adminRow('Antigravity', admin.ag_profile, admin.ag_title, admin.ag_online);
     }
-    if (admin.delegate && admin.ag_upgrade) {
+    if (admin.delegate && admin.ag_online && (admin.ag_upgrade || admin.ag_projects === false)) {
       const upgrade = action('更新监听器', async () => {
         if (upgrade.disabled) return;
         upgrade.disabled = true;
@@ -33,7 +34,8 @@ function renderAdministration(snapshot) {
       });
       upgrade.disabled = snapshot.requests.some(j => j.category === 'connector' && !j.ended);
       if (upgrade.disabled) upgrade.textContent = '正在更新监听器…';
-      team.append(upgrade, el('small', 'admin-help', '将调用两位管理员并使用模型额度。'));
+      team.append(upgrade, el('small', 'admin-help', (admin.ag_upgrade ? '' : '接入其他 Antigravity 项目需新版。') +
+        '将调用两位管理员并使用模型额度。'));
     }
     if (admin.delegate && (!admin.ag_online || !admin.ag_auto) && admin.reconnect) {
       const restore = action('复制 Antigravity 连接命令', () => copyCode(admin.reconnect));
@@ -57,8 +59,8 @@ function renderAdministration(snapshot) {
       job.category === 'connector' ? '更新 Antigravity 监听器' :
       job.category === 'alignment' ? 'RoomAdmin 状态对齐 · 问候 #' + job.source :
       job.category === 'discussion' ? ({ direct: '处理消息', light: '少量讨论', deep: '大量讨论',
-        align_share: '补充进度并确认分工', align_join: '接收交接并确认分工' }[job.mode] || '自动讨论') + ' · 消息 #' + job.source :
-      job.category === 'members' ? '成员管理 · 消息 #' + job.source :
+        task_sync: '同步任务板', align_share: '补充进度并确认分工', align_join: '接收交接并确认分工' }[job.mode] || '自动讨论') + ' · 消息 #' + job.source :
+      job.category === 'members' ? '管理操作 · 消息 #' + job.source :
       job.category === 'mention' ? '提及 RoomAdmin · 消息 #' + job.source :
       (job.mode === 'new' ? '新建智能体' : job.mode === 'resume' ? '恢复空会话邀请' : '邀请已有智能体');
     const badge = el('span', 'badge', labels[job.stage] || job.stage);
@@ -109,7 +111,61 @@ function renderAdministration(snapshot) {
   $('request-list').replaceChildren(...jobs);
 }
 
+function setupAdminPermissions() {
+  const rights = [
+    ['invite', '邀请成员', '新建智能体，或邀请已保存的对话。'],
+    ['projects', '跨项目邀请', '允许在当前项目之外查找并邀请已有对话。'],
+    ['remote', '远程邀请', '允许通过本机已配置的 SSH 主机查找远程 Codex 对话。'],
+    ['remove', '移除和替换', '需要用户核对变更。保留原对话和房间记录。'],
+    ['tasks', '维护任务板', '按用户要求新建任务卡或更新状态。'],
+    ['dispatch', '派发任务', '将指定的任务卡发给指定成员，会使用模型额度。'],
+    ['decisions', '维护决策', '按用户要求记录决策，或按编号更新已有决策。']
+  ];
+  const dialog = $('rights-dialog');
+  let selected, version;
+  function dependencies() {
+    selected.projects.disabled = !selected.invite.checked;
+    selected.remote.disabled = !selected.invite.checked || !selected.projects.checked;
+  }
+  $('admin-permissions').onclick = () => {
+    const policy = state.snapshot.admin_policy;
+    if (!policy) return;
+    selected = {};
+    version = policy.version;
+    $('rights-error').textContent = '';
+    $('rights-list').replaceChildren(...rights.map(([key, title, detail]) => {
+      const label = el('label', 'check-row');
+      const input = selected[key] = el('input');
+      input.type = 'checkbox';
+      input.checked = policy[key];
+      input.onchange = dependencies;
+      const info = el('span');
+      info.append(el('strong', '', title), el('small', '', detail));
+      label.append(input, info);
+      return label;
+    }));
+    dependencies();
+    dialog.showModal();
+  };
+  $('rights-cancel').onclick = () => dialog.close();
+  $('rights-form').onsubmit = async event => {
+    event.preventDefault();
+    const button = event.currentTarget.querySelector('[type=submit]');
+    if (button.disabled) return;
+    button.disabled = true;
+    try {
+      const values = Object.fromEntries(rights.map(([key]) => [key, selected[key].checked]));
+      await api('admin.policy', { version, rights: values });
+      dialog.close();
+      notify('已更新本房间的管理权限');
+      await refresh(true);
+    } catch (error) { $('rights-error').textContent = error.message; }
+    finally { button.disabled = false; }
+  };
+}
+
 function setupInvitations() {
+  setupAdminPermissions();
   const dialog = $('invitation');
   const form = $('invite-form');
   const client = $('invite-client');
@@ -120,6 +176,7 @@ function setupInvitations() {
   const submit = $('invite-confirm');
   const buttons = $('invite-modes').querySelectorAll('button');
   let catalog, mode, version = 0, pending = false;
+  let loadingProjects = false, filteredThreads = [], projectError = '', replacement = '';
 
   $('ask-admin').onclick = () => {
     switchView('messages');
@@ -131,7 +188,8 @@ function setupInvitations() {
   };
 
   function selected() {
-    return mode === 'existing' && catalog?.[client.value + '_threads']?.find(row => row.id === thread.value);
+    const scope = thread.selectedOptions?.[0]?.dataset.workspace || '';
+    return mode === 'existing' && filteredThreads.find(row => row.id === thread.value && (row.workspace || '') === scope);
   }
 
   function currentTarget() {
@@ -152,14 +210,30 @@ function setupInvitations() {
     const available = !catalog.manual && ag && state.snapshot.admin.ag_online && !state.snapshot.admin.ag_upgrade &&
       state.snapshot.admin.ag_models;
     const present = state.snapshot?.agents.some(a => a.name === profile);
+    const policy = state.snapshot?.admin_policy;
+    const cross = $('ag-cross-project');
+    $('ag-project-field').hidden = !(ag && existing && !catalog.manual);
+    cross.disabled = !state.snapshot?.admin?.ag_projects || policy?.projects === false;
+    if (cross.disabled) cross.checked = false;
+    $('ag-project-note').textContent = policy?.projects === false ? '管理权限中已关闭跨项目邀请。' :
+      cross.disabled ? '跨项目接入需连接 v1.11.0 或更高版本的监听器。' :
+      '监听器会核对对话 ID，并将后续派发固定到同一个项目。';
+    const replaces = existing && currentTarget() && state.snapshot?.speakers?.some(s => s.name === profile);
+    const key = replaces ? [client.value, currentTarget(), chosen?.workspace, profile].join('|') : '';
+    if (key !== replacement) $('invite-replace').checked = false;
+    replacement = key;
+    $('replace-field').hidden = !replaces;
     let issue = '';
-    if (!catalog.manual && ag && !state.snapshot.admin.delegate) issue = '请先关联 Antigravity RoomAdmin。';
+    if (!catalog.manual && policy?.invite === false) issue = '邀请权限已关闭。可在成员页的管理权限中调整。';
+    else if (replaces && policy?.remove === false) issue = '该身份已有绑定，替换权限已关闭。';
+    else if (replaces && !$('invite-replace').checked) issue = '该身份已有绑定，请先核对要替换的对话。';
+    else if (!catalog.manual && ag && !state.snapshot.admin.delegate) issue = '请先关联 Antigravity RoomAdmin。';
     else if (!review.disabled && review.value === 'auto' && state.snapshot.admin.ag_online &&
         !state.snapshot.admin.ag_auto && !state.snapshot.admin.ag_upgrade)
       issue = '当前监听器缺少 Auto 所需的客户端环境，请在管理对话中重新连接，或选择沿用项目设置。';
     else if (!ag && catalog.error && !chosen && (!model.value || existing)) issue = catalog.error;
     else if (!catalog.manual && existing && !currentTarget())
-      issue = ag ? '请提供有效的对话 ID。' : thread.options.length > 1 ? '请选择要邀请的对话。' : '此项目中还没有可邀请的 Codex 对话。';
+      issue = ag ? '请提供有效的对话 ID。' : thread.options.length > 1 ? '请选择要邀请的对话。' : '没有匹配的 Codex 对话。请调整项目或搜索条件。';
     else if (!model.value || !effort.value) issue = '请确认模型和推理强度。';
     else if (available && available !== 'unavailable' && !chosen && !available.split(',').includes(profile))
       issue = '当前 Antigravity 账号没有列出这个模型和强度。请核对客户端的模型列表。';
@@ -173,7 +247,8 @@ function setupInvitations() {
       '未绑定 RoomAdmin。请选择与目标一致的模型和强度，再将邀请提示发到' + (existing ? '已有对话。' : '新对话。') :
       '提交后由 Codex RoomAdmin 判断' + (ag ? '，通过 MCP 转交 Antigravity。' : '。') +
         '入房后，RoomAdmin 和每位已绑定成员会各进行一次交接，消耗模型额度。';
-    if (chosen) tip = '沿用此对话的模型和强度。' + tip;
+    if (chosen) tip = (ag ? '' : projectLabel(chosen) + ' / ' + chosen.title + '。') +
+      '保留原会话上下文、模型和权限。' + (chosen.remote ? '后续指令、引用和任务摘要会传给远程会话。' : '') + tip;
     else if (ag && existing && !catalog.manual) tip = '请按目标对话当前的实际模型和强度填写。' + tip;
     if (!review.disabled && review.value === 'auto') {
       tip += '只为这个新对话设置 Auto，敏感操作仍可能需要你确认。';
@@ -184,7 +259,7 @@ function setupInvitations() {
     if (ag && !catalog.manual && state.snapshot.admin.delegate && !state.snapshot.admin.ag_online)
       tip += '当前待连接，请在 15 分钟内连接。';
     $('invite-tip').textContent = tip;
-    submit.disabled = !!issue || pending;
+    submit.disabled = !!issue || pending || loadingProjects;
     submit.textContent = catalog.manual ? '生成邀请提示' : pending ? '提交中…' : '提交邀请';
   }
 
@@ -211,19 +286,96 @@ function setupInvitations() {
     fillEfforts();
   }
 
+  function projectLabel(row) {
+    return (row.remote ? '远程 · ' + row.host : '本机') + ' / ' +
+      (row.project || state.snapshot.admin?.project || '当前项目');
+  }
+
+  function allThreads() {
+    if (!catalog) return [];
+    return (catalog[client.value + '_threads'] || []).concat(client.value === 'codex' ? catalog.other_threads || [] : []);
+  }
+
+  function fillThreads() {
+    const all = allThreads();
+    const codex = client.value === 'codex';
+    const query = $('invite-search').value.trim().toLowerCase();
+    const project = $('invite-project').value;
+    const matches = all.filter(row => !codex || ((!project || project === (row.workspace || 'current')) &&
+      (!query || [row.title, row.project, row.id, row.profile, row.host, activityName(row.profile)]
+        .join(' ').toLowerCase().includes(query))));
+    const items = matches.map(row => {
+      const label = memberLabel(row.profile);
+      const option = new Option((codex ? projectLabel(row) + ' / ' : '') + row.title + ' · ' + label.title + ' · ' + label.effort, row.id);
+      option.title = [row.root, row.id].filter(Boolean).join(' · ');
+      option.dataset.workspace = row.workspace || '';
+      return option;
+    });
+    filteredThreads = matches;
+    if (!codex) items.push(new Option('粘贴其他对话 ID 或链接', 'custom'));
+    if (items.length !== 1 || items[0]?.value !== 'custom') items.unshift(new Option('请选择已有对话', ''));
+    thread.replaceChildren(...items);
+    const policy = state.snapshot?.admin_policy;
+    const status = [matches.length + ' 个可选对话'];
+    if (loadingProjects) status.push('正在查找其他项目…');
+    else if (catalog.project_errors) status.push('部分主机不可用 · ' + catalog.project_errors);
+    else if (policy?.projects === false) status.push('跨项目邀请已关闭');
+    else if (policy?.remote === false) status.push('远程邀请已关闭');
+    else if (catalog.external && !catalog.remote_count) status.push('未找到 SSH 主机别名');
+    if (projectError) status.push(projectError);
+    $('catalog-status').textContent = status.join(' · ');
+    fillModels();
+  }
+
+  function fillProjects() {
+    const list = new Map();
+    for (const row of allThreads()) list.set(row.workspace || 'current', projectLabel(row));
+    const options = Array.from(list, ([key, text]) => new Option(text, key));
+    $('invite-project').replaceChildren(new Option('全部项目', ''), ...options);
+    fillThreads();
+  }
+
+  async function readProjects(force = false) {
+    if (!catalog || catalog.manual || loadingProjects || mode !== 'existing' || client.value !== 'codex') return;
+    if (!force && (catalog.external || state.snapshot?.admin_policy?.projects === false)) return;
+    const current = version;
+    loadingProjects = true;
+    projectError = '';
+    $('refresh-projects').disabled = true;
+    $('catalog-status').textContent = '正在查找本机和远程项目…';
+    submit.disabled = true;
+    try {
+      const response = await api('invite.catalog', { external: true, refresh: force });
+      if (current !== version) return;
+      catalog = response;
+    } catch (error) {
+      if (current === version) projectError = error.message;
+    } finally {
+      if (current === version) {
+        $('refresh-projects').disabled = loadingProjects = false;
+        if (mode === 'existing' && client.value === 'codex') fillProjects();
+        else preview();
+      }
+    }
+  }
+
   function selectMode(next) {
     mode = next;
     for (const button of buttons) button.setAttribute('aria-pressed', button.value === mode ? 'true' : 'false');
     if (!catalog) return;
     const existing = mode === 'existing' && !catalog.manual;
     $('thread-field').hidden = !existing;
-    const threads = catalog[client.value + '_threads'];
-    const items = threads.map(row => new Option(row.title + ' · ' + memberLabel(row.profile).effort, row.id));
-    if (client.value === 'antigravity') items.push(new Option('粘贴其他对话 ID 或链接', 'custom'));
-    if (items.length !== 1 || items[0]?.value !== 'custom') items.unshift(new Option('请选择已有对话', ''));
-    thread.replaceChildren(...items);
-    fillModels();
+    $('project-filters').hidden = !existing || client.value !== 'codex';
+    $('invite-search').value = '';
+    fillProjects();
+    if (existing) return readProjects();
   }
+
+  $('invite-project').onchange = fillThreads;
+  $('invite-search').oninput = fillThreads;
+  $('refresh-projects').onclick = () => readProjects(true);
+  $('invite-replace').onchange = preview;
+  $('ag-cross-project').onchange = preview;
 
   for (const button of buttons) button.onclick = () => selectMode(button.value);
   client.onchange = () => selectMode(mode);
@@ -243,6 +395,8 @@ function setupInvitations() {
     if (pending || !state.snapshot) return;
     const current = ++version;
     catalog = null;
+    replacement = projectError = '';
+    $('refresh-projects').disabled = loadingProjects = false;
     form.reset();
     selectMode('new');
     $('invite-error').textContent = '';
@@ -269,6 +423,10 @@ function setupInvitations() {
     const input = { mode, client: client.value, target: currentTarget(), model: model.value,
       effort: effort.value, note: $('invite-note').value.trim(), session: catalog.session };
     if (!review.disabled) input.review = review.value;
+    if (selected()?.workspace) input.workspace = selected().workspace;
+    if (!$('ag-project-field').hidden && $('ag-cross-project').checked && !$('ag-cross-project').disabled)
+      input.cross_project = true;
+    if (replacement && $('invite-replace').checked) input.replace = true;
     pending = true;
     submit.disabled = true;
     submit.textContent = '提交中…';

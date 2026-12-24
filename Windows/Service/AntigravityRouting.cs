@@ -25,11 +25,11 @@ namespace AgentRoom
                 if (req.Flag("observe"))
                 {
                     var watch = new List<Map>();
-                    foreach (var row in db.Query(@"SELECT id,stage,target FROM room_jobs WHERE ended=0 AND
+                    foreach (var row in db.Query(@"SELECT id,stage,target,workspace FROM room_jobs WHERE ended=0 AND
                         (stage IN ('ag_wait','ag_read') OR (stage='accepting' AND target<>'') OR
                         (client='antigravity' AND stage IN ('talk_wait','talk_read'))) ORDER BY id"))
                     {
-                        if (row.Text("stage").StartsWith("ag_")) row["target"] = link.ag_thread;
+                        if (row.Text("stage").StartsWith("ag_")) { row["target"] = link.ag_thread; row["workspace"] = ""; }
                         Discussion discussion;
                         if (row.Text("stage").StartsWith("talk_") && activeDiscussions.TryGetValue(row.Number("id"), out discussion))
                             row["turn"] = discussion.Index;
@@ -40,7 +40,7 @@ namespace AgentRoom
                         var signal = pair.Value;
                         if (signal.Client == "antigravity" && signal.Until > Shared.Now)
                             watch.Add(new Map { { "reader", pair.Key }, { "stage", "member" },
-                                { "target", signal.Target }, { "generation", signal.Generation } });
+                                { "target", signal.Target }, { "workspace", signal.WorkspaceKey }, { "generation", signal.Generation } });
                     }
                     work["watch"] = watch;
                 }
@@ -95,6 +95,18 @@ namespace AgentRoom
                     job.Text("target") == "" || !Paths.Same(job.Text("target"), req.Text("target")) ||
                     job.Text("profile") != req.Text("profile") || job.Text("client") != "antigravity")
                     throw new InvalidOperationException("目标会话或监听器已变化。");
+                string workspace = job.Text("workspace");
+                if (workspace == "ag:lookup")
+                {
+                    Guid project;
+                    if (!isInvite || job.Text("stage") != "accepting" || job.Text("mode") != "existing" ||
+                        !ProjectListener || req.Text("state") != "ready" || op != "ag.delivery" ||
+                        !Allows(InviteMembers | OtherProjects) || !req.Text("workspace").StartsWith("ag:", StringComparison.Ordinal) ||
+                        !Guid.TryParseExact(req.Text("workspace").Substring(3), "D", out project) || project == Guid.Empty)
+                        throw new InvalidOperationException("无法核对受邀对话的 Antigravity 项目。");
+                    workspace = "ag:" + project.ToString();
+                }
+                if (workspace != req.Text("workspace")) throw new InvalidOperationException("受邀对话所属项目已改变。");
                 bool complete = op == "ag.result";
                 if (isInvite)
                 {
@@ -104,8 +116,12 @@ namespace AgentRoom
                         Guid input;
                         if (!Guid.TryParseExact(req.Text("input_id"), "D", out input) || req.Number("offset", -1) < 0)
                             throw new InvalidOperationException("未提供本次投递标识。");
-                        db.Query(@"INSERT INTO room_invite_inputs(job_id,fingerprint,input_id,step_offset) VALUES(?,?,?,?)",
-                            job["id"], ChannelDigest(job.Text("profile"), "antigravity", job.Text("target")), input.ToString(), req.Number("offset"));
+                        Atomic(() => {
+                            if (workspace != job.Text("workspace"))
+                                db.Query("UPDATE room_jobs SET workspace=? WHERE id=?", workspace, job["id"]);
+                            db.Query(@"INSERT INTO room_invite_inputs(job_id,fingerprint,input_id,step_offset) VALUES(?,?,?,?)",
+                                job["id"], ChannelDigest(job.Text("profile"), "antigravity", job.Text("target"), workspace), input.ToString(), req.Number("offset"));
+                        });
                     }
                     if (complete)
                     {
@@ -148,7 +164,7 @@ namespace AgentRoom
             }
             if (op == "invite.accept")
             {
-                if (!isInvite || job.Text("stage") != "accepting" || fromAdmin || sender.Length == 0 ||
+                if (!isInvite || job.Text("stage") != "accepting" || job.Text("workspace") != "" || fromAdmin || sender.Length == 0 ||
                     ((job.Text("mode") == "existing" || job.Text("review") == "auto" || job.Text("target") != "") &&
                         !Paths.Same(job.Text("target"), sender)) ||
                     req.Text("agent") != job.Text("profile"))
@@ -193,6 +209,11 @@ namespace AgentRoom
             var job = db.One(@"SELECT * FROM room_jobs WHERE stage IN ('approved','reconciling') AND ended=0
                 AND (stage='reconciling' OR review<>'auto' OR ?=1) ORDER BY id LIMIT 1", supportsAuto ? 1 : 0);
             if (ListenerNeedsUpdate || !listenerReady) job = null;
+            if (job != null && job.Text("workspace") != "" && !ProjectListener)
+            {
+                Finish(job, "failed", "跨项目邀请需要新版 Antigravity 监听器，请在成员页更新。");
+                return new Map();
+            }
             bool inviteMember = job != null;
             if (!inviteMember)
             {
@@ -214,6 +235,7 @@ namespace AgentRoom
                 string profile = job.Text("profile");
                 dispatch["mode"] = job.Text("mode");
                 dispatch["target"] = job.Text("target");
+                dispatch["workspace"] = job.Text("workspace");
                 dispatch["profile"] = profile;
                 dispatch["review"] = job.Text("review");
                 dispatch["title"] = "Agent Room · " + room.name + " · " + MemberId.Parse(profile).Title;
@@ -283,12 +305,12 @@ namespace AgentRoom
                 case "invite":
                     return header + "请判断这一项 Antigravity 邀请。确认后用 decision=approve 授权房间按用户在聊天室或表单锁定的目标发送邀请。" +
                         "数据区\n" + Shared.Json(new { mode = job.Text("mode"), profile = job.Text("profile"), review = job.Text("review"),
-                            role = job.Text("note"), target = job.Text("target") });
+                            role = job.Text("note"), target = job.Text("target"), cross_project = job.Text("workspace") != "" });
                 default:
                     string body = db.One("SELECT body FROM messages WHERE id=?", job.Number("source")).Text("body");
                     var question = new Map { { "message", body }, { "messages", DirectParent(job.Number("source")) } };
                     names.Present(question);
-                    return header + "仅就以下问题及直接引用给出简短中文答复，使用 decision=report 和 reply。需要邀请时请用户在成员页确认。" +
+                    return header + "仅就以下问题及直接引用给出简短中文答复，使用 decision=report 和 reply。询问邀请时说明需要的模型或对话，只有已锁定目标的邀请请求可以执行。" +
                         "数据区\n" + Shared.Json(question);
             }
         }

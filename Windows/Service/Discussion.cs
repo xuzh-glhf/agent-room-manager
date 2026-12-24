@@ -11,14 +11,16 @@ namespace AgentRoom
         // only the participants with an answer or a quoted contribution.
         sealed class Discussion
         {
-            public int Id, Index, Topic, Parent, Previous;
+            public int Id, Index, Topic, Parent, Previous, TaskId;
             public string Mode, Ticket;
             public volatile bool Cancelled;
             public List<Map> Members;
             public Dictionary<string, int> Latest;
             public bool Optional, Skipped;
             public bool Alignment { get { return Mode == "align_share" || Mode == "align_join"; } }
-            public bool Direct { get { return Mode == "direct" || Alignment; } }
+            public bool Synchronizing { get { return Mode == "task_sync"; } }
+            public bool Direct { get { return Mode == "direct" || Alignment || Synchronizing; } }
+            public List<Map> TaskUpdates;
             public AlignmentBrief Brief;
             public int Round { get { return Direct ? 0 : 1 + Index / Members.Count; } }
             public int Position { get { return Index % Members.Count; } }
@@ -90,7 +92,7 @@ namespace AgentRoom
             {
                 if (Direct)
                 {
-                    EndReason = Alignment ? "已完成状态对齐并确认分工。" :
+                    EndReason = Synchronizing ? "已确认收到任务板更新，未派发任务。" : Alignment ? "已完成状态对齐并确认分工。" :
                         Skipped ? "成员判断无需回复。" : "已收到直接回复。";
                     return Index == 0;
                 }

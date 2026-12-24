@@ -1,0 +1,147 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace AgentRoom
+{
+    internal sealed partial class RoomStore
+    {
+        void InitializeTaskBoard()
+        {
+            // Keep stable IDs for existing rooms. Each change has a version
+            // independent of the wall clock (two writes can share a millisecond).
+            db.Query(@"CREATE TABLE IF NOT EXISTS room_task_meta (
+                task_id INTEGER PRIMARY KEY,version INTEGER NOT NULL DEFAULT 1,origin_id INTEGER)");
+            db.Query(@"INSERT OR IGNORE INTO room_task_meta(task_id) SELECT id FROM tasks");
+            db.Query(@"CREATE TRIGGER IF NOT EXISTS room_task_created AFTER INSERT ON tasks
+                BEGIN INSERT INTO room_task_meta(task_id) VALUES(NEW.id); END");
+            db.Query(@"CREATE TRIGGER IF NOT EXISTS room_task_changed AFTER UPDATE ON tasks
+                BEGIN UPDATE room_task_meta SET version=version+1 WHERE task_id=NEW.id; END");
+            db.Query(@"CREATE TABLE IF NOT EXISTS room_task_history (
+                task_id INTEGER NOT NULL,job_id INTEGER PRIMARY KEY,source INTEGER NOT NULL,
+                reader TEXT NOT NULL,result INTEGER)");
+            db.Query("CREATE INDEX IF NOT EXISTS room_task_past ON room_task_history(task_id,job_id)");
+            db.Query(@"CREATE TABLE IF NOT EXISTS room_task_seen (
+                reader TEXT COLLATE NOCASE NOT NULL,channel TEXT NOT NULL,task_id INTEGER NOT NULL,
+                version INTEGER NOT NULL,seen_at INTEGER NOT NULL,PRIMARY KEY(reader,channel,task_id))");
+        }
+
+        const string TaskColumns = @"SELECT t.*,v.version,v.origin_id,d.source AS message_id,d.result AS result_id,
+            d.job_id AS dispatch_id,j.stage AS dispatch_stage,CASE WHEN j.ended=0 THEN 1 ELSE 0 END AS dispatch_active,
+            CASE WHEN d.result IS NULL AND j.stage IN ('failed','cancelled') THEN j.detail END AS dispatch_error
+            FROM tasks t JOIN room_task_meta v ON v.task_id=t.id
+            LEFT JOIN room_dispatches d ON d.task_id=t.id LEFT JOIN room_jobs j ON j.id=d.job_id ";
+
+        List<Map> Tasks()
+        {
+            var cards = db.Query(TaskColumns + "ORDER BY (t.state='done'),t.updated_at DESC,t.id DESC LIMIT 200");
+            if (cards.Count == 0) return cards;
+            var attempts = db.Query(@"SELECT h.task_id,h.source AS message_id,h.result AS result_id,h.reader,j.stage
+                FROM room_task_history h LEFT JOIN room_jobs j ON j.id=h.job_id
+                WHERE h.task_id IN (SELECT id FROM tasks ORDER BY (state='done'),updated_at DESC,id DESC LIMIT 200)
+                ORDER BY h.job_id DESC").ToLookup(r => r.Number("task_id"));
+            foreach (var card in cards)
+            {
+                var history = attempts[card.Number("id")].ToList();
+                if (history.Count == 0) continue;
+                foreach (var entry in history) entry["reader"] = names.Display(entry.Text("reader"));
+                card["history"] = history;
+            }
+            return cards;
+        }
+
+        // A browser can explicitly dispatch a reviewed card to one bound
+        // conversation. No agent, MCP tool, description or quoted text can
+        // select additional recipients or convert a board update into work.
+        void BoardTask(string op, Map request, Map result)
+        {
+            if (op == "task.sync")
+            {
+                SynchronizeTasks(request, result);
+                return;
+            }
+            bool create = op == "task.add";
+            int id;
+            if (create)
+            {
+                id = Update("task.add", request, "web").Number("id");
+                if (request.ContainsKey("origin_id"))
+                {
+                    int origin = request.Number("origin_id");
+                    if (origin <= 0 || db.One("SELECT id FROM messages WHERE id=?", origin) == null)
+                        throw new ArgumentException("引用的消息不在当前房间。");
+                    db.Query("UPDATE room_task_meta SET origin_id=? WHERE task_id=?", origin, id);
+                }
+            }
+            else id = request.Number("id");
+            var card = db.One(TaskColumns + "WHERE t.id=?", id);
+            if (card == null) throw new ArgumentException("没有找到这张任务卡。");
+            if (create && request.Text("assignee") == "")
+            {
+                result["item"] = card;
+                return;
+            }
+            if (!create && request.Number("version") != card.Number("version"))
+                throw new InvalidOperationException("任务已变化，请刷新后核对最新内容再派发。");
+            if (card.Text("state") == "done") throw new InvalidOperationException("已完成的任务请先重新打开。");
+            if (card.Number("dispatch_active") != 0)
+                throw new InvalidOperationException("本卡已派发，请等待这次处理结束或取消后再派发。");
+            var actor = TaskRecipient(request.Text("assignee"), request.Text("contact"));
+            string reader = actor.Text("reader");
+            string note = request.Text("instruction").Trim();
+            if (note.Length > 1600 || note.Contains('\0')) throw new ArgumentException("本次补充要求最多 1600 字。");
+            int reference = card.Number("origin_id");
+            if (card.Number("dispatch_id") > 0)
+            {
+                // Retire only a terminal attempt. Its original instruction,
+                // failure state and answer remain available from this card.
+                db.Query(@"INSERT INTO room_task_history(task_id,job_id,source,reader,result)
+                    SELECT task_id,job_id,source,reader,result FROM room_dispatches WHERE task_id=?", id);
+                db.Query("DELETE FROM room_dispatches WHERE task_id=?", id);
+                if (reference == 0)
+                {
+                    reference = card.Number("message_id");
+                    db.Query("UPDATE room_task_meta SET origin_id=? WHERE task_id=?", reference, id);
+                }
+            }
+            db.Query("UPDATE tasks SET owner=?,state='todo',updated_at=? WHERE id=?", reader, Shared.Now, id);
+            string body = "@" + names.Display(reader) + " 请处理任务 #" + id + "「" + card.Text("title") + "」。";
+            if (card.Text("description") != "") body += "\n\n" + card.Text("description");
+            if (note != "") body += "\n\n本次要求\n" + note;
+            var post = new Map { { "kind", "task" }, { "body", body }, { "speakers", new[] { names.Display(reader) } } };
+            if (reference > 0) post["reply_to"] = reference;
+            var message = Update("post", post, "web");
+            StartDiscussion(message, post, result, new List<Map> { actor }, id);
+            result["item"] = db.One(TaskColumns + "WHERE t.id=?", id);
+            result["message_id"] = message["id"];
+        }
+
+        int BindTask(Discussion session, Map message, int id)
+        {
+            if (id == 0)
+            {
+                string body = message.Text("body");
+                string title = MemberId.Mention.Replace(body, "").Trim().TrimStart('，', ',', '：', ':').Trim();
+                if (title == "") title = "任务 #" + session.Topic;
+                long now = Shared.Now;
+                db.Query(@"INSERT INTO tasks(title,description,creator,owner,created_at,updated_at)
+                    VALUES(?,?,'web',?,?,?)", Short(title.Split('\n')[0].Trim(), 90),
+                    body == title && title.Length <= 90 ? "" : Short(body, 4000), session.Speaker["reader"], now, now);
+                id = (int)db.LastId;
+                if (message.Number("reply_to") > 0)
+                    db.Query("UPDATE room_task_meta SET origin_id=? WHERE task_id=?", message["reply_to"], id);
+            }
+            db.Query("INSERT INTO room_dispatches(task_id,job_id,source,reader) VALUES(?,?,?,?)",
+                id, session.Id, session.Topic, session.Speaker["reader"]);
+            return id;
+        }
+
+        void RecordTaskResult(Discussion session, int message)
+        {
+            if (session.TaskId <= 0) return;
+            db.Query(@"UPDATE room_dispatches SET result=? WHERE task_id=? AND job_id=? AND reader=?",
+                message, session.TaskId, session.Id, session.Speaker["reader"]);
+            db.Query("UPDATE tasks SET updated_at=? WHERE id=?", Shared.Now, session.TaskId);
+        }
+    }
+}

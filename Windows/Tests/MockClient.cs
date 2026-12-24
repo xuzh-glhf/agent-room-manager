@@ -36,6 +36,8 @@ static class MockClient
             case "model/list":
                 return new { data = new[] { new { model = "gpt-6.3-astra", supportedReasoningEfforts = new[] {
                     new { reasoningEffort = "high" }, new { reasoningEffort = "ultra" }, new { reasoningEffort = "persistent" } } } } };
+            case "project/list": return new { data = new[] { new { id = "fixture-project", name = "其他项目",
+                roots = new[] { new { path = Path.GetTempPath() } } } } };
             case "thread/read": return new { thread = Thread((string)args["threadId"]) };
             case "thread/list": return new { data = new[] { Thread(Primary), Thread(Member), Thread("00000000-0000-4000-8000-000000000099") } };
             case "account/rateLimits/read":

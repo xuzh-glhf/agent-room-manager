@@ -13,8 +13,9 @@ namespace AgentRoom
     // connection, no arbitrary file paths, forwarding or daemon controls.
     internal sealed class Board : IDisposable
     {
-        static readonly string[] Allowed = { "board", "tail", "message", "search", "post", "task.add", "task.claim", "task.update", "decision.add",
-            "invite.catalog", "invite.add", "invite.verify", "request.cancel", "admin.upgrade", "admin.plan", "usage.read" };
+        static readonly string[] Allowed = { "board", "tail", "message", "search", "post", "task.add", "task.claim", "task.update", "task.dispatch", "task.sync", "decision.add",
+            "invite.catalog", "invite.add", "invite.verify", "request.cancel", "admin.upgrade", "admin.plan", "usage.read",
+            "admin.policy" };
         readonly string session = Shared.Secret();
         readonly Action<string> log;
         readonly SemaphoreSlim slots = new SemaphoreSlim(32);
@@ -53,7 +54,7 @@ namespace AgentRoom
             assets["/markdown-libs.js"] = Shared.Utf8.GetBytes(Shared.Resource("markdown-it.min.js") + "\n;\n" +
                 Shared.Resource("katex.min.js"));
             assets["/board.js"] = Shared.Utf8.GetBytes(Shared.Resource("files.js") + "\n" +
-                Shared.Resource("markdown.js") + "\n" + Shared.Resource("board.js") + "\n" + Shared.Resource("invite.js"));
+                Shared.Resource("markdown.js") + "\n" + Shared.Resource("tasks.js") + "\n" + Shared.Resource("board.js") + "\n" + Shared.Resource("invite.js"));
             assets["/highlight.js"] = Shared.Utf8.GetBytes("self.Prism={manual:true,disableWorkerMessageHandler:true};\n" +
                 Shared.Resource("prism.min.js") + "\n;\n" + Shared.Resource("highlight.js"));
             assets["/board.css"] = Shared.Utf8.GetBytes(Shared.Resource("board.css") + "\n" + Shared.Resource("markdown.css"));

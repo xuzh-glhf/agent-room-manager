@@ -236,6 +236,9 @@ NAME 格式为 模型与版本-强度，例如 gpt-6.3-astra-ultra。
                 if (!result.ContainsKey(field)) continue;
                 var lines = new List<string>();
                 foreach (var row in (IEnumerable)result[field]) lines.Add(FormatItem(new Map((IDictionary<string, object>)row)));
+                if (field == "messages")
+                    foreach (var update in result.Rows("task_updates"))
+                        lines.Add("任务更新（仅供参考） " + FormatItem(update));
                 if (lines.Count == 0) return result.Flag("timed_out") ? "等待超时" : "暂无记录";
                 return string.Join(Environment.NewLine, lines);
             }

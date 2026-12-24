@@ -71,7 +71,7 @@ function fixture(manual = false) {
     },
   };
   // The production bundle is a single script, as served by Board.cs.
-  const bundle = source('files.js') + '\n' + source('markdown.js') + '\n' + source('board.js') + '\n' + source('invite.js');
+  const bundle = source('files.js') + '\n' + source('markdown.js') + '\n' + source('tasks.js') + '\n' + source('board.js') + '\n' + source('invite.js');
   const context = vm.createContext(globals);
   new vm.Script(bundle.replace('switchView(location.hash.slice(1));\nrefresh();', '') +
     '\nstate.snapshot={agents:[],admin:{bound:true,delegate:true,ag_online:true}};').runInContext(context);
@@ -93,7 +93,7 @@ test('new invite uses selected model, effort and note', async () => {
 test('existing profiles lock, switching clients clears the previous window', async () => {
   const { nodes: n, modes, calls } = fixture();
   await n.invite.onclick();
-  modes[1].onclick();
+  await modes[1].onclick();
   assert.equal(n['invite-confirm'].disabled, true);
   n['invite-thread'].value = memberId;
   n['invite-thread'].onchange();
@@ -137,11 +137,12 @@ test('RoomAdmin is selectable, write permission is optional and resets on remova
   row.onclick();
   assert.equal(n.body.value, '你好 @RoomAdmin ');
   assert.equal(n['admin-options'].hidden, false);
-  n.manage.checked = true;
+  assert.equal(n.manage.checked, true);
+  n.manage.checked = false;
   n.body.value = 'abc@RoomAdmin @RoomAdmin.ext';
   n.body.oninput({});
   assert.equal(n['admin-options'].hidden, true);
-  assert.equal(n.manage.checked, false);
+  assert.equal(n.manage.checked, true);
 });
 
 test('ordinary quota questions stay local, work requests retain their target', () => {

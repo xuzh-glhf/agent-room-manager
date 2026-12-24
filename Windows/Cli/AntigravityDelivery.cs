@@ -120,7 +120,7 @@ namespace AgentRoom
             });
         }
 
-        Map ConfirmTarget(string target)
+        Map ConfirmTarget(string target, Map work)
         {
             Guid guid;
             if (!Guid.TryParseExact(target, "D", out guid) || guid == Guid.Empty ||
@@ -128,7 +128,14 @@ namespace AgentRoom
                 throw new DeliveryException("project");
             var response = LocalCall(Conversations, "GetConversation", new { conversationId = target });
             var conversation = response.ContainsKey("conversation") ? response.Child("conversation") : response;
-            if (!Paths.Same(conversation.Text("id"), target) || !Paths.Same(conversation.Child("metadata").Text("projectId"), projectId))
+            string actual = conversation.Child("metadata").Text("projectId");
+            string scope = work.Text("workspace");
+            if (!Paths.Same(conversation.Text("id"), target) || string.IsNullOrEmpty(actual))
+                throw new DeliveryException("project");
+            if (scope == "ag:lookup" && work.Text("native") == "invite" && work.Text("mode") == "existing" &&
+                !work.Flag("observeOnly") && Guid.TryParseExact(actual, "D", out guid) && guid != Guid.Empty)
+                work["workspace"] = "ag:" + guid.ToString();
+            else if (scope == "" ? !Paths.Same(actual, projectId) : !Paths.Same(scope, "ag:" + actual))
                 throw new DeliveryException("project");
             return conversation;
         }
@@ -141,6 +148,7 @@ namespace AgentRoom
             req["target"] = target;
             req["binding"] = local.key;
             req["state"] = state;
+            req["workspace"] = work.Text("workspace");
             req["profile"] = work.Text("profile");
             if (state == "ready")
             {
@@ -187,7 +195,7 @@ namespace AgentRoom
                 target = CreateMemberConversation(work.Text("title"), model.Id, work.Text("review") == "auto");
                 RegisterTarget(destination, local, work, target);
             }
-            var conversation = ConfirmTarget(target);
+            var conversation = ConfirmTarget(target, work);
             int offset = StepCount(target);
             if (work.Flag("empty") && conversation.Child("annotations").Text("title") != work.Text("title"))
                 throw new DeliveryException("project");
@@ -256,7 +264,7 @@ namespace AgentRoom
         // It has no code path to CreateConversation or SendUserCascadeMessage.
         void CheckExistingReceipt(Room destination, CodexLink local, Map work, string target, ModelChoice model)
         {
-            var conversation = ConfirmTarget(target);
+            var conversation = ConfirmTarget(target, work);
             if (conversation.Child("state").Text("runState") == "RUN_STATE_RUNNING")
                 throw new DeliveryException("busy");
             if (work.Text("input_id") == "" && (!work.Flag("empty") ||
@@ -307,7 +315,7 @@ namespace AgentRoom
                 catch (Exception) { return; } // cancelled, expired, changed listener or room stopped
                 try
                 {
-                    string run = ConfirmTarget(target).Child("state").Text("runState");
+                    string run = ConfirmTarget(target, work).Child("state").Text("runState");
                     int count = StepCount(target);
                     if (count < offset) throw new DeliveryException("changed");
                     if (count > offset)

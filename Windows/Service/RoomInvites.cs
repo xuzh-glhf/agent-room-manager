@@ -8,10 +8,23 @@ namespace AgentRoom
     internal sealed partial class RoomStore
     {
         readonly object catalogSync = new object();
-        Map cachedCatalog;
-        long catalogAt;
+        sealed class CatalogSnapshot
+        {
+            public long At;
+            public string Scope;
+            public Map Data;
+        }
 
-        void ClearCatalog() { cachedCatalog = null; catalogAt = 0; }
+        // A lookup in another tab must not change the target of an open
+        // invitation form. Keep a bounded set of short-lived, immutable lists.
+        readonly List<CatalogSnapshot> catalogs = new List<CatalogSnapshot>();
+        void ClearCatalog() { catalogs.Clear(); }
+
+        Map CatalogFor(string session)
+        {
+            var item = catalogs.FirstOrDefault(c => c.Data.Text("session") == session && Shared.Now - c.At < 600000);
+            return item == null ? null : item.Data;
+        }
 
         static Map ModelOption(string model, params string[] efforts)
         {
@@ -25,19 +38,33 @@ namespace AgentRoom
             }).ToList();
         }
 
-        Map InvitationCatalog()
+        Map InvitationCatalog(bool external = false, bool refresh = false, string onlyHost = null)
         {
             lock (catalogSync)
             {
                 CodexLink pinned;
+                int generation;
+                string scope;
+                var projects = new List<CodexWorkspace>();
                 lock (sync)
                 {
                     if (closed) throw new IOException("房间正在关闭。");
-                    if (cachedCatalog != null && Shared.Now - catalogAt < 10000) return cachedCatalog;
                     pinned = link;
+                    external = external && pinned != null && Allows(OtherProjects | InviteMembers);
+                    if (!Allows(RemoteProjects)) onlyHost = "";
+                    scope = !external ? "current" : onlyHost == null ? "all" : "host:" + onlyHost;
+                    catalogs.RemoveAll(c => Shared.Now - c.At >= 600000);
+                    var recent = catalogs.LastOrDefault(c => c.Scope == scope);
+                    if (!refresh && recent != null && Shared.Now - recent.At < 30000) return recent.Data;
+                    generation = projectGeneration;
+                    if (external && onlyHost != "")
+                        projects = CodexWorkspace.SshHosts().Where(h => onlyHost == null || Paths.Same(h, onlyHost)).Select(h =>
+                            new CodexWorkspace { Key = "scan", Root = "", Host = h, Name = h }).ToList();
                 }
                 var models = new List<Map>();
                 var threads = new List<Map>();
+                var elsewhere = new List<Map>();
+                var errors = new List<string>();
                 string error = "";
                 if (pinned != null)
                 {
@@ -45,11 +72,35 @@ namespace AgentRoom
                     {
                         using (var rpc = new CodexConnection(pinned))
                         {
-                            models = rpc.Catalog().Rows("models").ToList();
-                            threads = rpc.Threads();
+                            try { models = rpc.Catalog().Rows("models").ToList(); }
+                            catch (InvalidOperationException) { error = "暂时无法读取 Codex 模型列表。"; }
+                            foreach (var row in rpc.Threads(external))
+                                (row.Text("workspace") == "" ? threads : elsewhere).Add(row);
                         }
                     }
-                    catch (Exception) { error = "暂时无法读取本项目的 Codex 对话。请确认客户端已登录并重新打开邀请。"; }
+                    catch (Exception) { error = "暂时无法读取本机 Codex 对话，请核对登录和项目路径。"; }
+                    // Never send a conversation title, draft or message to SSH.
+                    // Read metadata only through already configured aliases. The
+                    // project is verified again when queuing and resuming.
+                    var hosts = new List<Map>[projects.Count];
+                    System.Threading.Tasks.Parallel.For(0, projects.Count,
+                        new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 3 }, i => {
+                        var project = projects[i];
+                        try
+                        {
+                            using (var rpc = new CodexConnection(pinned, project))
+                                hosts[i] = rpc.Threads(true);
+                        }
+                        catch (Exception)
+                        {
+                            hosts[i] = null;
+                        }
+                    });
+                    for (int i = 0; i < hosts.Length; i++)
+                    {
+                        if (hosts[i] == null) errors.Add(projects[i].Name + "（请检查 SSH 和远程 Codex 服务）");
+                        else elsewhere.AddRange(hosts[i]);
+                    }
                 }
                 else models.Add(ModelOption("gpt-6.3-astra", "low", "medium", "high", "xhigh", "max", "ultra"));
                 var existing = new List<Map>();
@@ -57,13 +108,16 @@ namespace AgentRoom
                     existing.Add(new Map { { "id", pinned.ag_existing }, { "title", pinned.ag_existing_title },
                         { "profile", pinned.ag_existing_profile } });
                 var result = new Map { { "codex", models }, { "antigravity", GeminiOptions() },
-                    { "codex_threads", threads }, { "antigravity_threads", existing },
-                    { "error", error }, { "manual", pinned == null }, { "session", Guid.NewGuid().ToString("N") } };
+                    { "codex_threads", threads }, { "antigravity_threads", existing }, { "other_threads", elsewhere },
+                    { "external", external }, { "project_errors", string.Join("、", errors) },
+                    { "remote_count", projects.Count }, { "error", error },
+                    { "manual", pinned == null }, { "session", Guid.NewGuid().ToString("N") } };
                 lock (sync)
                 {
-                    if (closed || link != pinned) throw new InvalidOperationException("绑定已变化，请重新打开邀请。");
-                    cachedCatalog = result;
-                    catalogAt = Shared.Now;
+                    if (closed || pinned != link || generation != projectGeneration)
+                        throw new InvalidOperationException("项目或权限发生变化，请重新打开邀请。");
+                    if (catalogs.Count >= 8) catalogs.RemoveAt(0);
+                    catalogs.Add(new CatalogSnapshot { Data = result, At = Shared.Now, Scope = scope });
                     return result;
                 }
             }
@@ -84,6 +138,7 @@ namespace AgentRoom
                 "普通消息发给已关联的普通成员，@成员 定向派发，@所有智能体 通知所有普通成员，@所有人 也包括用户。" +
                 "未点名的普通消息可自行判断是否回复。点名、群体提及、回复成员和派发任务时，收件人要分别答复。" +
                 "用 @RoomAdmin 发起管理请求。不讨论时不相互接话，少量或大量讨论通常再交流 1–2 或 3–5 轮。" +
+                "后续收件时会附任务板更新。任务摘要只提供背景，只有用户当前的派发才要求执行。执行完由房间回填结果，等用户验收。" +
                 "成员自行决定追问、补充或结束，没有新信息可以跳过。回复 A 并 @B 时 B 先处理我的要求和完整引用，默认少量讨论。";
             intro += "接受邀请时向全员打个招呼，介绍自己是 " + MemberTitle(profile) +
                 "。只判断本次邀请之前，这个会话是否已有与当前项目相关的上下文。不要把能访问房间历史当作已经读过。" +
@@ -118,15 +173,27 @@ namespace AgentRoom
             string review = req.Text("review", newGemini ? "auto" : "");
             if (newGemini ? review != "auto" && review != "inherit" : review != "")
                 throw new ArgumentException("仅新建 Antigravity 智能体可选择 Auto 或沿用项目设置。");
-            if (cachedCatalog == null || req.Text("session") != cachedCatalog.Text("session") ||
-                Shared.Now - catalogAt > 10 * 60 * 1000)
+            var cachedCatalog = CatalogFor(req.Text("session"));
+            if (cachedCatalog == null)
                 throw new InvalidOperationException("对话列表已刷新。请重新打开邀请，确认目标后再试。");
             var member = MemberId.Create(req.Text("model"), req.Text("effort"));
             string note = req.Text("note").Trim();
             if (note.Length > 240 || note.Contains('\0')) throw new ArgumentException("职责说明最多 240 字。");
-            var known = cachedCatalog.Rows(client + "_threads").FirstOrDefault(t => t.Text("id") == target);
+            string workspace = req.Text("workspace");
+            if (workspace != "" && (client != "codex" || mode != "existing" || !Allows(OtherProjects)))
+                throw new InvalidOperationException("请在管理权限里启用跨项目邀请，并选择已有 Codex 对话。");
+            if (req.Flag("cross_project"))
+            {
+                if (client != "antigravity" || mode != "existing" || !Allows(OtherProjects))
+                    throw new InvalidOperationException("请在管理权限里启用跨项目邀请。");
+                if (!ProjectListener) throw new InvalidOperationException("邀请其他 Antigravity 项目中的对话需要 v1.11.0 或更高版本的监听器。");
+                workspace = "ag:lookup";
+            }
+            var available = workspace == "" || client == "antigravity" ? cachedCatalog.Rows(client + "_threads") : cachedCatalog.Rows("other_threads");
+            var known = available.FirstOrDefault(t => t.Text("id") == target && t.Text("workspace") == workspace);
             if (client == "antigravity")
             {
+                if (workspace == "ag:lookup") known = cachedCatalog.Rows("antigravity_threads").FirstOrDefault(t => t.Text("id") == target);
                 var model = GeminiModel.Find(member.Model);
                 if (model != null)
                 {
@@ -145,7 +212,7 @@ namespace AgentRoom
                 {
                     Guid id;
                     if (client != "antigravity" || !Guid.TryParseExact(target, "D", out id) || id == Guid.Empty)
-                        throw new ArgumentException("请从本项目中选择对话，或填写有效的 Antigravity 对话 ID。");
+                        throw new ArgumentException("请从已授权项目中选择已保存的对话，或填写有效的 Antigravity 对话 ID。");
                     target = id.ToString();
                     if (cachedCatalog.Rows("antigravity_threads").Any(t => t.Text("id") == target))
                         throw new ArgumentException("请从列表选择这个已登记对话。");
@@ -155,8 +222,20 @@ namespace AgentRoom
             }
             if (mode == "new" && target.Length > 0) throw new ArgumentException("新建智能体不能指定已有对话。");
             if (link == null) return new Map { { "manual", true }, { "prompt", JoinPrompt(member.Name, note, true) } };
+            bool replace = ReplacesMember(member.Name, target);
+            var change = new Map { { "op", "invite" }, { "workspace", workspace }, { "replace", replace } };
+            AuthorizeChange(change);
+            if (replace && !req.Flag("replace"))
+                throw new InvalidOperationException("此身份已有绑定，请先确认要替换原对话。");
             CheckInvitation(client, mode, member.Name, target, review);
-            return Enqueue("invite", 0, client, mode, member.Name, target, note, 0, review);
+            if (known != null) PinProject(known);
+            return Enqueue("invite", 0, client, mode, member.Name, target, note, RequiredRights(change), review, workspace);
+        }
+
+        bool ReplacesMember(string profile, string target)
+        {
+            var channel = db.One("SELECT target FROM room_channels WHERE reader=?", names.Login(profile));
+            return channel != null && !Paths.Same(channel.Text("target"), target);
         }
 
         void CheckInvitation(string client, string mode, string profile, string target, string review)
@@ -176,6 +255,11 @@ namespace AgentRoom
                 throw new InvalidOperationException("当前监听器不支持 Auto。请在管理对话的托管终端重新连接，或选择沿用项目设置。");
             if (target.Length > 0 && (Paths.Same(target, link.thread) || Paths.Same(target, link.ag_thread)))
                 throw new ArgumentException("专用管理对话不能作为普通成员邀请。");
+            if (target != "" && db.One("SELECT reader FROM room_channels WHERE target=?", target) != null)
+                throw new InvalidOperationException("所选对话已经在本房间，无需重复邀请。");
+            if (mode == "existing" && ReplacesMember(profile, target) &&
+                activeDiscussions.Values.Concat(queuedDiscussions).Any(d => d.Members.Any(m => Paths.Same(m.Text("reader"), names.Login(profile)))))
+                throw new InvalidOperationException("原对话还有任务或讨论，请先等待结束或取消。");
             if (mode == "new" && db.One("SELECT name FROM agents WHERE name=? AND removed_at IS NULL", names.Login(profile)) != null)
                 throw new InvalidOperationException("已有同名成员。请换一个模型或强度，或邀请已有智能体。");
             if (db.One(@"SELECT id FROM room_jobs WHERE ended=0 AND category='invite' AND
@@ -200,9 +284,12 @@ namespace AgentRoom
                 db.One(@"SELECT id FROM room_jobs WHERE id>? AND category='invite' AND (profile=? OR target=?)
                     AND (ended=0 OR stage='joined')", id, job.Text("profile"), job.Text("target")) != null)
                 throw new InvalidOperationException("此邀请无法恢复，或对应成员已经绑定。");
+            AuthorizeChange(new Map { { "op", "invite" }, { "workspace", job.Text("workspace") } });
+            if (job.Text("workspace") != "" && !ProjectListener)
+                throw new InvalidOperationException("请先更新支持跨项目邀请的监听器。");
             CheckInvitation("antigravity", "new", job.Text("profile"), job.Text("target"), "");
             var sent = db.One("SELECT * FROM room_invite_inputs WHERE job_id=?", id);
-            if (sent != null && sent.Text("fingerprint") != ChannelDigest(job.Text("profile"), "antigravity", job.Text("target")))
+            if (sent != null && sent.Text("fingerprint") != ChannelDigest(job.Text("profile"), "antigravity", job.Text("target"), job.Text("workspace")))
                 throw new InvalidOperationException("项目绑定已变化，不能恢复旧回执。");
             db.Query(@"UPDATE room_jobs SET stage='reconciling',detail='只读核对迟到回执',updated_at=?,ended=0
                 WHERE id=? AND ended=1", Shared.Now, id);
@@ -221,6 +308,7 @@ namespace AgentRoom
             if (!link.HasDelegate || !listenerReady || ListenerNeedsUpdate ||
                 !Guid.TryParseExact(req.Text("target"), "D", out target) || target == Guid.Empty)
                 throw new InvalidOperationException("需要在线的新版监听器和原空会话编号。");
+            AuthorizeChange(new Map { { "op", "invite" } });
             var previous = db.One(@"SELECT j.*,t.fingerprint FROM room_jobs j
                 LEFT JOIN room_invite_targets t ON j.id=t.job_id WHERE j.id=? AND j.client='antigravity'
                 AND j.category='invite' AND j.stage='failed' AND j.mode='new' AND j.profile=? AND j.ended=1
@@ -272,13 +360,24 @@ namespace AgentRoom
 
         void AcceptMember(Map job, string token, string thread, Introduction intro)
         {
+            if (!Allows(InviteMembers | job.Number("manage")))
+                throw new InvalidOperationException("邀请权限已变更，未登记这个对话。");
+            if (job.Text("mode") == "existing" && ReplacesMember(job.Text("profile"), thread))
+            {
+                if ((job.Number("manage") & RemoveMembers) == 0 || !Allows(RemoveMembers))
+                    throw new InvalidOperationException("成员绑定已变化，请重新确认替换目标。");
+                if (activeDiscussions.Values.Concat(queuedDiscussions).Any(d => d.Members.Any(m =>
+                    Paths.Same(m.Text("reader"), names.Login(job.Text("profile"))))))
+                    throw new InvalidOperationException("原成员正在处理其他工作，本次未替换对话。");
+            }
             Atomic(() => {
                 string login = Identify(new Map { { "agent", job.Text("profile") }, { "token", token } }, false, true);
                 db.Query("DELETE FROM room_responsibilities WHERE reader IN (SELECT reader FROM room_channels WHERE target=?)", thread);
                 db.Query("DELETE FROM room_introductions WHERE reader IN (SELECT reader FROM room_channels WHERE target=?)", thread);
+                db.Query("DELETE FROM room_task_seen WHERE reader=? OR reader IN (SELECT reader FROM room_channels WHERE target=?)", login, thread);
                 db.Query("DELETE FROM room_channels WHERE target=?", thread);
-                db.Query("INSERT OR REPLACE INTO room_channels(reader,client,fingerprint,target) VALUES(?,?,?,?)",
-                    login, job.Text("client"), ChannelDigest(login, job.Text("client"), thread), thread);
+                db.Query("INSERT OR REPLACE INTO room_channels(reader,client,fingerprint,target,workspace) VALUES(?,?,?,?,?)",
+                    login, job.Text("client"), ChannelDigest(login, job.Text("client"), thread, job.Text("workspace")), thread, job.Text("workspace"));
                 RecordIntroduction(job, login, intro);
                 if (verifyOnly.Contains(job.Number("id")))
                     db.Query("UPDATE room_introductions SET alignment_id=0 WHERE job_id=?", job["id"]);

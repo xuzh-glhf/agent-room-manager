@@ -489,3 +489,47 @@ dialog input, dialog textarea { display: block; margin-top: 6px; width: 100%; re
   .heading h2 { font-size: 16px }
   #notice { width: max-content; max-width: 90vw }
 }
+
+/* Task dispatch, delivery status and per-room administration. */
+.mini-task { border: 0; width: 100%; justify-content: flex-start; text-align: left; font-size: 13px }
+.mini-task:hover { color: var(--brand); background: var(--tint) }
+.task:focus { outline: 3px solid #bec3ff; outline-offset: 2px }
+.task-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px }
+.task-actions button { font-size: 13px; padding: 7px 9px; flex: 1 0 auto; border: 0 }
+.dispatch-button { background: var(--tint); color: var(--brand) }
+.dispatch-button:hover { background: #dee1ff }
+.accept-button { background: #e6f7f1; color: #077559 }
+.accept-button:hover { background: #d4f3e7 }
+.task-history { color: var(--muted); margin-top: 10px; font-size: 12px }
+.task-history summary { cursor: pointer }
+.task-history .task-links { margin-top: 5px }
+#tasks > .heading, #agents .heading { flex-wrap: wrap }
+#task-sync-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: -6px 0 18px; font-size: 12px; color: var(--muted) }
+.sync-member { background: #e8eafe; color: #4045bd; border-radius: 7px; padding: 4px 9px; overflow-wrap: anywhere }
+.sync-member.current { color: #077559; background: #e3f4ef }
+.admin-actions { display: flex; gap: 4px 10px; flex-wrap: wrap }
+#member-preview:has(.candidate-list) { max-height: 152px; width: 100% }
+.candidate-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 }
+.candidate { font-size: 12px; color: var(--brand); padding: 5px 8px; text-align: left; overflow-wrap: anywhere; min-width: 0 }
+#editor, #task-sync-dialog, #rights-dialog { width: min(540px, 94vw) }
+#invitation { width: min(570px, 94vw) }
+.dialog-help, .catalog-info { color: var(--muted); margin: 9px 0 14px; font-size: 13px; overflow-wrap: anywhere }
+.catalog-info { display: flex; gap: 8px; justify-content: space-between; align-items: center; font-size: 12px }
+.catalog-info button { flex-shrink: 0 }
+#task-recipient { display: block; width: 100%; margin-top: 6px; font-weight: 400 }
+#editor :read-only:is(input,textarea) { background: #f7f8fc; color: #555c74 }
+#rights-list, #task-sync-choices { border-block: 1px solid var(--line); margin-block: 12px }
+dialog label.check-row { display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 11px 0; cursor: pointer }
+.check-row + .check-row { border-top: 1px solid var(--line) }
+.check-row input[type=checkbox] { margin: 3px 0 0; width: 16px; height: 16px; flex: none; accent-color: var(--brand); cursor: pointer }
+.check-row span { min-width: 0; overflow-wrap: anywhere }
+.check-row small { display: block; font-size: 12px; line-height: 1.6; margin-top: 2px; color: var(--muted); font-weight: 400 }
+.check-row:has(:disabled) { opacity: .65; cursor: default }
+#invitation #replace-field { padding: 10px; border-radius: 8px; background: #fff1e8; color: #913c1f }
+#sync-error:not(:empty), #rights-error:not(:empty) { color: #a83940; margin: 10px 0; font-size: 13px }
+@media (max-width: 600px) {
+  .message-actions { flex-wrap: wrap; gap: 4px }
+  #member-plan { flex-wrap: wrap }
+  #task-sync-status .sync-member { font-size: 11px }
+  #editor, #task-sync-dialog, #rights-dialog, #invitation { padding: 16px }
+}

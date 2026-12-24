@@ -15,7 +15,9 @@ namespace AgentRoom
             public long Until;
             public string Body;
             public CodexLink Binding;
-            public List<Map> Changes;
+            public List<Map> Changes, Prior;
+            public int Parent;
+            public bool Confirm;
         }
 
         readonly Dictionary<string, MemberPlan> memberPlans = new Dictionary<string, MemberPlan>();
@@ -89,10 +91,16 @@ namespace AgentRoom
             {
                 if (operation == "existing")
                 {
-                    foreach (var thread in catalog.Rows(client + "_threads"))
-                        yield return new Map { { "op", "invite" }, { "profile", thread["profile"] },
-                            { "client", client }, { "mode", "existing" }, { "target", thread["id"] },
-                            { "title", Short(thread.Text("title"), 65) } };
+                    var rows = catalog.Rows(client + "_threads");
+                    if (client == "codex") rows = rows.Concat(catalog.Rows("other_threads"));
+                    foreach (var thread in rows)
+                    {
+                        thread["op"] = "invite";
+                        thread["client"] = client;
+                        thread["mode"] = "existing";
+                        thread["target"] = thread["id"];
+                        yield return thread;
+                    }
                     continue;
                 }
                 foreach (var model in catalog.Rows(client))
@@ -207,6 +215,8 @@ namespace AgentRoom
         {
             foreach (var change in changes)
             {
+                AuthorizeChange(change);
+                if (change.Text("op") == "dispatch") { CheckDispatch(change); continue; }
                 string profile = change.Text("profile");
                 if (change.Text("op") == "remove")
                 {
@@ -217,52 +227,115 @@ namespace AgentRoom
                     if (db.One("SELECT id FROM room_jobs WHERE profile=? AND category='invite' AND ended=0", profile) != null)
                         throw new InvalidOperationException("该成员还有未处理完的邀请，请先在成员页查看。");
                 }
-                else CheckInvitation(change.Text("client"), change.Text("mode"), profile, change.Text("target"), change.Text("review"));
+                else
+                {
+                    if (change.Text("mode") == "existing" && change.Flag("replace") != ReplacesMember(profile, change.Text("target")))
+                        throw new InvalidOperationException("成员绑定已变化，请重新核对目标。");
+                    CheckInvitation(change.Text("client"), change.Text("mode"), profile, change.Text("target"), change.Text("review"));
+                }
             }
+        }
+
+        static string ActionSummary(Map change)
+        {
+            string profile = MemberTitle(change.Text("profile"));
+            if (change.Text("op") == "dispatch")
+                return "把任务 #" + change.Number("task_id") + "「" + Short(change.Text("title"), 70) + "」派给 " + profile;
+            if (change.Text("op") == "remove") return "移除 " + profile;
+            return (change.Text("mode") == "existing" ? "邀请 " + ConversationLabel(change) + " · " : "新建并邀请 ") +
+                profile + (change.Text("review") == "auto" ? "（Auto）" : "") +
+                (change.Flag("replace") ? "（替换现有绑定）" : "") +
+                (change.Text("note") == "" ? "" : "，负责" + change.Text("note"));
         }
 
         Map PreviewMemberPlan(Map request)
         {
             string body = Required(request, "body", 8000);
-            if (body.Length > 800 || !MemberId.Mention.Matches(body).Cast<Match>().Any(m => Paths.Same(m.Groups[1].Value, CodexLink.Admin)))
-                return new Map { { "hint", "请在简短的 @RoomAdmin 消息中单独说明需要邀请或移除的成员。" } };
-            // Catalog lookup may contact the local app-server. Never hold the
-            // room lock while it runs and never send a draft to the model.
-            bool invites = Regex.IsMatch(body, InviteVerbs + "|进群", RegexOptions.IgnoreCase);
-            Map catalog = invites ? InvitationCatalog() : null;
+            int parent = request.Number("reply_to");
+            if (body.Length > 1800 || !MemberId.Mention.Matches(body).Cast<Match>().Any(m => Paths.Same(m.Groups[1].Value, CodexLink.Admin)))
+                return new Map { { "hint", "请在一条 @RoomAdmin 消息中说明要操作的成员或任务。" } };
+            List<Map> prior;
+            Map dispatch;
+            CodexLink pinned;
+            int generation;
             lock (sync)
             {
-                if (closed || link == null || (invites && cachedCatalog != catalog))
-                    throw new InvalidOperationException("管理组已更改，请重新确认。");
-                var changes = ParseMembers(body, catalog);
+                RequireAdmin();
+                pinned = link;
+                generation = projectGeneration;
+                prior = InvitationHistory(body, parent);
+                dispatch = DispatchIntent(AdminText(body));
+            }
+            var messages = prior.Select(r => AdminText(r.Text("body"))).Concat(new[] { AdminText(body) }).ToList();
+            string command = string.Join("\n", messages.Select(InstructionPart));
+            if (Regex.IsMatch(command, @"(?:暂不|不要|无需|还没|别(?:再|去)?(?:拉|请|加|邀|移|派)|不用|取消|禁止|不允许|不想|不同意|do\s+not|don't|cancel)", RegexOptions.IgnoreCase))
+                return new Map { { "hint", "未安排操作，将按普通管理消息处理。" } };
+            bool invites = dispatch == null && Regex.IsMatch(command, InviteVerbs + "|" + InviteIntent, RegexOptions.IgnoreCase);
+            bool external = invites && (NamedRequest(command) || Regex.IsMatch(command, "已有|现有|existing", RegexOptions.IgnoreCase));
+            // No drafts are sent to clients. Look up authorized metadata
+            // outside the room lock, then recheck grants and binding.
+            var host = HostName.Matches(command).Cast<Match>().Select(m => m.Groups["name"].Value.Trim()).LastOrDefault();
+            string qualifiers = QuotedName.Replace(command, " ");
+            if (host == null && !Regex.IsMatch(qualifiers, @"远程|远端|remote|ssh", RegexOptions.IgnoreCase) &&
+                Regex.IsMatch(qualifiers, @"本地|本机|local\b|antigravity|gemini|carbon|neon|helium|hydrogen", RegexOptions.IgnoreCase)) host = "";
+            Map catalog = invites ? InvitationCatalog(external, false, host) : null;
+            lock (sync)
+            {
+                if (closed || link == null || link != pinned || generation != projectGeneration || (invites && CatalogFor(catalog.Text("session")) != catalog))
+                    throw new InvalidOperationException("管理组或权限已更改，请重新确认。");
+                List<Map> changes;
+                var matches = external ? NamedInvites(messages, catalog) : null;
+                if (matches != null)
+                {
+                    string choice = request.Text("choice");
+                    if (choice != "")
+                    {
+                        matches = matches.Where(t => t.Text("id") == choice && t.Text("workspace") == request.Text("workspace") &&
+                            t.Text("client") == request.Text("client")).ToList();
+                        if (matches.Count != 1) throw new ArgumentException("所选对话已经变化，请重新选择。");
+                        matches[0]["selected"] = true;
+                    }
+                    if (matches.Count != 1 || (choice == "" && matches[0].Flag("choose")))
+                        return new Map { { "hint", matches.Count > 1 ? "找到多个匹配的对话，请点选要邀请的那一个。" :
+                            "请点选目标对话，部分主机未连接或未明确指定标题。" },
+                            { "choices", matches.Select(t => new { id = t.Text("id"), workspace = t.Text("workspace"),
+                                client = t.Text("client"), label = ConversationLabel(t) + " · " + MemberTitle(t.Text("profile")) +
+                                    " · " + Short(t.Text("id"), 8) }).ToArray() } };
+                    changes = matches;
+                }
+                else if (dispatch != null) changes = new List<Map> { dispatch };
+                else changes = ParseMembers(messages[0], catalog);
+                foreach (var change in changes.Where(c => c.Text("mode") == "existing"))
+                    change["replace"] = ReplacesMember(change.Text("profile"), change.Text("target"));
                 ValidateMembers(changes);
+                bool confirm = changes.Any(c => c.Text("op") == "remove" || c.Flag("replace") || c.Flag("repeat") ||
+                    (c.Text("op") == "dispatch" && c.Text("owner") != "" && !Paths.Same(c.Text("owner"), c.Text("profile"))));
                 long now = Shared.Now;
                 foreach (string id in memberPlans.Where(p => p.Value.Until <= now).Select(p => p.Key).ToArray()) memberPlans.Remove(id);
                 if (memberPlans.Count >= 64) memberPlans.Remove(memberPlans.OrderBy(p => p.Value.Until).First().Key);
                 string key = Guid.NewGuid().ToString("N");
-                memberPlans[key] = new MemberPlan { Until = now + 600000, Body = body, Binding = link, Changes = changes };
-                string summary = string.Join("，", changes.Select(c =>
-                    (c.Text("op") == "remove" ? "移除 " : c.Text("mode") == "existing" ? "邀请已有对话 " : "新建并邀请 ") +
-                    MemberTitle(c.Text("profile")) + (c.Text("mode") == "existing" ? "「" + c.Text("title") + "」" :
-                    c.Text("review") == "auto" ? "（Auto）" : "") +
-                    (c.Text("note") == "" ? "" : "，负责" + c.Text("note"))));
-                if (changes.Any(c => c.Text("op") != "remove"))
-                    summary += "。问候后，RoomAdmin 和每位已绑定成员各参与一次交接，会消耗模型额度。";
-                return new Map { { "plan", key }, { "summary", summary } };
+                memberPlans[key] = new MemberPlan { Until = now + 600000, Body = body, Binding = link, Changes = changes,
+                    Parent = parent, Prior = prior, Confirm = confirm };
+                string summary = string.Join("，", changes.Select(ActionSummary));
+                if (changes.Any(c => c.Text("op") == "invite"))
+                    summary += "。入房后会问候并同步分工，使用模型额度。";
+                if (dispatch != null) summary += "。将发送卡片内容和原始引用，使用模型额度。";
+                return new Map { { "plan", key }, { "summary", summary }, { "confirm", confirm } };
             }
         }
 
-        Map SubmitMemberPlan(Map message, string key)
+        Map SubmitMemberPlan(Map message, string key, bool confirmed)
         {
             MemberPlan plan;
             if (!memberPlans.TryGetValue(key, out plan) || plan.Binding != link || plan.Until < Shared.Now ||
-                message.Text("agent") != "web" || message.Text("body") != plan.Body)
-                throw new InvalidOperationException("成员变更预览已过期或内容有变化，请重新确认后发送。");
+                message.Text("agent") != "web" || message.Text("body") != plan.Body || message.Number("reply_to") != plan.Parent)
+                throw new InvalidOperationException("操作预览已过期或消息发生变化，请重新核对后发送。");
+            if (plan.Confirm && !confirmed) throw new InvalidOperationException("请确认移除、替换或再次派发操作。");
             ValidateMembers(plan.Changes);
             memberPlans.Remove(key);
-            foreach (var change in plan.Changes) change.Remove("title");
+            int rights = plan.Changes.Aggregate(0, (mask, change) => mask | RequiredRights(change));
             return Enqueue("members", message.Number("id"), "codex", "", "", "",
-                Shared.Json(new { changes = plan.Changes }), 0);
+                Shared.Json(new { changes = plan.Changes, prior = plan.Prior }), rights);
         }
 
         static List<Map> MemberChanges(Map job)
@@ -282,6 +355,13 @@ namespace AgentRoom
                     foreach (var change in changes)
                     {
                         string profile = change.Text("profile"), title = MemberTitle(profile);
+                        if (change.Text("op") == "dispatch")
+                        {
+                            BoardTask("task.dispatch", new Map { { "id", change["task_id"] }, { "version", change["version"] },
+                                { "assignee", profile }, { "contact", change["contact"] } }, new Map());
+                            lines.Add("已向 " + title + " 派发任务 #" + change.Number("task_id") + "。");
+                            continue;
+                        }
                         if (change.Text("op") == "remove")
                         {
                             string login = names.Login(profile);
@@ -290,6 +370,7 @@ namespace AgentRoom
                             db.Query("DELETE FROM room_channels WHERE reader=?", login);
                             db.Query("DELETE FROM room_introductions WHERE reader=?", login);
                             db.Query("DELETE FROM room_responsibilities WHERE reader=?", login);
+                            db.Query("DELETE FROM room_task_seen WHERE reader=?", login);
                             db.Query("UPDATE claims SET released_at=? WHERE agent=? AND released_at IS NULL", now, login);
                             db.Query("UPDATE tasks SET owner=NULL,updated_at=? WHERE owner=? AND state<>'done'", now, login);
                             removed.Add(login);
@@ -297,8 +378,9 @@ namespace AgentRoom
                             continue;
                         }
                         string client = change.Text("client");
+                        PinProject(change);
                         var invite = Enqueue("invite", job.Number("source"), client, change.Text("mode"), profile,
-                            change.Text("target"), change.Text("note"), 0, change.Text("review"));
+                            change.Text("target"), change.Text("note"), RequiredRights(change), change.Text("review"), change.Text("workspace"));
                         Stage(invite, client == "codex" ? "codex_ready" : "forwarded", "成员变更已通过，等待发送邀请");
                         lines.Add("已安排邀请 " + title + "，等待确认。");
                     }
@@ -307,7 +389,7 @@ namespace AgentRoom
             }
             catch (InvalidOperationException error)
             {
-                Finish(job, "failed", "没有执行这组成员变更。" + Short(error.Message, 180));
+                Finish(job, "failed", "没有执行本次管理操作。" + Short(error.Message, 180));
                 return;
             }
             foreach (string login in removed) memberSignals.Remove(login);

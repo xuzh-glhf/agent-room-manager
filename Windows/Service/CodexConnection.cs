@@ -72,6 +72,7 @@ namespace AgentRoom
     {
         readonly Process child;
         readonly CodexLink link;
+        readonly CodexWorkspace workspace;
         int sequence;
         Task<string> pendingRead;
         string unsettledId;
@@ -80,15 +81,28 @@ namespace AgentRoom
         public bool TurnRunning { get; private set; }
         public Func<bool> Cancelled { private get; set; }
 
-        public CodexConnection(CodexLink link)
+        public CodexConnection(CodexLink link, CodexWorkspace project = null)
         {
             this.link = link;
+            workspace = project ?? CodexWorkspace.Local(link, link.project);
             if (!Directory.Exists(link.project) || !File.Exists(link.program) ||
                 !Paths.Same(Path.GetFileName(link.program), "codex.exe"))
                 throw new InvalidOperationException("Codex 路径或项目已移动，请重新关联。");
-            var info = new ProcessStartInfo(link.program, "app-server --stdio")
+            string program = link.program, args = "app-server --stdio";
+            if (workspace.Remote)
             {
-                WorkingDirectory = link.project, UseShellExecute = false, CreateNoWindow = true,
+                CodexWorkspace.RequireHost(workspace.Host);
+                program = Path.Combine(Environment.SystemDirectory, "OpenSSH", "ssh.exe");
+                if (!File.Exists(program)) throw new InvalidOperationException("未安装 Windows OpenSSH 客户端。");
+                // This fixed command connects to an existing Codex daemon.
+                // Project paths, message text and IDs only travel in JSON.
+                args = "-T -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=8 " +
+                    "-o ClearAllForwardings=yes -o ForwardAgent=no " + workspace.Host + " codex app-server proxy";
+            }
+            else if (!Directory.Exists(workspace.Root)) throw new InvalidOperationException("所选 Codex 项目已移动或不可用。");
+            var info = new ProcessStartInfo(program, args)
+            {
+                WorkingDirectory = workspace.Remote ? link.project : workspace.Root, UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardOutputEncoding = Shared.Utf8, StandardErrorEncoding = Shared.Utf8
             };
@@ -152,17 +166,39 @@ namespace AgentRoom
             throw new TimeoutException("Codex 响应超时。请检查客户端。");
         }
 
-        Map Describe(Map item)
+        Map Describe(Map item, bool browsing = false, CodexProjectNames labels = null)
         {
             Guid uuid;
-            if (!Guid.TryParseExact(item.Text("id"), "D", out uuid) ||
-                !Paths.Same(Paths.Full(item.Text("cwd")), link.project) || item.Flag("ephemeral"))
-                throw new ArgumentException("只能选择当前项目中已保存的对话。");
+            string cwd = item.Text("cwd");
+            var scope = workspace;
+            if (browsing && !workspace.Remote)
+            {
+                scope = CodexWorkspace.Local(link, cwd);
+                if (scope.Key != "")
+                {
+                    scope.ProjectId = item.Text("projectId");
+                    scope.Key = "project:" + Shared.Digest(scope.Root.ToUpperInvariant() + "\n" + scope.ProjectId);
+                }
+            }
+            if (browsing && workspace.Remote)
+            {
+                if (!cwd.StartsWith("/", StringComparison.Ordinal) || cwd.Length > 1024)
+                    throw new ArgumentException("远程项目目录无效。");
+                scope = new CodexWorkspace { Host = workspace.Host, Root = cwd, ProjectId = item.Text("projectId"),
+                    Name = cwd.TrimEnd('/').Split('/').Last(), Key = "ssh:" + Shared.Digest(workspace.Host + "\n" + cwd + "\n" + item.Text("projectId")) };
+            }
+            if (!Guid.TryParseExact(item.Text("id"), "D", out uuid) || uuid == Guid.Empty ||
+                !scope.Matches(cwd) || (!string.IsNullOrEmpty(scope.ProjectId) && scope.ProjectId != item.Text("projectId")) ||
+                item.Flag("ephemeral") || item.Flag("archived"))
+                throw new ArgumentException("对话未保存、已归档或所属项目与本次选择不一致。");
             string model = item.Text("model"), effort = item.Text("reasoningEffort");
             var profile = MemberId.Create(model, effort);
             string name = item.Text("name").Trim();
             if (name.Length == 0) name = "未命名对话 · " + uuid.ToString().Substring(0, 8);
-            return new Map { { "id", uuid.ToString() }, { "title", name.Length > 88 ? name.Substring(0, 88) : name },
+            if (name.Length > 240) name = name.Substring(0, char.IsHighSurrogate(name[239]) ? 239 : 240);
+            return new Map { { "id", uuid.ToString() }, { "title", name }, { "workspace", scope.Key },
+                { "project", labels == null ? scope.Name : labels.Label(item, scope.Name) }, { "root", scope.Root },
+                { "project_id", item.Text("projectId") }, { "host", scope.Host }, { "remote", scope.Remote },
                 { "model", profile.Model }, { "effort", profile.Effort }, { "profile", profile.Name } };
         }
 
@@ -178,7 +214,8 @@ namespace AgentRoom
         public string Activity(string id)
         {
             var thread = Request("thread/read", new { threadId = id, includeTurns = false }).Child("thread");
-            if (!Paths.Same(id, thread.Text("id")) || !Paths.Same(link.project, Paths.Full(thread.Text("cwd")))) return null;
+            if (!Paths.Same(id, thread.Text("id")) || !workspace.Matches(thread.Text("cwd")) ||
+                (!string.IsNullOrEmpty(workspace.ProjectId) && workspace.ProjectId != thread.Text("projectId"))) return null;
             var status = thread.Child("status");
             if (status.Text("type") == "idle") return "idle";
             if (status.Text("type") != "active") return null;
@@ -205,22 +242,62 @@ namespace AgentRoom
             return new Map { { "models", models } };
         }
 
-        public List<Map> Threads()
+        IEnumerable<Map> ThreadPages(bool allProjects)
         {
-            var list = new List<Map>();
-            var page = Request("thread/list", new { cwd = link.project, limit = 100, archived = false,
-                sourceKinds = new[] { "vscode", "cli", "appServer", "exec" } });
-            foreach (var row in page.Rows("data"))
+            var cursors = new HashSet<string>(StringComparer.Ordinal);
+            string cursor = "";
+            do
             {
-                if (row.Text("id") == link.thread) continue;
-                try { list.Add(Describe(row)); }
-                catch (ArgumentException) { } // Unknown model, other workspace or unsaved session.
+                var args = new Map { { "limit", 100 }, { "archived", false }, { "currentAccountOnly", true },
+                    { "sourceKinds", new[] { "vscode", "cli", "appServer", "exec" } } };
+                if (!allProjects) args["cwd"] = workspace.Root;
+                if (cursor != "") args["cursor"] = cursor;
+                var page = Request("thread/list", args);
+                foreach (var thread in page.Rows("data")) yield return thread;
+                cursor = page.Text("nextCursor");
+            } while (cursor != "" && cursors.Add(cursor));
+        }
+
+        public List<Map> Threads(bool browsing = false)
+        {
+            var labels = new CodexProjectNames(workspace.Remote);
+            if (browsing)
+            {
+                labels.ReadDesktopLabels();
+                try
+                {
+                    var cursors = new HashSet<string>();
+                    string cursor = "";
+                    do
+                    {
+                        var args = new Map { { "limit", 100 } };
+                        if (cursor != "") args["cursor"] = cursor;
+                        var page = Request("project/list", args);
+                        foreach (var project in page.Rows("data")) labels.Add(project);
+                        cursor = page.Text("nextCursor");
+                    } while (cursor != "" && cursors.Add(cursor));
+                }
+                catch (InvalidOperationException) { } // Older app servers lack project/list.
+            }
+            var list = new List<Map>();
+            var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var row in ThreadPages(browsing))
+            {
+                string id = row.Text("id");
+                if (row.ContainsKey("canAcceptDirectInput") && row["canAcceptDirectInput"] is bool &&
+                    !(bool)row["canAcceptDirectInput"]) continue;
+                if (Paths.Same(id, link.thread) || Paths.Same(id, link.ag_thread) || !ids.Add(id)) continue;
+                try { list.Add(Describe(row, browsing, labels)); }
+                catch (ArgumentException) { } // Unusable profile or an unsaved session.
+                catch (NotSupportedException) { } // Unsupported filesystem path.
+                catch (PathTooLongException) { }
             }
             return list;
         }
 
         public string Create(MemberId member, string title)
         {
+            if (workspace.Key != "") throw new InvalidOperationException("其他项目仅允许邀请已有对话。");
             var result = Request("thread/start", new { cwd = link.project, model = member.Model,
                 ephemeral = false,
                 config = new { model_reasoning_effort = member.Effort } });
