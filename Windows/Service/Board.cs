@@ -50,9 +50,14 @@ namespace AgentRoom
             if (listener == null) return;
             assets["/"] = Shared.Utf8.GetBytes(Shared.Resource("board.html").Replace("{{session}}", session)
                 .Replace("{{identity}}", store.BoardIdentity).Replace("{{version}}", Shared.Version));
+            assets["/markdown-libs.js"] = Shared.Utf8.GetBytes(Shared.Resource("markdown-it.min.js") + "\n;\n" +
+                Shared.Resource("katex.min.js"));
             assets["/board.js"] = Shared.Utf8.GetBytes(Shared.Resource("files.js") + "\n" +
-                Shared.Resource("board.js") + "\n" + Shared.Resource("invite.js"));
-            assets["/board.css"] = Shared.Utf8.GetBytes(Shared.Resource("board.css"));
+                Shared.Resource("markdown.js") + "\n" + Shared.Resource("board.js") + "\n" + Shared.Resource("invite.js"));
+            assets["/highlight.js"] = Shared.Utf8.GetBytes("self.Prism={manual:true,disableWorkerMessageHandler:true};\n" +
+                Shared.Resource("prism.min.js") + "\n;\n" + Shared.Resource("highlight.js"));
+            assets["/board.css"] = Shared.Utf8.GetBytes(Shared.Resource("board.css") + "\n" + Shared.Resource("markdown.css"));
+            assets["/markdown-notices.txt"] = Shared.Utf8.GetBytes(Shared.Resource("NOTICES.txt"));
             using (var stream = typeof(Board).Assembly.GetManifestResourceStream("icon.png"))
             using (var reader = new BinaryReader(stream)) assets["/icon.png"] = reader.ReadBytes((int)stream.Length);
             var acceptor = new Thread(Accept) { IsBackground = true, Name = "Agent Room board" };
@@ -160,8 +165,8 @@ namespace AgentRoom
                 }
                 if (assets.ContainsKey(path))
                 {
-                    string type = path == "/" ? "text/html" : path == "/board.js" ? "text/javascript" :
-                        path == "/board.css" ? "text/css" : "image/png";
+                    string type = path == "/" ? "text/html" : path.EndsWith(".js", StringComparison.Ordinal) ? "text/javascript" :
+                        path == "/board.css" ? "text/css" : path == "/markdown-notices.txt" ? "text/plain" : "image/png";
                     Send(output, 200, type, assets[path]); return;
                 }
                 if (path == "/api/readme")

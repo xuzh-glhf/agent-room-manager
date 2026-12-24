@@ -1,0 +1,122 @@
+/* Message bodies use a separate type scale from the board's controls. */
+.md-content {
+  --md-mono: "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
+  color: #282d40; font-size: 14px; line-height: 1.73;
+  max-width: 100%; min-width: 0; margin-top: 5px;
+  overflow-wrap: anywhere; word-break: normal; text-align: left;
+}
+.md-content.md-source, .md-math-source { white-space: pre-wrap }
+.md-content :where(p, ul, ol, blockquote, figure, .md-table, .md-equation) { margin: .64em 0 }
+.md-content :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1.22em 0 .45em; line-height: 1.45; color: #1d243b;
+  font-weight: 680; letter-spacing: -.012em; text-wrap: pretty;
+}
+.md-content h1 { font-size: 1.42em }
+.md-content h2 { font-size: 1.23em }
+.md-content h3 { font-size: 1.1em }
+.md-content :is(h4, h5, h6) { font-size: 1em }
+.md-content :is(h5, h6) { color: #49526e }
+.md-content strong { font-weight: 680; color: #1d243b }
+.md-content s { color: var(--muted) }
+.md-content hr { border: 0; border-top: 1px solid var(--line); margin: 1.25em 0 }
+.md-content a, .md-notices {
+  color: #474ec9; text-underline-offset: .2em; text-decoration-thickness: 1px;
+  text-decoration-color: #a4a8e6; border-radius: 2px;
+}
+.md-content a:hover, .md-notices:hover { color: #3439a7; text-decoration-color: currentColor }
+.md-content a strong { color: inherit }
+.md-content a:focus-visible, .md-content [tabindex]:focus-visible { outline: 2px solid #9297ed; outline-offset: 1px }
+.md-image-link { font-size: .93em; font-weight: 500 }
+a.md-image-link::after { content: " ↗" }
+.md-inert-link { color: #575d75 }
+.md-content :is(ul, ol) { padding-inline-start: 1.65em }
+.md-content li { padding-inline-start: .26em; margin-block: .26em }
+.md-content li::marker { color: #616b8c; font-weight: 600; font-variant-numeric: tabular-nums }
+.md-content li > :is(ul, ol) { margin-block: .3em }
+.md-content li > p { margin-block: .42em }
+.md-content li.md-task { position: relative; list-style: none }
+.md-check {
+  position: absolute; inset-inline-start: -1.2em; top: .4em;
+  display: grid; place-items: center; width: 1em; height: 1em;
+  border: 1.5px solid #a6adc6; border-radius: 4px; line-height: 1; font-weight: 650;
+}
+.md-check.checked { color: white; border-color: #278369; background: #278369 }
+.md-content blockquote {
+  border-inline-start: 3px solid #adb3ee; border-radius: 2px 8px 8px 2px;
+  padding: .64em 1em; background: #f5f6fc; color: #4e5671;
+}
+.md-content blockquote blockquote { background: #edeff9 }
+.md-content blockquote > .link { display: flex; margin: .4em 0 0 auto }
+.md-content > :first-child, .md-content :is(blockquote, li) > :first-child { margin-top: 0 }
+.md-content > :last-child, .md-content :is(blockquote, li) > :last-child { margin-bottom: 0 }
+
+/* Tables and code scroll locally, without widening the conversation. */
+.md-table, .md-code pre, .md-equation {
+  max-width: 100%; overflow-x: auto; overscroll-behavior-inline: contain;
+  scrollbar-width: thin; scrollbar-color: #c5cae0 transparent;
+}
+.md-table { border: 1px solid #dfe3ef; border-radius: 9px }
+.md-table table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: .94em; line-height: 1.65 }
+.md-table th, .md-table td {
+  padding: .62em .93em; min-inline-size: 5.6em; vertical-align: top;
+  text-align: start; font-variant-numeric: tabular-nums;
+}
+.md-table th { color: #343e5f; background: #f0f2f9; font-weight: 650; white-space: nowrap }
+.md-table td { border-top: 1px solid #e4e7f1 }
+.md-table :is(td, th) + :is(td, th) { border-inline-start: 1px solid #e6e9f4 }
+.md-table tr:nth-child(even) td { background: #fafbfe }
+.md-table tbody tr:hover td { background: #f4f6fc }
+.md-table .md-right { text-align: right }
+.md-table .md-center { text-align: center }
+.md-content code { font-family: var(--md-mono); font-variant-ligatures: none; tab-size: 4 }
+.md-inline {
+  color: #4c4398; font-size: .91em; border-radius: 5px; background: #f0f1fa;
+  padding: .12em .34em; white-space: break-spaces;
+  box-decoration-break: clone; -webkit-box-decoration-break: clone;
+}
+.md-code { max-width: 100%; overflow: hidden; border: 1px solid #e0e4f0; background: #f8f9fd; border-radius: 10px }
+.md-code-tools {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 3px 5px;
+  background: #eff2f9; padding: 6px 9px 6px 14px; border-bottom: 1px solid #e3e6f1;
+  font-size: 12px; line-height: 1.5; color: #555f7a; user-select: none;
+}
+.md-language { margin-inline-end: auto; font-weight: 600 }
+.md-tool { padding: 3px 7px; border-radius: 6px; background: transparent; border: 0; font-size: 12px; font-weight: 550 }
+.md-tool:hover, .md-tool[aria-pressed="true"] { background: white; color: #454bbd }
+.md-code pre {
+  margin: 0; padding: 13px 15px; white-space: pre; overflow-wrap: normal;
+  font: 13px/1.7 var(--md-mono); color: #263453; direction: ltr;
+}
+.md-content .md-code pre:focus-visible { outline-offset: -2px }
+.md-code pre.md-wrapped { white-space: pre-wrap; overflow-wrap: anywhere }
+.md-code code { color: inherit; font-size: inherit; line-height: inherit }
+.md-code :is(.syntax-comment, .syntax-prolog, .syntax-doctype, .syntax-cdata) { color: #69768a; font-style: italic }
+.md-code :is(.syntax-keyword, .syntax-atrule, .syntax-important, .syntax-builtin) { color: #8143ac }
+.md-code :is(.syntax-number, .syntax-boolean, .syntax-constant, .syntax-literal, .syntax-hexcode) { color: #9b4f22 }
+.md-code :is(.syntax-string, .syntax-char, .syntax-attr-value, .syntax-inserted, .syntax-regex) { color: #087259 }
+.md-code :is(.syntax-function, .syntax-class-name, .syntax-selector, .syntax-attr-name, .syntax-property) { color: #2058a8 }
+.md-code :is(.syntax-tag, .syntax-deleted, .syntax-variable, .syntax-symbol) { color: #b4395b }
+.md-code :is(.syntax-operator, .syntax-punctuation) { color: #596684 }
+
+.md-math, .md-equation { font-family: "Cambria Math", math; font-size: 1.1em; line-height: 1.55 }
+.md-math { display: inline-block; max-width: 100%; overflow-x: auto; vertical-align: middle; scrollbar-width: thin }
+.md-equation { display: block; padding-block: .4em; text-align: center }
+.md-equation math { display: block math; width: max-content; margin-inline: auto }
+.md-math-source { font: .93em/1.7 var(--md-mono); color: #524b79 }
+.message .md-content > :is(p, ul, ol, blockquote) { max-inline-size: 104em }
+.task .md-content { font-size: 13px; color: #515976; line-height: 1.68 }
+.record .md-content { margin-top: 12px }
+#guide .md-content { margin: 0; font-size: 15px }
+#guide .md-content h1 { font-size: 1.54em }
+#guide .md-content h2 { padding-top: 18px; border-top: 1px solid var(--line) }
+.md-notices { display: inline-block; margin-top: 26px; font-size: 12px; color: var(--muted) }
+
+@media (max-width: 760px) {
+  .md-content, #guide .md-content { font-size: 14px; line-height: 1.8 }
+  .md-content h1 { font-size: 1.28em }
+  .md-code pre { font-size: 12px; padding: 10px 11px }
+  .md-table :is(th, td) { padding: .55em .7em }
+  .md-content :is(ul, ol) { padding-inline-start: 1.45em }
+  .md-code-tools { padding: 5px 6px 5px 9px }
+  .message-actions { gap: 2px }
+}

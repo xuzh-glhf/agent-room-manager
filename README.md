@@ -22,7 +22,7 @@
 
 ## 快速开始
 
-[下载 Windows 1.8.0 安装包](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.8.0/AgentRoom-Setup.exe) · [下载便携 ZIP](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.8.0/AgentRoom-Windows.zip) · [版本说明与 SHA-256 校验文件](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.8.0)
+[下载 Windows 1.9.0 安装包](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.9.0/AgentRoom-Setup.exe) · [下载便携 ZIP](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.9.0/AgentRoom-Windows.zip) · [版本说明与 SHA-256 校验文件](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.9.0)
 
 需要 Windows 10 或 11 x64、.NET Framework 4.8 和系统 SQLite。运行程序无需 WSL、Node、Python 或外部 `roomd`。
 
@@ -252,6 +252,14 @@ Codex 通过 `account/rateLimits/read` 读取默认登录账号公开的用量�
 点「回复」后，输入框上方显示原作者、编号和摘要。按 Esc 或 × 取消引用，保留草稿。点击已发消息中的引用可以定位原文。原文不在当前列表时，只读取该条消息并弹窗显示。管理员答复也关联原消息。向 `@RoomAdmin` 提问时，聊天内容只带本条和直接引用。涉及任务或决策时，再附相应的看板信息。
 
 普通成员用 `room_read` 或 `room_wait` 配合 `mentions=true` 获取直接提及、群体提及和对自己的回复。必要时用 `room_message` 传入 `{"id":42}` 单独取原文。用 `room_post` 传入 `{"body":"建议先确认交付日期","reply_to":42}`。CLI 可用 `.\room.cmd message 42` 和 `.\room.cmd post --as gemini-helium-high --reply-to 42 "建议先确认交付日期"`。请替换实际身份和消息编号。
+
+### 阅读 Markdown 和展开聊天区
+
+- 聊天记录、搜索结果、引用原文、任务描述和决策正文支持 Markdown 标题、粗体、列表、只读清单、引用、表格、链接、分隔线和代码。历史消息重新打开即按同样方式显示。「复制原文」保留标记，发送、搜索和转交给其他智能体的内容保持原样。
+- 代码块可以标注语言，支持语法高亮、自动换行和复制代码。宽表格可在表格内横向滚动。数学公式支持 `$…$`、`$$…$$`、`\(…\)` 和 `\[…\]`。不支持的表达式保留原文。建议使用支持 MathML 的新版 Edge 或 Chrome。
+- HTTP 和 HTTPS 链接在新标签页打开。本地文件路径仅以文本显示，外部图片不会自动加载。需要直接预览图片时请使用房间附件。消息中的 HTML 以文本显示。
+- 桌面聊天区随窗口扩展。点击搜索框右侧的图标可收起或恢复侧栏，浏览器为当前房间保存选择。正文和输入框用 14 像素字号，输入框会随多行草稿增高。
+- Markdown 解析、公式和高亮使用随程序分发的 markdown-it、KaTeX 和 PrismJS，均在本地运行。第三方许可位于看板「使用说明」末尾。
 
 ### 图片和文档
 

@@ -56,7 +56,7 @@ const states = { todo: '待处理', doing: '进行中', blocked: '受阻', done:
 const nav = document.querySelectorAll('nav button');
 let noticeTimer;
 
-// Render room content as text nodes, including the user-editable Markdown guide.
+// All user-supplied strings are text. Markdown builds its own allowlisted DOM.
 function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -733,7 +733,9 @@ async function showOriginal(id) {
     const original = result.messages[0];
     if (!original) { notify('找不到被引用的消息。'); return; }
     $('original-label').textContent = quoteLabel(original);
-    $('original-text').textContent = original.body;
+    $('original-text').replaceChildren(RoomMarkdown.render(original.body));
+    $('original-copy').hidden = !original.body;
+    $('original-copy').onclick = event => copyCode(original.body, event.currentTarget);
     $('original-files').replaceChildren(...(original.attachments || []).map(file => fileChip(file)));
     $('original-reply').onclick = () => { $('original-message').close(); selectReply(original); };
     if (!$('original-message').open) $('original-message').showModal();
@@ -743,7 +745,7 @@ async function showOriginal(id) {
 function replyQuote(message) {
   const quote = action('', () => showOriginal(message.id), 'reply-quote');
   const filename = message.filename || message.attachments?.[0]?.name;
-  const summary = [filename && '附件 ' + filename, message.body.replace(/\s+/g, ' ').trim()].filter(Boolean).join(' · ');
+  const summary = [filename && '附件 ' + filename, RoomMarkdown.preview(message.body)].filter(Boolean).join(' · ');
   quote.title = '查看原消息 #' + message.id;
   quote.append(el('strong', '', '回复 ' + quoteLabel(message)), el('span', '', summary || '查看原消息'));
   return quote;
@@ -779,6 +781,8 @@ function selectReply(message) {
   draft.focus();
 }
 
+const renderedMessages = new WeakMap();
+
 function messageNode(message) {
   const outer = el('article', 'message');
   outer.dataset.id = message.id;
@@ -793,19 +797,19 @@ function messageNode(message) {
   const stamp = el('time', '', time(message.created_at));
   stamp.title = new Date(message.created_at).toLocaleString('zh-CN');
   meta.append(stamp, el('span', '', '#' + message.id));
-  meta.append(action('回复', () => selectReply(message), 'link reply'));
-  const paragraph = el('p');
-  for (const [i, part] of message.body.split(/(?<![a-zA-Z0-9_.-])([@＠](?:所有智能体|所有人|[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*))/g).entries()) {
-    if (!(i % 2)) { paragraph.append(part); continue; }
-    const label = memberLabel(part.slice(1));
-    const mention = el('span', 'mention', '@' + label.title);
-    mention.title = part + (label.effort ? ' · ' + label.effort : '');
-    paragraph.append(mention);
+  const actions = el('div', 'message-actions');
+  if (message.body) {
+    const copy = action('复制原文', event => copyCode(message.body, event.currentTarget), 'link copy-source');
+    copy.title = '复制未排版的 Markdown 原文';
+    copy.setAttribute('aria-label', '复制消息 #' + message.id + ' 的 Markdown 原文');
+    actions.append(copy);
   }
+  actions.append(action('回复', () => selectReply(message), 'link reply'));
+  meta.append(actions);
   const receipt = receiptPanel(message.id, message.created_at);
   content.append(meta);
   if (message.reply) content.append(replyQuote(message.reply));
-  if (message.body) content.append(paragraph);
+  if (message.body) content.append(RoomMarkdown.render(message.body));
   if (message.attachments?.length) {
     const files = el('div', 'message-files');
     files.append(...message.attachments.map(file => fileChip(file)));
@@ -813,15 +817,29 @@ function messageNode(message) {
   }
   content.append(receipt);
   outer.append(avatar(message.agent), content);
+  renderedMessages.set(outer, message);
   return outer;
 }
 
 function renderFeed(messages, { bottom = false, prepend = false, search = false } = {}) {
   const feed = $('feed');
   const beforeHeight = feed.scrollHeight;
+  const beforeTop = feed.scrollTop;
   const nearBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60;
   $('older').hidden = search || !messages.length || messages[0].id <= 1;
-  const nodes = messages.map(messageNode);
+  const conversation = $('conversation');
+  const mounted = new Map(Array.from(conversation.querySelectorAll('.message'), node => [Number(node.dataset.id), node]));
+  const nodes = messages.map(message => {
+    const node = mounted.get(message.id);
+    const previous = node && renderedMessages.get(node);
+    // The service appends messages. Reuse unchanged entries across polls,
+    // page prepends and filtered results, including code/table scroll state.
+    if (previous && (previous === message || (previous.body === message.body && previous.agent === message.agent &&
+        previous.kind === message.kind && previous.created_at === message.created_at &&
+        JSON.stringify(previous.reply) === JSON.stringify(message.reply) &&
+        JSON.stringify(previous.attachments) === JSON.stringify(message.attachments)))) return node;
+    return messageNode(message);
+  });
   if (!nodes.length) {
     if (search) nodes.push(empty('search', '没有找到匹配的消息', '换个关键词，或清空搜索查看全部消息。'));
     else {
@@ -830,9 +848,18 @@ function renderFeed(messages, { bottom = false, prepend = false, search = false 
       nodes.push(welcome);
     }
   }
-  $('conversation').replaceChildren(...nodes);
+  if (!mounted.size || !messages.length) conversation.replaceChildren(...nodes);
+  else {
+    const keep = new Set(nodes);
+    for (const node of mounted.values()) if (!keep.has(node)) node.remove();
+    let cursor = conversation.firstElementChild;
+    for (const node of nodes) {
+      if (node !== cursor) conversation.insertBefore(node, cursor);
+      else cursor = cursor.nextElementSibling;
+    }
+  }
   refreshMessageIndicators();
-  if (prepend) feed.scrollTop += feed.scrollHeight - beforeHeight;
+  if (prepend) feed.scrollTop = beforeTop + feed.scrollHeight - beforeHeight;
   else if (bottom || nearBottom || search) {
     feed.scrollTop = feed.scrollHeight;
     $('latest').hidden = true;
@@ -879,7 +906,7 @@ function taskNode(task) {
   const meta = el('div', 'meta');
   meta.append(el('span', '', '#' + task.id), el('span', '', '创建人'), member(task.creator));
   card.append(meta, el('h3', '', task.title));
-  if (task.description) card.append(el('p', '', task.description));
+  if (task.description) card.append(RoomMarkdown.render(task.description));
   if (task.message_id) {
     const links = el('div', 'task-links');
     const jump = id => { switchView('messages'); showOriginal(id); };
@@ -932,7 +959,7 @@ function renderDecisions(records) {
     meta.append(avatar(record.agent), member(record.agent), el('time', '', time(record.created_at)),
       el('span', '', '#' + record.id));
     if (record.edited_at) meta.append(el('span', '', 'RoomAdmin 更新于 ' + time(record.edited_at)));
-    node.append(meta, el('h3', '', record.title), el('p', '', record.body));
+    node.append(meta, el('h3', '', record.title), RoomMarkdown.render(record.body));
     return node;
   });
   if (!nodes.length) nodes.push(empty('decision', '还没有决策', '发布决策类消息或在此记录讨论结论。'));
@@ -961,9 +988,16 @@ function renderMembers(snapshot) {
   renderAdministration(snapshot);
 }
 
-async function copyCode(code) {
-  try { await navigator.clipboard.writeText(code); notify('已复制'); }
-  catch { notify('剪贴板不可用，请选中文本并复制。'); }
+async function copyCode(code, button) {
+  try {
+    await navigator.clipboard.writeText(code);
+    if (!button) { notify('已复制'); return; }
+    if (!button.isConnected) return;
+    const caption = button.textContent;
+    button.textContent = '已复制';
+    button.disabled = true;
+    setTimeout(() => { button.textContent = caption; button.disabled = false; }, 1300);
+  } catch { notify('剪贴板不可用，请选中文本并复制。'); }
 }
 
 async function loadGuide() {
@@ -971,39 +1005,39 @@ async function loadGuide() {
     const response = await fetch('/api/readme', { headers: { 'X-Room-Session': session } });
     const data = await response.json();
     if (!data.ok) throw new Error(data.error);
-    const nodes = [];
-    let block = null;
-    for (const line of data.readme.split(/\r?\n/)) {
-      if (line.startsWith('```')) {
-        if (block === null) block = { lang: line.slice(3), lines: [] };
-        else {
-          const box = el('div', 'code');
-          const heading = el('div', 'heading');
-          const code = block.lines.join('\n');
-          heading.append(el('span', '', block.lang), action('复制', () => copyCode(code)));
-          box.append(heading, el('pre', '', code));
-          nodes.push(box);
-          block = null;
-        }
-      } else if (block) block.lines.push(line);
-      else if (line.startsWith('# ')) nodes.push(el('h2', '', line.slice(2)));
-      else if (line.startsWith('## ')) nodes.push(el('h3', '', line.slice(3)));
-      else if (line.startsWith('### ')) nodes.push(el('h4', '', line.slice(4)));
-      else if (line.startsWith('> ')) {
-        const quote = el('div', 'sample-prompt');
-        quote.append(el('p', '', line.slice(2)), action('复制提示', () => copyCode(line.slice(2))));
-        nodes.push(quote);
-      }
-      else if (line) {
-        const p = el('p');
-        line.replace(/^- /, '• ').split('`').forEach((part, index) => p.append(index % 2 ? el('code', '', part) : part));
-        nodes.push(p);
-      }
-    }
-    if (block) nodes.push(el('pre', '', block.lines.join('\n')));
-    $('readme').replaceChildren(...nodes);
+    const licenses = el('a', 'md-notices', 'Markdown 组件与开源许可');
+    licenses.href = '/markdown-notices.txt';
+    licenses.target = '_blank';
+    licenses.rel = 'noopener noreferrer';
+    $('readme').replaceChildren(RoomMarkdown.render(data.readme, { guide: true }), licenses);
   } catch (error) { $('readme').textContent = '无法加载使用说明。' + error.message; }
 }
+
+// Remember the panel width preference on this machine, scoped to this room.
+const summaryKey = 'agent-room:compact:' + metaValue(document, 'identity');
+function setSummaryVisibility(collapsed) {
+  const toggle = $('toggle-summary');
+  $('messages').classList.toggle('summary-collapsed', collapsed);
+  $('room-summary').hidden = collapsed;
+  toggle.setAttribute('aria-expanded', String(!collapsed));
+  toggle.title = collapsed ? '显示侧栏' : '收起侧栏';
+  toggle.setAttribute('aria-label', toggle.title);
+}
+let summaryCollapsed = false;
+try { summaryCollapsed = localStorage.getItem(summaryKey) === '1'; } catch { /* storage is optional */ }
+setSummaryVisibility(summaryCollapsed);
+$('toggle-summary').onclick = () => {
+  const feed = $('feed');
+  const atEnd = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60;
+  const first = !atEnd && $('conversation').querySelectorAll('.message');
+  const anchor = first && Array.from(first).find(item => item.getBoundingClientRect().bottom > feed.getBoundingClientRect().top);
+  const y = anchor && anchor.getBoundingClientRect().top;
+  summaryCollapsed = !summaryCollapsed;
+  setSummaryVisibility(summaryCollapsed);
+  if (atEnd) feed.scrollTop = feed.scrollHeight;
+  else if (anchor) feed.scrollTop += anchor.getBoundingClientRect().top - y;
+  try { localStorage.setItem(summaryKey, summaryCollapsed ? '1' : '0'); } catch { /* storage is optional */ }
+};
 
 function switchView(name) {
   if (!Array.from(nav).some(button => button.dataset.view === name)) name = 'messages';

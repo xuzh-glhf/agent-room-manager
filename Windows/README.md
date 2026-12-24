@@ -20,7 +20,7 @@
 
 ## 来源与发布范围
 
-[Windows 1.8.0 安装器、便携包与 SHA-256 校验值](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.8.0)
+[Windows 1.9.0 安装器、便携包与 SHA-256 校验值](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.9.0)
 
 [Agent Room for Windows](https://github.com/xuzh-glhf/agent-room-manager) 是 [RedAmancy918/agent-room-manager](https://github.com/RedAmancy918/agent-room-manager) 的独立 Windows fork，分叉基点为 [`415954e`](https://github.com/RedAmancy918/agent-room-manager/commit/415954e4743f19b36f00f0acd3d6a0d4ed937580)。感谢原作者的 macOS 多房间管理设计。Windows 版重新实现了桌面管理器、本机服务、看板、CLI 与 MCP。便携包使用独立图标，未打包上游 Swift 代码和 macOS 资源。两个平台的数据库与进程通信协议分开维护，请使用独立的数据目录。
 
@@ -243,6 +243,14 @@ Codex 通过 `account/rateLimits/read` 读取默认登录账号公开的用量�
 点「回复」后，输入框上方显示原作者、编号和摘要。按 Esc 或 × 取消引用，保留草稿。点击已发消息中的引用可以定位原文。原文不在当前列表时，只读取该条消息并弹窗显示。管理员答复也关联原消息。向 `@RoomAdmin` 提问时，聊天内容只带本条和直接引用。涉及任务或决策时，再附相应的看板信息。
 
 普通成员用 `room_read` 或 `room_wait` 配合 `mentions=true` 获取直接提及、群体提及和对自己的回复。必要时用 `room_message` 传入 `{"id":42}` 单独取原文。用 `room_post` 传入 `{"body":"建议先确认交付日期","reply_to":42}`。CLI 可用 `.\room.cmd message 42` 和 `.\room.cmd post --as gemini-helium-high --reply-to 42 "建议先确认交付日期"`。请替换实际身份和消息编号。
+
+### 阅读 Markdown 和展开聊天区
+
+- 聊天记录、搜索结果、引用原文、任务描述和决策正文支持 Markdown 标题、粗体、列表、只读清单、引用、表格、链接、分隔线和代码。历史消息重新打开即按同样方式显示。「复制原文」保留标记，发送、搜索和转交给其他智能体的内容保持原样。
+- 代码块可以标注语言，支持语法高亮、自动换行和复制代码。宽表格可在表格内横向滚动。数学公式支持 `$…$`、`$$…$$`、`\(…\)` 和 `\[…\]`。不支持的表达式保留原文。建议使用支持 MathML 的新版 Edge 或 Chrome。
+- HTTP 和 HTTPS 链接在新标签页打开。本地文件路径仅以文本显示，外部图片不会自动加载。需要直接预览图片时请使用房间附件。消息中的 HTML 以文本显示。
+- 桌面聊天区随窗口扩展。点击搜索框右侧的图标可收起或恢复侧栏，浏览器为当前房间保存选择。正文和输入框用 14 像素字号，输入框会随多行草稿增高。
+- Markdown 解析、公式和高亮使用随程序分发的 markdown-it、KaTeX 和 PrismJS，均在本地运行。第三方许可位于看板「使用说明」末尾。
 
 ### 图片和文档
 
