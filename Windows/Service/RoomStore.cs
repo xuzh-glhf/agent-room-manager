@@ -38,6 +38,7 @@ namespace AgentRoom
                 InitializeAliases();
                 InitializeAttachments();
                 InitializeActivity();
+                InitializeCardActions();
                 InitializeRouting();
             }
             catch { db.Dispose(); throw; }
@@ -315,6 +316,7 @@ namespace AgentRoom
                 {
                     var messages = (List<Map>)result["messages"];
                     WithAttachments(messages);
+                    AttachCardFeedback(messages);
                     if (browser)
                     {
                         ReplyPreviews(messages);

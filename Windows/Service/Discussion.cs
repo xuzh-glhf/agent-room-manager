@@ -20,7 +20,8 @@ namespace AgentRoom
             public bool Alignment { get { return Mode == "align_share" || Mode == "align_join"; } }
             public bool Synchronizing { get { return Mode == "task_sync"; } }
             public bool Direct { get { return Mode == "direct" || Alignment || Synchronizing; } }
-            public List<Map> TaskUpdates, DecisionUpdates, Candidates;
+            public List<Map> TaskUpdates, DecisionUpdates, Candidates, OpenTasks;
+            public bool MoreOpenTasks, CardActionsAllowed;
             public string BoardMarker;
             public int TaskVersion;
             public Map FollowUp;

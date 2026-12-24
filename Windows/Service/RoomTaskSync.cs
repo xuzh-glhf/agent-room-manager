@@ -36,7 +36,8 @@ namespace AgentRoom
                 item["title"] = Short(item.Text("title"), 96);
                 item["status"] = item.Text("state") == "done" ? "已完成" :
                     item.Text("state") == "blocked" ? "受阻" :
-                    item.Text("state") == "doing" ? item.Number("result_id") > 0 ? "待验收" : "进行中" : "待处理";
+                    item.Text("state") == "doing" ? item.Number("result_id") > 0 ? "待验收" : "进行中" :
+                    owner == "" ? "待处理" : "已认领，待开始";
             }
             return rows;
         }

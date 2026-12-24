@@ -2,7 +2,7 @@
 // execute markdown, task descriptions or links as board operations.
 const roomWorkflow = (() => {
   const labels = { confirmed: '已确认', consensus: '成员共识', proposed: '待确认', archived: '已归档' };
-  const progress = { queued: '已派发', todo: '待处理', doing: '进行中', blocked: '受阻', reply: '已回复', submitted: '已提交', done: '已完成' };
+  const progress = { queued: '已派发', claimed: '已认领', todo: '待处理', doing: '进行中', blocked: '受阻', reply: '已回复', submitted: '已提交', done: '已完成' };
   const eligible = row => row.status === 'confirmed' || row.status === 'consensus';
   const stamp = ms => new Date(ms).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   const jump = id => { switchView('messages'); showOriginal(id); };
@@ -131,12 +131,27 @@ const roomWorkflow = (() => {
     if (!state.snapshot) return;
     const links = node.querySelector('.message-workflow');
     if (!links) return;
-    const tasks = state.snapshot.tasks.filter(t => t.result_id === id || t.progress?.some(p => p.message_id === id && p.message_id !== t.message_id));
+    const receipts = renderedMessages.get(node)?.task_feedback || [];
+    const reported = new Set(receipts.filter(r => r.outcome === 'applied').map(r => r.task_id));
+    const tasks = state.snapshot.tasks.filter(t => !reported.has(t.id) && (t.result_id === id ||
+      t.progress?.some(p => p.message_id === id && p.message_id !== t.message_id)));
     const decisions = state.snapshot.decisions.filter(d => d.source === id || d.review_source === id);
-    const signature = tasks.map(t => t.id + '.' + t.version).join(',') + '/' + decisions.map(d => d.id + '.' + d.version).join(',');
+    const signature = tasks.map(t => t.id + '.' + t.version).join(',') + '/' +
+      decisions.map(d => d.id + '.' + d.version).join(',') + '/' + JSON.stringify(receipts);
     if (links.dataset.key === signature) return;
     links.dataset.key = signature;
     links.replaceChildren();
+    if (receipts.length) links.append(el('span', 'feedback-title', '看板回执'));
+    for (const row of receipts) {
+      const task = state.snapshot.tasks.find(t => t.id === row.task_id);
+      const prefix = row.task_id ? '任务 #' + row.task_id + ' · ' : '';
+      const rejected = row.outcome === 'rejected';
+      const result = rejected ? (row.action === 'claim' ? '未认领' : '未更新') + '（' + row.detail + '）' : row.detail;
+      const style = 'card-feedback ' + (rejected ? 'rejected' : 'recorded');
+      const chip = task ? action(prefix + result, () => showTask(task.id), style) : el('span', style, prefix + result);
+      chip.title = [task?.title, row.version && '操作时版本 v' + row.version].filter(Boolean).join(' · ');
+      links.append(chip);
+    }
     for (const task of tasks) {
       const event = task.progress?.find(p => p.message_id === id);
       const label = task.result_id === id ? '交付' : event ? progress[event.state] : '进度';

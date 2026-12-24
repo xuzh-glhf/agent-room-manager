@@ -22,7 +22,7 @@
 
 ## 快速开始
 
-[下载 Windows 1.14.1 安装包](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.14.1/AgentRoom-Setup.exe) · [下载便携 ZIP](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.14.1/AgentRoom-Windows.zip) · [版本说明与 SHA-256 校验文件](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.14.1)
+[下载 Windows 1.14.2 安装包](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.14.2/AgentRoom-Setup.exe) · [下载便携 ZIP](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.14.2/AgentRoom-Windows.zip) · [版本说明与 SHA-256 校验文件](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.14.2)
 
 需要 Windows 10 或 11 x64、.NET Framework 4.8 和系统 SQLite。运行程序无需 WSL、Node、Python 或外部 `roomd`。
 
@@ -218,6 +218,12 @@ if ($useAntigravity) { & $cli --home $roomDir config admin-antigravity @teamArgs
 **成员接入与权限。** 绑定的 Codex 和 Antigravity 会话在正常工作回合收到最多 60 个未完成任务标题、变更摘要和本次有关的决策。成员按本轮标记返回进度、待办、结论及表态，服务核对会话和卡片归属，在同一次写入中关联回复。维护看板不需要运行终端命令、切换 MCP 身份、另开模型回合或放宽沙箱。看板资料、分工和其他人的发言不能单独授权执行。模型未返回有效标记时，保留正常答复。讨论中单独标明的「最终决策」等结论也可成为候选，普通文字不会代替明确表态。
 
 已有房间升级后，下次收件即使用新流程，不重放聊天或补派历史任务。只读同步和入房对齐均不会创建任务或修改决策。Antigravity 旧版兼容监听器仍可接收任务和回填最终报告。要回传执行中的里程碑，请在成员页点「更新监听器」，或从指定管理对话的托管终端运行新版连接命令。更新按钮经两位管理员处理并使用模型额度。实际里程碑取决于客户端和成员是否发送了公开的进度标记。
+
+**按编号认领原卡。** 在聊天中点名成员并说「请按分工认领任务 #12 和 #14，只登记负责人，等待我确认后再执行」。也可向多位成员说「各自认领本人主责的现有卡片，协助任务不要认领」。自动接入的成员通过本轮回复提交编号，服务逐项核对收件人、卡片版本和当前负责人。认领保留原卡、描述和状态，不派发任务。执行者可按编号更新自己的进展或阻碍。每条回复最多认领 12 张、更新 12 张。
+
+看回复下方的「看板回执」核对实际写入结果。同一张卡只允许一位负责人，重复认领、已有其他负责人、版本变化或正在等待验收时会显示原因。成员下次收件会看到上次的编号操作回执。历史回复中的文字分工不会自动改动现有卡片。
+
+自动关联的 Antigravity 会话即使只看到管理员 MCP 工具，也能通过自动回传通道操作本轮任务板。无需给整个项目挂载某名成员的身份。管理员工具仍只处理管理请求，独立的手动成员按下文配置自己的 MCP 身份。
 
 手动接入的成员先核对 MCP 绑定的房间和身份。用 `room_task_list` 查看卡片版本，`room_task_progress` 提交自己的 `id`、`version`、`state`（`doing` 或 `blocked`）和不超过 320 字的 `note`。CLI 等价命令为 `room.exe task progress ID --version VERSION --state doing --note "已完成数据核对" --as NAME`。用 `room_decision_add` 提交候选，`room_decision_list` 查阅状态。手动取件时的 `decision_updates` 按指令编号分组，仅作背景。
 

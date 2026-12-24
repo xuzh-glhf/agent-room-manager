@@ -886,8 +886,8 @@ function messageNode(message) {
   }
   content.append(el('div', 'message-workflow'), receipt);
   outer.append(avatar(message.agent), content);
-  roomWorkflow.messageLinks(outer, message.id);
   renderedMessages.set(outer, message);
+  roomWorkflow.messageLinks(outer, message.id);
   return outer;
 }
 

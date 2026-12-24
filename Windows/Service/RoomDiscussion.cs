@@ -286,14 +286,18 @@ namespace AgentRoom
                     item = Update("post", new Map { { "kind", "msg" }, { "body", body },
                         { "reply_to", session.ReplyTo } }, agent, false, true);
                     messageId = item.Number("id");
-                    ReportWork(session, report, messageId);
+                    RecordTaskReport(session, report, messageId);
                     RecordBacklog(session, report, messageId);
                     RecordConclusions(session, report, messageId, body);
                 };
                 // The MCP discussion.reply path already owns a transaction.
                 if (result == null) Atomic(publish);
                 else publish();
-                if (result != null) result["item"] = item;
+                if (result != null)
+                {
+                    AttachCardFeedback(new List<Map> { item });
+                    result["item"] = item;
+                }
             }
             else
             {

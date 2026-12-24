@@ -70,7 +70,7 @@ namespace AgentRoom
 
     internal static class Shared
     {
-        public const string Version = "1.14.1";
+        public const string Version = "1.14.2";
         public const int MaxBytes = 16 * 1024 * 1024;
         public static readonly Encoding Utf8 = new UTF8Encoding(false);
 
