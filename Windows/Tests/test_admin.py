@@ -341,7 +341,7 @@ class AdminTests:
         self.native.reply = '核对结果'
         first = self.board('post', body='原文' * 100)['item']
         work = self.board('post', body='@' + name + ' 核对这条消息', reply_to=first['id'],
-                          speakers=[name], kind='task', rounds=0)
+                          speakers=[name], kind='task', discussion='none')
         self.finished(work['request']['id'], 'done')
         self.assertEqual(len(self.native.deliveries), 2)
         task = self.native.deliveries[1]

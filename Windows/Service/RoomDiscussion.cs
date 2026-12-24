@@ -9,21 +9,6 @@ namespace AgentRoom
 {
     internal sealed partial class RoomStore
     {
-        sealed class Discussion
-        {
-            public int Id, Index, Rounds;
-            public int Topic, Parent, Previous;
-            public List<Map> Direct, Members;
-            public int Count { get { return Direct.Count + Members.Count * Rounds; } }
-            public int Position { get { return Index < Direct.Count ? Index : (Index - Direct.Count) % Members.Count; } }
-            public Map Speaker { get { return (Round == 0 ? Direct : Members)[Position]; } }
-            // Round zero consists of independent answers to the user.
-            // Deliberation starts only after every direct answer.
-            public int Round { get { return Index < Direct.Count ? 0 : 1 + (Index - Direct.Count) / Members.Count; } }
-            public int ReplyTo { get { return Round == 0 ? Topic : Previous; } }
-            public string Ticket;
-        }
-
         readonly Dictionary<int, Discussion> activeDiscussions = new Dictionary<int, Discussion>();
         readonly List<Discussion> queuedDiscussions = new List<Discussion>();
 
@@ -59,9 +44,9 @@ namespace AgentRoom
         // visible roster is checked again before spending any model turns.
         void StartDiscussion(Map message, Map req, Map result)
         {
-            int rounds = req.Number("rounds");
-            if (rounds < 0 || rounds > 5) throw new ArgumentException("讨论轮次可选 0 至 5 轮。");
-            if (queuedDiscussions.Count >= 10) throw new InvalidOperationException("已有 10 条消息等待回复，请稍后发送或在成员页取消。");
+            string level = Discussion.Level(req);
+            bool discuss = level != "none";
+            if (queuedDiscussions.Select(q => q.Topic).Distinct().Count() >= 10) throw new InvalidOperationException("已有 10 条消息等待回复，请稍后发送或在成员页取消。");
             var mentions = MemberId.Mention.Matches(message.Text("body")).Cast<Match>().Select(m => m.Groups[1].Value).ToList();
             if (mentions.Any(name => Paths.Same(name, CodexLink.Admin)) || req.Flag("manage") || req.Flag("decide"))
                 throw new ArgumentException("请将管理请求和成员讨论分开发送。");
@@ -76,24 +61,20 @@ namespace AgentRoom
             var original = speakers.FirstOrDefault(p => Paths.Same(parent, p.Text("reader")));
             // Reply to A and address B. B gets the user's request and the full
             // quotation first. A participates only in the optional exchange.
-            if (rounds > 0 && original != null && !participants.Contains(original)) participants.Insert(0, original);
+            if (discuss && original != null && !participants.Contains(original)) participants.Insert(0, original);
             object selection;
             if (direct.Count == 0 || !req.TryGetValue("speakers", out selection) || !(selection is IList) ||
                 !participants.Select(p => names.Display(p.Text("reader"))).SequenceEqual(((IList)selection).Cast<object>().Select(a => a as string)))
                 throw new InvalidOperationException("参与名单已变化。请刷新并重新确认讨论成员。");
-            if (participants.Count < 2 && rounds > 0)
+            if (participants.Count < 2 && discuss)
                 throw new InvalidOperationException("智能体间讨论需要至少两位成员。只有一位时会直接回复你。");
-            // Do not hold up direct replies from connected members when the
-            // Antigravity listener is temporarily unavailable.
-            if (!online)
-            {
-                direct = direct.OrderBy(p => p.Text("client") == "antigravity").ToList();
-                if (participants.Count == direct.Count) participants = direct;
-            }
-            // A non-discussion broadcast creates an independent job for each
-            // thread. An offline harness or approval must not hold up another.
-            var batches = rounds == 0 ? direct.Select(a => new List<Map> { a }).ToList() :
-                new List<List<Map>> { participants };
+            // Each direct delivery runs independently, even for a discussion.
+            // Only the exchange of ideas needs to wait for the initial answers.
+            var latest = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            if (discuss && original != null && !direct.Contains(original))
+                latest[original.Text("reader")] = message.Number("reply_to");
+            var batches = direct.Select(person => new List<Map> { person }).ToList();
+            if (discuss) batches.Add(participants);
             if (batches.Count + activeDiscussions.Count + queuedDiscussions.Count > 32)
                 throw new InvalidOperationException("待处理的成员任务过多，请先完成或取消已有请求。");
             var added = new List<Discussion>();
@@ -102,32 +83,33 @@ namespace AgentRoom
                 foreach (var groupMembers in batches)
                 {
                     long now = Shared.Now;
+                    bool single = groupMembers.Count == 1;
+                    string mode = single ? "direct" : level;
                     db.Query(@"INSERT INTO room_jobs(category,source,client,mode,profile,target,note,manage,stage,detail,created_at,updated_at)
-                        VALUES('discussion',?,'',?,?, '',?,0,'talk_queued','同一会话的任务按顺序执行',?,?)",
-                        message.Number("id"), rounds == 0 ? "direct" : "discussion",
-                        names.Display(groupMembers[0].Text("reader")),
-                        string.Join(",", groupMembers.Select(p => p.Text("reader"))), now, now);
-                    var session = new Discussion { Id = (int)db.LastId, Rounds = rounds, Members = groupMembers,
-                        Direct = rounds == 0 ? groupMembers : direct, Topic = message.Number("id"), Parent = message.Number("reply_to") };
-                    if (message.Text("kind") == "task")
+                        VALUES('discussion',?,?,?,?, '',?,0,'talk_queued',?,?,?)",
+                        message.Number("id"), single ? groupMembers[0].Text("client") : "", mode,
+                        single ? names.Display(groupMembers[0].Text("reader")) : "",
+                        string.Join(",", groupMembers.Select(p => p.Text("reader"))),
+                        single ? "在当前会话中排队，上一项结束后发送。" : "等待成员各自答复，再开始交流。", now, now);
+                    var session = new Discussion { Id = (int)db.LastId, Mode = mode, Members = groupMembers,
+                        Latest = latest, Topic = message.Number("id"), Parent = message.Number("reply_to") };
+                    if (single && message.Text("kind") == "task")
                     {
                         string body = message.Text("body");
                         string title = MemberId.Mention.Replace(body, "").Trim().TrimStart('，', ',', '：', ':').Trim();
                         if (title == "") title = "任务 #" + session.Topic;
-                        foreach (var assignee in session.Direct)
-                        {
-                            db.Query(@"INSERT INTO tasks(title,description,creator,owner,created_at,updated_at)
-                                VALUES(?,?,'web',?,?,?)", Short(title.Split('\n')[0].Trim(), 90),
-                                body == title && title.Length <= 90 ? "" : Short(body, 4000), assignee["reader"], now, now);
-                            db.Query("INSERT INTO room_dispatches(task_id,job_id,source,reader) VALUES(?,?,?,?)",
-                                db.LastId, session.Id, session.Topic, assignee["reader"]);
-                        }
+                        db.Query(@"INSERT INTO tasks(title,description,creator,owner,created_at,updated_at)
+                            VALUES(?,?,'web',?,?,?)", Short(title.Split('\n')[0].Trim(), 90),
+                            body == title && title.Length <= 90 ? "" : Short(body, 4000), session.Speaker["reader"], now, now);
+                        db.Query("INSERT INTO room_dispatches(task_id,job_id,source,reader) VALUES(?,?,?,?)",
+                            db.LastId, session.Id, session.Topic, session.Speaker["reader"]);
                     }
                     added.Add(session);
                     queuedDiscussions.Add(session);
                 }
                 BeginNextDiscussion();
                 result["request"] = db.One("SELECT " + PublicJob + " FROM room_jobs WHERE id=?", added[0].Id);
+                result["queued_count"] = added.Count(s => s.Direct && queuedDiscussions.Contains(s));
                 revision++;
             }
             catch
@@ -137,21 +119,41 @@ namespace AgentRoom
             }
         }
 
+        // A waiting exchange is a barrier for its own message only. It
+        // doesn't lock up the fast participant while a peer is still busy.
+        bool scheduling;
         void BeginNextDiscussion()
         {
-            if (closed) return;
-            var occupied = new HashSet<string>(activeDiscussions.Values.SelectMany(s => s.Members)
-                .Select(m => m.Text("target")), StringComparer.OrdinalIgnoreCase);
-            foreach (var next in queuedDiscussions.ToArray())
+            if (closed || scheduling) return;
+            scheduling = true;
+            try
             {
-                bool defer = next.Members.Any(m => occupied.Contains(m.Text("target")));
-                foreach (var person in next.Members) occupied.Add(person.Text("target"));
-                if (defer) continue;
-                queuedDiscussions.Remove(next);
-                if (db.One("SELECT id FROM room_jobs WHERE id=? AND ended=0 AND stage='talk_queued'", next.Id) == null) continue;
-                activeDiscussions.Add(next.Id, next);
-                NextSpeaker(next);
+                var occupied = new HashSet<string>(activeDiscussions.Values.SelectMany(s => s.Members)
+                    .Select(m => m.Text("target")), StringComparer.OrdinalIgnoreCase);
+                foreach (var next in queuedDiscussions.ToArray())
+                {
+                    var job = db.One("SELECT * FROM room_jobs WHERE id=? AND ended=0 AND stage='talk_queued'", next.Id);
+                    if (job == null) { queuedDiscussions.Remove(next); continue; }
+                    if (!next.Direct)
+                    {
+                        if (db.One(@"SELECT id FROM room_jobs WHERE source=? AND category='discussion'
+                            AND mode='direct' AND ended=0 LIMIT 1", next.Topic) != null) continue;
+                        next.Members.RemoveAll(m => !next.Latest.ContainsKey(m.Text("reader")));
+                        if (next.Members.Count < 2)
+                        {
+                            Finish(job, "done", "可交流的成员不足两位，保留各自的直接答复。");
+                            continue;
+                        }
+                    }
+                    if (next.Members.Any(m => occupied.Contains(m.Text("target")))) continue;
+                    queuedDiscussions.Remove(next);
+                    activeDiscussions.Add(next.Id, next);
+                    NextSpeaker(next);
+                    if (activeDiscussions.ContainsKey(next.Id))
+                        foreach (var person in next.Members) occupied.Add(person.Text("target"));
+                }
             }
+            finally { scheduling = false; }
         }
 
         bool IsCurrent(Discussion session, string ticket)
@@ -163,8 +165,7 @@ namespace AgentRoom
 
         string TurnLabel(Discussion session)
         {
-            return (session.Round == 0 ? "直接回复用户" : "讨论第 " + session.Round + "/" + session.Rounds + " 轮") + " · 第 " +
-                (1 + session.Position) + "/" + (session.Round == 0 ? session.Direct.Count : session.Members.Count) + " 位";
+            return session.Direct ? "直接回复用户" : session.Label + " · 第 " + session.Round + " 轮";
         }
 
         object TaskInput(int id)
@@ -192,8 +193,7 @@ namespace AgentRoom
             if (session.Round == 0)
                 delivery += "按我的指令实际办理并报告结果。若有分工只执行指派给你的部分。";
             else
-                delivery += "这是补充讨论第 " + session.Round + "/" + session.Rounds +
-                    " 轮，结合原任务和上一条答复补充或核对。不要重复执行任务、更改文件或替其他人发出指令。";
+                delivery += session.Instructions(names);
             return delivery + "\n" + Shared.Json(new { user_request = TaskInput(session.Topic),
                 reference = quote == 0 ? null : TaskInput(quote) });
         }
@@ -221,15 +221,26 @@ namespace AgentRoom
             string agent = session.Speaker.Text("reader");
             if (Channel(agent, session.Speaker.Text("target")) == null)
                 throw new InvalidOperationException("目标会话已变更。");
-            if (body.Length > 32000) body = Short(body, 31950) + "\n完整结果请在原会话查看。";
-            var item = Update("post", new Map { { "kind", "msg" }, { "body", body },
-                { "reply_to", session.ReplyTo } }, agent, false, true);
-            if (result != null) result["item"] = item;
-            if (session.Round == 0)
-                db.Query("UPDATE room_dispatches SET result=? WHERE job_id=? AND reader=?", item["id"], session.Id, agent);
+            body = session.Contribution(body, names);
+            int messageId = 0;
+            if (body.Length > 0)
+            {
+                if (body.Length > 32000) body = Short(body, 31950) + "\n完整结果请在原会话查看。";
+                var item = Update("post", new Map { { "kind", "msg" }, { "body", body },
+                    { "reply_to", session.ReplyTo } }, agent, false, true);
+                messageId = item.Number("id");
+                if (result != null) result["item"] = item;
+                if (session.Direct)
+                    db.Query("UPDATE room_dispatches SET result=? WHERE job_id=? AND reader=?", messageId, session.Id, agent);
+            }
+            else
+            {
+                if (session.Previous > 0) MarkAnswered(session.Previous, agent, 0);
+                if (result != null) result["skipped"] = true;
+            }
+            MarkAnswered(session.Topic, agent, messageId);
             db.Query("UPDATE agents SET last_seen=? WHERE name=?", Shared.Now, agent);
-            session.Previous = item.Number("id");
-            session.Index++;
+            session.Record(messageId);
             MemberActivity(agent, "idle");
             NextSpeaker(session);
             revision++;
@@ -239,10 +250,9 @@ namespace AgentRoom
         {
             var job = db.One("SELECT * FROM room_jobs WHERE id=? AND ended=0", session.Id);
             if (job == null) throw new InvalidOperationException("此讨论已结束。");
-            if (session.Index >= session.Count)
+            if (!session.Prepare())
             {
-                Finish(job, "done", session.Rounds == 0 ? "已收到 " + session.Index + " 条直接回复。" :
-                    "已完成直接回复和 " + session.Rounds + " 轮讨论，共 " + session.Index + " 条回复。");
+                Finish(job, "done", session.EndReason);
                 return;
             }
             var actor = session.Speaker;
@@ -277,7 +287,9 @@ namespace AgentRoom
                 {
                     lock (sync) if (!IsCurrent(session, ticket) || !Active(job, pinned)) return;
                     string clientId = Guid.NewGuid().ToString();
+                    rpc.Cancelled = () => session.Cancelled;
                     rpc.Deliver(target, clientId, prompt, MemberId.Parse(profile), false);
+                    bool reminded = false;
                     for (int i = 0; ; i++)
                     {
                         Thread.Sleep(i < 5 ? 1200 : 3200);
@@ -290,7 +302,9 @@ namespace AgentRoom
                         bool read;
                         string answer = rpc.Reply(target, clientId, out read);
                         string activity = null;
-                        if (answer == null)
+                        if (!read)
+                            rpc.StartPending(() => { lock (sync) return IsCurrent(session, ticket) && Active(job, pinned); });
+                        if (answer == null && read)
                         {
                             try { activity = rpc.Activity(target); }
                             catch (InvalidOperationException) { }
@@ -300,11 +314,17 @@ namespace AgentRoom
                             if (!IsCurrent(session, ticket) || !Active(job, pinned)) return;
                             var current = db.One("SELECT * FROM room_jobs WHERE id=? AND ended=0", session.Id);
                             if (read) Acknowledge(session, current);
+                            else if (!reminded && rpc.PickupDelayed)
+                            {
+                                PickupReminder(current);
+                                reminded = true;
+                            }
                             if (answer != null)
                             {
                                 PublishResult(session, answer, null);
                                 return;
                             }
+                            if (rpc.TurnRunning && (activity == null || activity == "idle")) activity = "thinking";
                             if (activity != null) JobActivity(session.Id, current.Text("stage"), activity);
                             if (read) ExtendTask(current);
                         }
@@ -365,12 +385,13 @@ namespace AgentRoom
                     if (!Paths.Same(message.Text("agent"), agent)) MarkRead(message.Number("id"), agent);
                 result["messages"] = messages;
                 result["round"] = session.Round;
-                result["rounds"] = session.Rounds;
+                result["discussion"] = session.Direct ? "none" : session.Mode;
+                result["round_limit"] = session.Limit;
                 result["topic"] = topic;
                 if (session.Round == 0 && session.Parent > 0) result["quoted_id"] = session.Parent;
                 result["phase"] = session.Round == 0 ? "direct" : "discussion";
                 result["reply_to"] = session.ReplyTo;
-                if (job.Text("stage") == "talk_wait") Stage(job, "talk_read", TurnLabel(session) + " · 已读，等待回复", code);
+                Acknowledge(session, job);
                 return;
             }
             if (job.Text("stage") != "talk_read") throw new InvalidOperationException("请先读取本轮讨论。");

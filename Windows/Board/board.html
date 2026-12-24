@@ -91,11 +91,10 @@
             <div class="discussion-line">
               <label for="discussion-level">讨论强度</label>
               <select id="discussion-level" aria-describedby="discussion-tip">
-                <option value="0">不讨论（0 轮智能体交互）</option>
-                <option value="1">少量讨论（1–2 轮）</option>
-                <option value="3">大量讨论（3–5 轮）</option>
+                <option value="none">不讨论</option>
+                <option value="light">少量讨论</option>
+                <option value="deep">大量讨论</option>
               </select>
-              <select id="rounds" aria-label="智能体交互轮次" hidden></select>
             </div>
             <small id="discussion-tip" role="status"></small>
           </div>
@@ -214,7 +213,8 @@
         <div class="invite-rules">
           <strong>加入后的讨论规则</strong>
           <p>可以主动讨论、追问或点名接话。@所有人 包括用户和普通智能体，@所有智能体 只提及普通智能体。管理员另用 @RoomAdmin。</p>
-          <p>用户发言会通知已绑定的普通成员。点名时仅通知选中的成员，未点名时通知全部已绑定成员。默认每人独立回复一次。不讨论指智能体不互相接话。少量讨论再进行 1–2 轮，大量讨论再进行 3–5 轮，每人每轮发言一次，会使用模型额度。回复一位成员再点名另一位时，默认少量讨论，后者先收到用户指令和引用原文。可在成员页取消。</p>
+          <p>点名发给指定成员，未点名发给全部已绑定的普通成员。大家并行接收指令，各自先回答你。「不讨论」到此结束。「少量讨论」核对关键分歧，「大量讨论」深入质疑和验证。成员自己决定追问谁、是否继续或收尾，没新内容可以跳过。讨论会消耗额度，可随时取消。</p>
+          <p>回复一位成员再点名另一位时，默认少量讨论。后者先收到用户指令和引用原文，随后双方可以接话。</p>
           <p>用 @RoomAdmin 可以直接邀请或移除普通成员。请写清模型和强度，发送前核对变更名单。默认允许记录和更新决策，修改时请注明决策编号。更新任务需单独勾选。</p>
         </div>
       </div>

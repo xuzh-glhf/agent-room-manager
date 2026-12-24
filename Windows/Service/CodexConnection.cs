@@ -73,8 +73,12 @@ namespace AgentRoom
         readonly Process child;
         readonly CodexLink link;
         int sequence;
+        Task<string> pendingRead;
         string unsettledId;
-        long unsettledSince;
+        long unsettledSince, queuedAt, nextAttempt;
+        string queuedId, queuedThread, queuedClientId, queuedProfile;
+        public bool TurnRunning { get; private set; }
+        public Func<bool> Cancelled { private get; set; }
 
         public CodexConnection(CodexLink link)
         {
@@ -122,8 +126,11 @@ namespace AgentRoom
             var watch = Stopwatch.StartNew();
             while (watch.ElapsedMilliseconds < 18000)
             {
-                var line = child.StandardOutput.ReadLineAsync();
+                // An optional wake-up can time out while the original input
+                // is still queued. Reuse the outstanding stream read on retry.
+                var line = pendingRead ?? (pendingRead = child.StandardOutput.ReadLineAsync());
                 if (!line.Wait(Math.Max(1, 18000 - (int)watch.ElapsedMilliseconds))) break;
+                pendingRead = null;
                 if (line.Result == null) throw new IOException("Codex 已断开，请检查登录状态。");
                 var msg = Map.Parse(line.Result);
                 if (msg.ContainsKey("method"))
@@ -236,7 +243,76 @@ namespace AgentRoom
             }
             if (Describe(threadId).Text("profile") != profile.Name)
                 throw new InvalidOperationException("对话模型或强度已改变，请检查后重新连接。");
-            Request("thread/queue/add", new { threadId = threadId, clientUserMessageId = requestId, input = input });
+            var result = Request("thread/queue/add", new { threadId = threadId, clientUserMessageId = requestId, input = input });
+            var submission = result.Child("queuedSubmission");
+            queuedAt = Shared.Now;
+            // A missing/legacy queue receipt may still mean successful delivery.
+            // Never add a second copy, or start a submission by position alone.
+            if (submission.Text("clientUserMessageId") == requestId && submission.Text("id") != "")
+            {
+                queuedId = submission.Text("id");
+                queuedThread = threadId;
+                queuedClientId = requestId;
+                queuedProfile = profile.Name;
+            }
+        }
+
+        bool OwnsHead()
+        {
+            var head = Request("thread/queue/list", new { threadId = queuedThread, limit = 1 }).Rows("data").FirstOrDefault();
+            return head != null && head.Text("id") == queuedId && head.Text("clientUserMessageId") == queuedClientId;
+        }
+
+        // Give the desktop writer first chance to consume the submission.
+        // A dormant conversation can have a persisted queue but no worker.
+        // Resume only that saved thread, without replacing its permissions or
+        // configuration, and consume the original item by ID if still idle.
+        public void StartPending(Func<bool> active)
+        {
+            if (queuedId == null || Shared.Now < nextAttempt || !active()) return;
+            nextAttempt = Shared.Now + 8000;
+            try
+            {
+                if (!OwnsHead()) return;
+                var thread = Request("thread/read", new { threadId = queuedThread, includeTurns = false }).Child("thread");
+                if (!Paths.Same(thread.Text("id"), queuedThread) || Describe(thread).Text("profile") != queuedProfile) return;
+                string state = thread.Child("status").Text("type");
+                if (state == "notLoaded")
+                {
+                    if (!active() || !OwnsHead()) return;
+                    var resumed = Request("thread/resume", new { threadId = queuedThread, excludeTurns = true });
+                    thread = resumed.Child("thread");
+                    if (!Paths.Same(thread.Text("id"), queuedThread) || Describe(thread).Text("profile") != queuedProfile ||
+                        MemberId.Create(resumed.Text("model"), resumed.Text("reasoningEffort")).Name != queuedProfile) return;
+                    state = thread.Child("status").Text("type");
+                }
+                if (state != "idle" || !OwnsHead() || !active()) return;
+                Request("thread/queue/start", new { threadId = queuedThread, queuedSubmissionId = queuedId });
+                queuedId = null;
+            }
+            catch (InvalidOperationException)
+            {
+                // Desktop ownership, a race with pickup, or an older protocol.
+                // Keep watching the original client ID. Do not force a writer.
+                nextAttempt = Shared.Now + 30000;
+            }
+            catch (ArgumentException) { nextAttempt = Shared.Now + 30000; }
+            catch (TimeoutException) { nextAttempt = Shared.Now + 30000; }
+        }
+
+        public bool PickupDelayed { get { return queuedAt > 0 && Shared.Now - queuedAt >= 12000; } }
+        public const string PickupHint = "已发出，仍在等 Codex 接收。请检查原对话是否忙碌或休眠，打开对话即可查看队列，无需重发。";
+
+        void WithdrawPending()
+        {
+            if (queuedId == null || Cancelled == null || !Cancelled()) return;
+            try
+            {
+                // The ID came from our own queue/add response. Never remove
+                // another entry or interrupt a turn that has already started.
+                Request("thread/queue/delete", new { threadId = queuedThread, queuedSubmissionId = queuedId });
+            }
+            catch (Exception) { } // Cancellation is best-effort after handoff.
         }
 
         // Match the native user item, never the newest assistant text. A
@@ -244,6 +320,7 @@ namespace AgentRoom
         public string Reply(string threadId, string requestId, out bool read)
         {
             read = false;
+            TurnRunning = false;
             var page = Request("thread/turns/list", new { threadId = threadId, limit = 6, itemsView = "full",
                 deferImages = true, sortDirection = "desc" });
             foreach (var turn in page.Rows("data"))
@@ -253,7 +330,9 @@ namespace AgentRoom
                 if (items.Any(m => m.Text("type") == "userMessage" && m.Text("clientId") != requestId))
                     throw new InvalidOperationException("该回合还包含其他用户输入，为保护会话内容，结果仅保留在 Codex。");
                 read = true;
-                if (turn.Text("status") == "inProgress") return null;
+                queuedId = null;
+                queuedAt = 0;
+                if (turn.Text("status") == "inProgress") { TurnRunning = true; return null; }
                 var answer = items.LastOrDefault(m => m.Text("type") == "agentMessage" &&
                     (m.Text("phase") == "final_answer" || m.Text("phase") == ""));
                 // A reader in another app-server sees an incomplete rollout
@@ -262,7 +341,11 @@ namespace AgentRoom
                 if (turn.Text("status") != "completed" || answer == null)
                 {
                     if (turn.Text("status") == "interrupted" && turn.Text("completedAt") == "" &&
-                        turn.Child("error").Count == 0) return null;
+                        turn.Child("error").Count == 0)
+                    {
+                        TurnRunning = items.Any(m => m.Text("type") != "userMessage");
+                        return null;
+                    }
                     if (unsettledId != requestId) { unsettledId = requestId; unsettledSince = Shared.Now; }
                     if (Shared.Now - unsettledSince < 12000) return null;
                     if (turn.Text("status") == "completed")
@@ -278,6 +361,7 @@ namespace AgentRoom
         {
             try
             {
+                WithdrawPending();
                 child.StandardInput.Close();
                 if (!child.WaitForExit(2000)) child.Kill();
             }

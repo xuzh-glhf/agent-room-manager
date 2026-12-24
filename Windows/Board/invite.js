@@ -55,7 +55,7 @@ function renderAdministration(snapshot) {
       talk_queued: '排队中', talk_ready: '待连接', talk_wait: '待接收', talk_read: '已读', ag_starting: '等待接管', reconciling: '核对回执' };
     const subject = job.category === 'test' ? '双端联通测试' :
       job.category === 'connector' ? '更新 Antigravity 监听器' :
-      job.category === 'discussion' ? (job.mode === 'direct' ? '直接回复' : '自动讨论') + ' · 消息 #' + job.source :
+      job.category === 'discussion' ? ({ direct: '直接回复', light: '少量讨论', deep: '大量讨论' }[job.mode] || '自动讨论') + ' · 消息 #' + job.source :
       job.category === 'members' ? '成员管理 · 消息 #' + job.source :
       job.category === 'mention' ? '提及 RoomAdmin · 消息 #' + job.source :
       (job.mode === 'new' ? '新建智能体' : job.mode === 'resume' ? '恢复空会话邀请' : '邀请已有智能体');
@@ -92,7 +92,7 @@ function renderAdministration(snapshot) {
       foot.append(verify);
     }
     if (!job.ended) {
-      const cancel = action('取消请求', async () => {
+      const cancel = action(job.category === 'discussion' ? '取消 #' + job.source + ' 的后续处理' : '取消请求', async () => {
         cancel.disabled = true;
         try { await api('request.cancel', { id: job.id }); await refresh(true); }
         catch (error) { notify(error.message); }

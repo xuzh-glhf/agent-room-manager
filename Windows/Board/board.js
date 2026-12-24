@@ -49,7 +49,7 @@ async function api(op, data = {}, reconnect = true) {
 const state = {
   view: 'messages', revision: -1, loading: false, dirty: false, snapshot: null,
   history: [], query: '', searchVersion: 0, editing: null, receipts: new Map(),
-  recipients: new Map(), expandedReceipts: new Set(),
+  recipients: new Map(), progress: new Map(), expandedReceipts: new Set(),
 };
 const kinds = { task: '派发任务', status: '进度', proposal: '提案', question: '问题', decision: '决策', artifact: '产物' };
 const states = { todo: '待处理', doing: '进行中', blocked: '受阻', done: '已完成' };
@@ -285,15 +285,9 @@ function updateAdminOptions() {
 
 let speakerSelection = [];
 let selectionContext = '';
-function setDiscussionLevel(value) {
-  $('discussion-level').value = value;
-  const choices = value === '3' ? [3, 4, 5] : value === '1' ? [1, 2] : [];
-  $('rounds').replaceChildren(...choices.map(n => new Option(n + ' 轮', String(n))));
-  $('rounds').hidden = !choices.length;
-}
-
-function interactionRounds() {
-  return $('rounds').hidden || $('discussion-level').disabled ? 0 : Number($('rounds').value);
+function discussionLevel() {
+  const level = $('discussion-level');
+  return level.disabled || !level.value ? 'none' : level.value;
 }
 
 function updateDiscussion(admin) {
@@ -315,10 +309,11 @@ function updateDiscussion(admin) {
   level.disabled = participants.length < 2;
   const roster = selected.map(s => s.name);
   const context = JSON.stringify([replyTarget?.id, roster, crossReply]);
-  if (context !== selectionContext || level.disabled) setDiscussionLevel(crossReply ? '1' : '0');
+  if (context !== selectionContext || level.disabled) level.value = crossReply ? 'light' : 'none';
   selectionContext = context;
-  const n = interactionRounds();
-  const active = n ? participants : selected;
+  const intensity = discussionLevel();
+  const discuss = intensity !== 'none';
+  const active = discuss ? participants : selected;
   speakerSelection = active.map(s => s.name);
   const disconnected = active.some(s => s.client === 'antigravity') && !state.snapshot?.admin?.ag_online;
   const detail = $('discussion-tip');
@@ -327,18 +322,19 @@ function updateDiscussion(admin) {
     const unbound = (state.snapshot?.agents || []).filter(a => a.name !== 'web' && matches(a) && !roster.includes(a.name));
     const task = $('kind').value === 'task';
     detail.textContent = (busy ? '忙碌的会话将排队。' : '') + roster.map(activityName).join('、') +
-      (task ? ' 将分别接单并登记到任务板' : roster.length === 1 ? ' 会在原会话处理' : ' 会分别在原会话处理') +
+      (task ? ' 将分别接单并登记到任务板' : roster.length === 1 ? ' 会在原会话处理' : ' 会同时收到指令，各自回复') +
       (replyTarget ? '，附上 #' + replyTarget.id + ' 原文' : '') +
-      (n ? (addParent ? '，再与 ' + activityName(parent.name) + ' 讨论 ' : '，再互相讨论 ') + n + ' 轮' : '') +
-      '，预计调用模型 ' + (roster.length + n * active.length) + ' 次。' +
+      (discuss ? (addParent ? '。随后与 ' + activityName(parent.name) : '。随后由成员') +
+        (intensity === 'light' ? ' 核对分歧' : ' 深入讨论') + '，自行决定何时收尾。' :
+        roster.length > 1 ? '，不互相接话。' : '。') +
       (unbound.length ? '另有 ' + unbound.length + ' 位未绑定，无法自动回复。' : '') +
       (disconnected ? 'Antigravity 成员需等监听器恢复。' : '');
-    if (!n && roster.length > 1) detail.textContent += '需要分工时请写明各自的任务。';
+    if (!discuss && roster.length > 1) detail.textContent += '需要分工时请写明各自的任务。';
   }
-  detail.title = detail.textContent;
+  const budget = roster.length + (intensity === 'light' ? 2 : intensity === 'deep' ? 5 : 0) * active.length;
+  detail.title = detail.textContent + (budget ? '本条最多调用模型 ' + budget + ' 次。' : '');
 }
-$('discussion-level').onchange = () => { setDiscussionLevel($('discussion-level').value); updateAdminOptions(); };
-$('rounds').onchange = updateAdminOptions;
+$('discussion-level').onchange = updateAdminOptions;
 
 function mentionFragment() {
   if (draft.selectionStart !== draft.selectionEnd) return null;
@@ -446,7 +442,7 @@ function time(timestamp) {
 }
 
 const activityLabels = {
-  thinking: '思考中', approval: '待审核', input: '等你输入', delayed: '等待回执',
+  thinking: '思考中', approval: '待审核', input: '等你输入', delayed: '等待接收',
   waiting: '等待响应', offline: '等待连接', upgrade: '请更新连接器', failed: '未完成', mention: '提到你',
 };
 const activityPriority = ['approval', 'input', 'failed', 'upgrade', 'offline', 'delayed', 'mention', 'thinking', 'waiting'];
@@ -526,7 +522,8 @@ function renderActivity(snapshot) {
     const instructions = {
       approval: '请到' + place + '核对并处理审核请求。',
       input: '请到' + place + '中的对应对话补充信息。',
-      delayed: '暂未收到回执，请查看' + place + '是否在等待审核或输入。',
+      delayed: signal.client === 'Codex' ? '仍在等 Codex 接收。请打开原会话查看队列，无需重发。' :
+        '仍在等 ' + place + ' 接收，请查看连接或原会话，无需重发。',
       offline: '请在 Antigravity 管理对话中恢复房间连接。',
       upgrade: '等待新版监听接管。可在成员页复制连接命令，交给 Antigravity 管理对话运行。',
       failed: signal.detail,
@@ -561,6 +558,8 @@ function renderActivity(snapshot) {
 }
 
 function cacheReceipts(data) {
+  for (const [id, rows] of Object.entries(data.receipt_progress || {}))
+    state.progress.set(Number(id), rows);
   for (const [id, names] of Object.entries(data.read_by || {}))
     state.receipts.set(Number(id), names);
   for (const [id, names] of Object.entries(data.receipt_to || {}))
@@ -581,6 +580,86 @@ function visibleMessageIds() {
   return ids;
 }
 
+const receiptLabels = { sent: '已发出', read: '已读', processing: '处理中', answered: '已回执' };
+
+function receiptRows(id, author, sent) {
+  const progress = state.progress.get(id) || [];
+  const recipients = state.recipients.get(id);
+  const entries = new Map(progress.map(r => [r.reader.toLowerCase(), r]));
+  function include(reader, status) {
+    const key = reader.toLowerCase();
+    if (reader === 'web' || reader === author || (recipients && !recipients.has(key)) || entries.has(key)) return;
+    entries.set(key, { reader, state: status });
+  }
+  for (const reader of state.receipts.get(id) || []) include(reader, 'read');
+  for (const agent of state.snapshot.agents)
+    if (agent.created_at <= sent) include(agent.name, 'sent');
+  if (recipients && state.snapshot.admin?.bound) {
+    for (const admin of ['RoomAdmin', 'AntigravityRoomAdmin']) include(admin, 'sent');
+  }
+  return Array.from(entries.values(), item => {
+    if (item.state === 'answered') return item;
+    const signal = state.snapshot.activity?.find(a => a.source === id && a.name === item.reader);
+    const issue = item.stage === 'cancelled' ? '已取消' : item.stage === 'failed' ? '未完成' : '';
+    const hint = issue || (item.stage === 'talk_queued' || item.stage === 'queued' ? '排队中' :
+      ['offline', 'approval', 'input', 'upgrade', 'delayed'].includes(signal?.state) ? activityLabels[signal.state] :
+      item.stage === 'talk_ready' ? '等待连接' : '');
+    return { ...item, issue, hint };
+  }).sort((a, b) => a.reader.localeCompare(b.reader));
+}
+
+function receiptBadge(row, title) {
+  const status = row.issue || receiptLabels[row.state];
+  const hint = !row.issue && row.hint ? ' · ' + row.hint : '';
+  const badge = el('span', 'receipt-status ' + (row.issue ? 'stopped' : row.state));
+  if (title) badge.append(el('span', 'receipt-member', title));
+  badge.append(el('span', '', status + hint));
+  return badge;
+}
+
+function receiptTime(timestamp) {
+  return new Date(timestamp).toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+function refreshReceipt(details, id, author) {
+  const sent = Number(details.dataset.sent);
+  const rows = receiptRows(id, author, sent);
+  const key = JSON.stringify(rows);
+  if (details.dataset.key === key) return;
+  details.dataset.key = key;
+  details.hidden = !rows.length;
+  const summary = details.querySelector('.receipt-text');
+  summary.replaceChildren();
+  if (rows.length <= 2) {
+    for (const row of rows) summary.append(receiptBadge(row, activityName(row.reader)));
+  } else {
+    const groups = new Map();
+    for (const row of rows) {
+      const label = row.issue || row.state + '/' + (row.hint || '');
+      if (!groups.has(label)) groups.set(label, { row, count: 0 });
+      groups.get(label).count++;
+    }
+    for (const { row, count } of groups.values()) summary.append(receiptBadge(row, count + ' 人'));
+  }
+
+  const list = details.querySelector('.reader-list');
+  list.replaceChildren();
+  for (const row of rows) {
+    const line = el('div', 'reader-group');
+    const header = el('div', 'reader-head');
+    header.append(el('strong', '', activityName(row.reader)), receiptBadge(row));
+    if (row.response_id) header.append(action('查看回复 #' + row.response_id, () => showOriginal(row.response_id)));
+    line.append(header);
+    const milestones = [['sent', sent], ['read', row.read_at], ['processing', row.processing_at], ['answered', row.answered_at]];
+    line.append(el('div', 'receipt-times', milestones.filter(([, at]) => at)
+      .map(([state, at]) => receiptLabels[state] + ' ' + receiptTime(at)).join('  ·  ')));
+    if (row.detail && row.state !== 'answered') line.append(el('div', 'receipt-note', row.detail));
+    else if (row.state === 'answered' && !row.response_id)
+      line.append(el('div', 'receipt-note', '已返回处理结果，没有单独的聊天回复。'));
+    list.append(line);
+  }
+}
+
 function refreshMessageIndicators() {
   if (!state.snapshot) return;
   const shown = new Set();
@@ -596,33 +675,7 @@ function refreshMessageIndicators() {
       author.dataset.state = signal.state;
       author.replaceChildren(activityBadge(signal.state));
     }
-    const details = node.querySelector('.receipt');
-    const id = Number(node.dataset.id);
-    const read = state.receipts.get(id) || [];
-    const targets = state.recipients.get(id);
-    const waiting = state.snapshot.agents.filter(a => a.name !== 'web' && a.name !== name &&
-      (!targets || targets.has(a.name.toLowerCase())) &&
-      a.created_at <= Number(details.dataset.sent) && !read.includes(a.name)).map(a => a.name);
-    if (state.snapshot.admin?.bound) {
-      for (const admin of ['RoomAdmin', 'AntigravityRoomAdmin'])
-        if (targets?.has(admin.toLowerCase()) && !read.includes(admin)) waiting.push(admin);
-    }
-    const key = JSON.stringify([read, waiting]);
-    if (details.dataset.key === key) continue;
-    details.dataset.key = key;
-    details.hidden = !(read.length + waiting.length);
-    const summary = details.querySelector('.receipt-text');
-    const text = read.length === 1 ? activityName(read[0]) + ' 已读' : read.length ? read.length + ' 人已读' : '暂无已读';
-    summary.textContent = text + (waiting.length ? ' · ' + waiting.length + ' 人未回执' : '');
-    summary.classList.toggle('is-read', !!read.length);
-    const list = details.querySelector('.reader-list');
-    list.replaceChildren();
-    for (const [group, label] of [[read, '已读'], [waiting, '未回执']]) {
-      if (!group.length) continue;
-      const line = el('div', 'reader-group');
-      line.append(el('strong', '', label), el('span', '', group.map(activityName).join('、')));
-      list.append(line);
-    }
+    refreshReceipt(node.querySelector('.receipt'), Number(node.dataset.id), name);
   }
 }
 
@@ -1098,7 +1151,7 @@ $('compose').onsubmit = async event => {
     }
     normalDraft = '';
     const admin = !$('admin-options').hidden;
-    const rounds = interactionRounds();
+    const discussion = discussionLevel();
     const speakers = speakerSelection.slice();
     if ($('kind').value === 'task' && (admin || !speakers.length))
       throw new Error('请为任务选择已关联的普通成员，管理员请求可用普通消息。');
@@ -1106,13 +1159,13 @@ $('compose').onsubmit = async event => {
     if (draft.value !== text) throw new Error('消息已修改，请确认后重新发送。');
     const result = await sendPost({ body: text.trim(), kind: $('kind').value, reply_to: replyTarget?.id,
       manage: admin && $('manage').checked, decide: admin && $('decide').checked, member_plan: plan,
-      rounds, speakers });
+      discussion, speakers });
     $('manage').checked = false;
     $('decide').checked = true;
-    setDiscussionLevel('0');
-    if ($('kind').value === 'task') notify('已派发到原会话，可在任务板跟踪。');
-    else if (result.request?.stage === 'talk_queued') notify('已排队，上一条处理完成后会自动回复。');
-    else if (rounds) notify('先直接回复，再进行 ' + rounds + ' 轮讨论。');
+    $('discussion-level').value = 'none';
+    if (result.queued_count) notify('已发出，' + result.queued_count + ' 位成员正在排队，空闲后会自动接收。');
+    else if ($('kind').value === 'task') notify('已派发到原会话，可在任务板跟踪。');
+    else if (discussion !== 'none') notify('已发出，成员先各自回答，再自行讨论。');
     else if (speakers.length) notify('已请求 ' + speakers.length + ' 位成员直接回复。');
     else if (result.request) notify('已提交给 RoomAdmin，可在成员页查看进度');
     else notify('消息已保存。没有绑定到本次消息的对话，未唤醒智能体。');

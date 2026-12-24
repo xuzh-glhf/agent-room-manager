@@ -168,15 +168,15 @@ test('ordinary quota questions stay local, work requests retain their target', (
   assert.equal(calls.length, 0);
 });
 
-test('reply to another agent starts with one exchange unless turned off', () => {
+test('reply to another agent defaults to a light discussion unless turned off', () => {
   const { nodes: n, context } = fixture();
   vm.runInContext("state.snapshot.speakers=[{name:'a-high',client:'codex'}," +
     "{name:'b-medium',client:'antigravity'}];replyTarget={agent:'a-high',id:8};", context);
   n.body.value = '@b-medium 按这条消息排查';
   n.body.oninput({});
-  assert.equal(n['discussion-level'].value, '1');
+  assert.equal(n['discussion-level'].value, 'light');
   assert.equal(vm.runInContext('speakerSelection.join(",")', context), 'a-high,b-medium');
-  n['discussion-level'].value = '0';
+  n['discussion-level'].value = 'none';
   n['discussion-level'].onchange();
   assert.equal(vm.runInContext('speakerSelection.join(",")', context), 'b-medium');
 });

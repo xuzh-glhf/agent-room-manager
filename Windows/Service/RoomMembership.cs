@@ -265,11 +265,20 @@ namespace AgentRoom
                 return;
             }
             foreach (string login in removed) memberSignals.Remove(login);
-            // Retire affected queues before the active turn so cancelling one
-            // cannot accidentally dispatch to a removed member.
-            foreach (var session in queuedDiscussions.Concat(activeDiscussions.Values).ToArray())
-                if (session != null && session.Members.Any(m => removed.Contains(m.Text("reader"))))
-                    CancelRequest(session.Id);
+            // Retire only affected jobs, without launching another queued
+            // turn for the removed channel in between.
+            scheduling = true;
+            try
+            {
+                foreach (var session in queuedDiscussions.Concat(activeDiscussions.Values).ToArray())
+                    if (session.Members.Any(m => removed.Contains(m.Text("reader"))))
+                    {
+                        var affected = db.One("SELECT * FROM room_jobs WHERE id=? AND ended=0", session.Id);
+                        if (affected != null) Finish(affected, "cancelled", "成员已移出，已停止后续投递。");
+                    }
+            }
+            finally { scheduling = false; }
+            BeginNextDiscussion();
             ClearCatalog();
             delegateReady.Set();
         }

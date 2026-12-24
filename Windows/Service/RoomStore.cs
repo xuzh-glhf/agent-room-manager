@@ -246,7 +246,8 @@ namespace AgentRoom
                                 if (browser && op == "post")
                                 {
                                     var selection = request.ContainsKey("speakers") ? request["speakers"] as System.Collections.IList : null;
-                                    if (request.Number("rounds") != 0 || (selection != null && selection.Count > 0)) StartDiscussion(item, request, result);
+                                    if (request.Text("discussion", "none") != "none" || request.Number("rounds") != 0 ||
+                                        (selection != null && selection.Count > 0)) StartDiscussion(item, request, result);
                                     else RouteMention(item, request, result);
                                 }
                                 revision++;
@@ -332,7 +333,11 @@ namespace AgentRoom
             if (!req.Flag("peek") && messages.Count > 0)
             {
                 foreach (var message in messages)
-                    if (!Paths.Same(message.Text("agent"), agent)) MarkRead(message.Number("id"), agent);
+                    if (!Paths.Same(message.Text("agent"), agent))
+                    {
+                        MarkRead(message.Number("id"), agent);
+                        if (req.Flag("thinking")) MarkProcessing(message.Number("id"), agent);
+                    }
                 if (messages.Last().Number("id") > cursor)
                 {
                     cursor = messages.Last().Number("id");
@@ -368,6 +373,9 @@ namespace AgentRoom
                     db.Query("INSERT INTO messages(agent,kind,body,created_at,reply_to) VALUES(?,?,?,?,?)",
                         agent, kind, body, now, parent == 0 ? null : (object)parent);
                     var message = db.One("SELECT * FROM messages WHERE id = ?", db.LastId);
+                    if (parent > 0 && agent != "web" && kind != "status" &&
+                        !Paths.Same(db.One("SELECT agent FROM messages WHERE id=?", parent).Text("agent"), agent))
+                        MarkAnswered(parent, agent, message.Number("id"));
                     if (kind == "decision") AddDecision(agent, "来自消息 #" + message["id"], body, now);
                     return message;
                 case "decision.add":

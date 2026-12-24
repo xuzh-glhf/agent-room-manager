@@ -82,7 +82,7 @@ namespace AgentRoom
         {
             long now = Shared.Now;
             ExpireAdminHealth(now);
-            foreach (var job in db.Query(@"SELECT * FROM room_jobs WHERE ended=0 AND
+            foreach (var job in db.Query(@"SELECT * FROM room_jobs WHERE ended=0 AND stage<>'talk_queued' AND
                 (CASE WHEN category IN ('discussion','invite') THEN updated_at ELSE created_at END) < ?", now - RequestLifetime))
                 Finish(job, "failed", "等待超时。请先核对目标对话，房间不会重复投递。");
         }
@@ -236,11 +236,14 @@ namespace AgentRoom
                 if (stage != "done") db.Query(@"UPDATE tasks SET state='blocked',updated_at=? WHERE state IN ('todo','doing')
                     AND id IN (SELECT task_id FROM room_dispatches WHERE job_id=? AND result IS NULL)", Shared.Now, job["id"]);
                 queuedDiscussions.RemoveAll(q => q.Id == job.Number("id"));
+                Discussion session;
+                if (stage == "cancelled" && activeDiscussions.TryGetValue(job.Number("id"), out session)) session.Cancelled = true;
                 activeDiscussions.Remove(job.Number("id"));
                 BeginNextDiscussion();
                 if (stage == "failed" && job.Number("source") > 0)
                     Update("post", new Map { { "kind", "status" }, { "reply_to", job["source"] },
-                        { "body", "未收到 " + job.Text("profile") + " 的任务结果。" + Short(text, 350) } }, CodexLink.Admin);
+                        { "body", (job.Text("mode") == "direct" ? "未收到 " + job.Text("profile") + " 的任务结果。" :
+                            "后续讨论中断，已收到的答复已保留。") + Short(text, 350) } }, CodexLink.Admin);
             }
             if (job.Number("source") > 0 && job.Text("category") == "invite")
             {
@@ -268,7 +271,23 @@ namespace AgentRoom
         {
             var job = db.One("SELECT * FROM room_jobs WHERE id=? AND ended=0", id);
             if (job == null) throw new InvalidOperationException("请求已经结束。");
-            Finish(job, "cancelled", "已取消，已发出的消息无法撤回。");
+            if (job.Text("category") != "discussion")
+            {
+                Finish(job, "cancelled", "已取消，已发出的消息无法撤回。");
+                return;
+            }
+            // Cancel the whole source before opening a slot. Finishing one
+            // direct job must not launch its exchange halfway through cancellation.
+            bool busy = scheduling;
+            scheduling = true;
+            try
+            {
+                foreach (var item in db.Query("SELECT * FROM room_jobs WHERE source=? AND category='discussion' AND ended=0", job["source"]))
+                    Finish(item, "cancelled", item.Text("stage") == "talk_queued" ? "已取消，未投递到客户端。" :
+                        "已取消后续处理，已接收的任务仍可能在原会话运行。");
+            }
+            finally { scheduling = busy; }
+            BeginNextDiscussion();
         }
 
         bool Active(Map job, CodexLink pinned)
@@ -336,6 +355,13 @@ namespace AgentRoom
             }
         }
 
+        void PickupReminder(Map job)
+        {
+            // Leave both the ticket and the original timeout intact.
+            db.Query("UPDATE room_jobs SET detail=? WHERE id=? AND ended=0", CodexConnection.PickupHint, job["id"]);
+            revision++;
+        }
+
         // Native thread flags inform the UI only. They never approve an operation,
         // acknowledge a message or replace an MCP response.
         void ObserveCodex(CodexLink pinned, Map job, CodexConnection rpc, string thread, string stage)
@@ -343,6 +369,7 @@ namespace AgentRoom
             string activity;
             try { activity = rpc.Activity(thread); }
             catch (Exception) { return; }
+            if (rpc.TurnRunning && (activity == null || activity == "idle")) activity = "thinking";
             lock (sync)
             {
                 if (activity != null && Active(job, pinned) &&
@@ -389,13 +416,26 @@ namespace AgentRoom
                     lock (sync) if (!Active(job, pinned)) return null;
                 }
                 job["joined_thread"] = thread;
+                rpc.Cancelled = () => {
+                    lock (sync) return !closed && db.One("SELECT id FROM room_jobs WHERE id=? AND stage='cancelled'", job["id"]) != null;
+                };
                 rpc.Deliver(thread, correlation, prompt, member, fresh);
+                bool reminded = false;
                 for (int i = 0; i < 120; i++)
                 {
                     Thread.Sleep(i < 5 ? 1000 : 2000);
                     lock (sync) if (!Active(job, pinned)) return null;
                     bool read;
                     string reply = rpc.Reply(thread, correlation, out read);
+                    if (!read && !fresh)
+                    {
+                        rpc.StartPending(() => { lock (sync) return Active(job, pinned); });
+                        if (!reminded && rpc.PickupDelayed)
+                        {
+                            lock (sync) if (Active(job, pinned)) PickupReminder(job);
+                            reminded = true;
+                        }
+                    }
                     if (read && stage == "review_dispatch")
                     {
                         lock (sync)
@@ -407,7 +447,7 @@ namespace AgentRoom
                         }
                     }
                     if (reply != null) return reply;
-                    if (i % 3 == 0) ObserveCodex(pinned, job, rpc, thread, stage);
+                    if (read && i % 3 == 0) ObserveCodex(pinned, job, rpc, thread, stage);
                 }
                 throw new TimeoutException("Codex 对话未及时回应。请在桌面版打开相应对话检查排队消息。");
             }

@@ -106,17 +106,32 @@ h3 { font-size: 15px }
 .message p { font-size: 15px }
 .receipt { margin-top: 6px; width: fit-content; max-width: 100%; font-size: 12px; color: var(--muted) }
 .receipt-toggle { display: inline-flex; align-items: center; gap: 9px; max-width: 100%; padding: 2px 0; border: 0; background: none; text-align: left; font-weight: 400; border-radius: 7px }
-.receipt-text { min-width: 0; overflow-wrap: anywhere }
-.receipt-text::before { content: "✓"; margin-right: 6px }
-.receipt-text.is-read::before { content: "✓✓"; letter-spacing: -3px; margin-right: 9px; color: var(--ok) }
+.receipt-text { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 15px; min-width: 0; overflow-wrap: anywhere }
+.receipt-status { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 3px 6px; min-width: 0; color: #606880 }
+.receipt-status::before { content: ""; width: 6px; height: 6px; background: currentColor; border-radius: 50%; flex: none }
+.receipt-member { color: #51596e; max-width: 100%; overflow-wrap: anywhere }
+.receipt-status.read { color: #326a99 }
+.receipt-status.processing { color: var(--brand) }
+.receipt-status.answered { color: #087459 }
+.receipt-status.stopped { color: #945406 }
+.receipt-status.answered::before { content: "✓"; width: auto; height: auto; font-weight: 700; background: none }
+@media (prefers-reduced-motion: no-preference) {
+  .receipt-status.processing::before { animation: receipt-progress 1.6s ease-out infinite }
+}
+@keyframes receipt-progress { from { box-shadow: 0 0 0 0 #4f54d755 } 75%, to { box-shadow: 0 0 0 5px #4f54d700 } }
 .receipt-action { display: inline-flex; gap: 4px; align-items: center; flex: none; padding: 4px 9px; font-size: 12px; line-height: 16px; font-weight: 550; border-radius: 14px; background: var(--tint); color: var(--brand) }
 .receipt-action svg { width: 14px; height: 14px; stroke-width: 2 }
 .receipt-toggle:hover, .receipt-toggle:focus-visible { color: var(--brand); background: none }
 .receipt-toggle:hover .receipt-action, .receipt-toggle:focus-visible .receipt-action { background: #e4e7ff }
 .receipt-toggle[aria-expanded="true"] .receipt-action { background: var(--brand); color: white }
-.reader-list { display: grid; gap: 4px; background: #f6f7fb; border-radius: 8px; padding: 8px 12px; margin-top: 4px }
-.reader-group { display: grid; grid-template-columns: 3.5em 1fr; gap: 6px; overflow-wrap: anywhere }
-.reader-group strong { color: var(--ink); font-weight: 600 }
+.reader-list { display: grid; background: #f6f7fb; border-radius: 10px; padding: 3px 12px; margin-top: 5px; max-width: 100% }
+.reader-group { display: grid; gap: 4px; padding: 8px 0; min-width: 0; overflow-wrap: anywhere }
+.reader-group + .reader-group { border-top: 1px solid var(--line) }
+.reader-head { display: flex; align-items: center; gap: 5px 12px; flex-wrap: wrap }
+.reader-head strong { color: var(--ink); font-weight: 600 }
+.reader-head .link { margin-left: auto; padding: 0; font-size: inherit }
+.receipt-times { font-variant-numeric: tabular-nums; line-height: 1.7; color: #565e76 }
+.receipt-note { max-width: 44em; line-height: 1.6 }
 .member-state { display: grid; justify-items: end; gap: 4px; margin-left: auto; flex: none; max-width: 48% }
 .activity {
   display: inline-flex; gap: 6px; align-items: center; justify-content: center; flex: none;
@@ -294,7 +309,7 @@ aside { display: grid; gap: 16px }
 #discussion-options { padding: 8px 11px; margin-bottom: 10px; background: #f5f5ff; border-radius: 8px; color: #454976; font-size: 12px }
 .discussion-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 9px }
 .discussion-line label { font-weight: 600 }
-#discussion-level, #rounds { max-width: 100%; font-size: 12px; padding: 4px 8px }
+#discussion-level { max-width: 100%; font-size: 12px; padding: 4px 8px }
 #discussion-tip { display: block; margin-top: 4px; font-size: 12px; max-height: 38px; overflow: auto; overflow-wrap: anywhere }
 #live-activity .link { font-size: 12px; padding-block: 1px }
 .conversation:has(#discussion-options:not([hidden])):has(#pending-files:not([hidden])) { min-height: 620px }
