@@ -94,7 +94,7 @@ namespace AgentRoom
             });
             if (result.Flag("isError") || result.Count == 0)
                 throw new InvalidOperationException("Codex 未确认发送，请在桌面版检查授权及原会话。没有重发。");
-            delivery.MarkSent();
+            delivery.MarkSent(result);
         }
 
         public void ReadDesktop(DesktopReceipt delivery)

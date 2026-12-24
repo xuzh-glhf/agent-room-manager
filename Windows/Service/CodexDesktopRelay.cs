@@ -39,7 +39,9 @@ namespace AgentRoom
                 "4. 发送成功后立刻在本回合调用 read_thread(hostId=target.hostId," +
                 "threadId=target.threadId,includeTurns=true,turnLimit=1,includeOutputs=false,itemLimit=100,maxOutputCharsPerItem=0)。" +
                 "只核对最新回合，若有 nextItemCursor 按 itemCursor 取完该回合，不翻旧回合。" +
-                "确认唯一用户输入与 payload 完整相同、回合 completed 且出现 final_answer。" +
+                "记录发送工具返回的 threadId 和 turnId，只接收相同对话、相同回合的 completed 和 final_answer。" +
+                "如回合以 codex_app.send_message_to_thread 的 functionCallOutput 开始，可能没有 userMessage，发送回执的两个 ID 完全匹配即可。" +
+                "若有 userMessage，必须只有一条且与 payload 完整一致。若没有 turnId，必须核对完整用户输入。" +
                 "还在执行时用 wait_threads 等候该目标（timeoutMs=20000）并继续读取本轮。不要提前结束，只核对传送。若混有其他输入，停止。\n" +
                 @"5. 房间只采信真实桌面工具回执。最终只返回 {""state"":""completed""}，失败时 state 可为 unavailable、changed、" +
                 "declined、approval、busy 或 failed。不要转述答复或编写问候。\nAGENT_ROOM_TRANSFER_JSON\n" + Shared.Json(data);
@@ -78,7 +80,8 @@ namespace AgentRoom
                 else if (tool == "send_message_to_thread")
                 {
                     if (!verified) throw new InvalidOperationException("没有核实到投递前的目标检查，未采纳结果，请查看原会话。");
-                    receipt.MarkSent();
+                    if (item.Child("result").Count == 0) continue;
+                    receipt.MarkSent(item.Child("result"));
                 }
                 else if (tool == "read_thread" && exact)
                 {

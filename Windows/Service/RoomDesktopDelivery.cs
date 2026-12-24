@@ -93,6 +93,15 @@ namespace AgentRoom
                     admin.WithdrawUnclaimedOnClose = true;
                     if (!current()) return null;
                     attempted = true;
+                    if (invitation)
+                    {
+                        lock (sync)
+                        {
+                            if (!current()) return null;
+                            db.Query(@"INSERT OR REPLACE INTO room_invite_inputs(job_id,fingerprint,input_id,step_offset)
+                                VALUES(?,?,?,0)", job["id"], ChannelDigest(profile, "codex", thread, workspace), localId);
+                        }
+                    }
                     admin.Deliver(pinned.thread, localId, relay.Instructions(pinned.thread), MemberId.Parse(pinned.profile), false);
                     for (int i = 0; current(); i++)
                     {

@@ -90,7 +90,7 @@ function empty(symbol, title, detail = '') {
 }
 
 // Keep the exact handle for routing, and show the effort below the model.
-function memberLabel(name) {
+function modelLabel(name) {
   if (/^(所有人|全员|all)$/i.test(name)) return { title: '所有人', effort: '用户和普通智能体' };
   if (/^(所有智能体|agents)$/i.test(name)) return { title: '所有智能体', effort: '仅普通智能体' };
   if (/^roomadmin$/i.test(name)) return { title: 'RoomAdmin', effort: 'Codex · 房间管理' };
@@ -106,8 +106,13 @@ function memberLabel(name) {
   return { title: model, effort };
 }
 
-function member(name) {
-  const label = memberLabel(name);
+function memberLabel(name) { return roomAliases.label(name); }
+
+function member(name, plain = false) {
+  return identityBlock(name, plain ? modelLabel(name) : memberLabel(name));
+}
+
+function identityBlock(name, label) {
   const block = el('span', 'member-id');
   block.title = name === 'web' ? label.title : '@' + name;
   block.append(el('strong', 'model-name', label.title));
@@ -115,7 +120,8 @@ function member(name) {
   return block;
 }
 
-function avatar(name) {
+function avatar(name, plain = false) {
+  if (!plain && roomAliases.get(name)) return roomAliases.icon(name);
   if (/^(所有人|全员|all|所有智能体|agents)$/i.test(name)) return el('span', 'avatar group-avatar', '@');
   if (/^(?:antigravity)?roomadmin$/i.test(name)) return el('span', 'avatar admin-avatar', 'R');
   if (/^gpt-/i.test(name)) return el('span', 'avatar gpt', 'GPT');
@@ -143,7 +149,7 @@ let memberDraft = null;
 function resolveMembers(entry) {
   if (entry.promise) return entry.promise;
   clearTimeout(entry.timer);
-  entry.promise = api('admin.plan', { body: entry.body, reply_to: entry.parent,
+  entry.promise = api('admin.plan', { body: roomAliases.route(entry.body), reply_to: entry.parent,
     choice: entry.choice?.id, workspace: entry.choice?.workspace, client: entry.choice?.client })
     .catch(error => ({ hint: error.message }))
     .then(result => {
@@ -176,8 +182,9 @@ function resolveMembers(entry) {
 function previewMembers(active) {
   const body = draft.value.trim();
   const parent = replyTarget?.id || 0;
-  const subject = body.replace(/(?:新建|添加|新增|删除|移除)\s*(?:一个|一项|一条)?\s*(?:任务|决策)/g, '');
-  const continuation = /(?:^|[@＠]roomadmin\s*)[，,：:\s]*(?:确认|确定|没错|就是|是的|对[，,。！!\s]|(?:本机|本地|远程|另一个|那个)?(?:项目|工作区|对话)|链接|编号|id\b|选择|选第|用第|没有\s*id|我没.{0,3}id|是[「“"])/i.test(body);
+  const resolved = roomAliases.route(body);
+  const subject = resolved.replace(/(?:新建|添加|新增|删除|移除)\s*(?:一个|一项|一条)?\s*(?:任务|决策)/g, '');
+  const continuation = /(?:^|[@＠]roomadmin\s*)[，,：:\s]*(?:确认|确定|没错|就是|是的|对[，,。！!\s]|(?:本机|本地|远程|另一个|那个)?(?:项目|工作区|对话)|链接|编号|id\b|选择|选第|用第|没有\s*id|我没.{0,3}id|是[「“"])/i.test(resolved);
   if (!active || (!continuation && !/移除|移出|踢|删除|请出|移走|邀请|新建|添加|新增|拉(?!取)|叫|喊|请来|请进|进群|进来|加入|入群|接入|加上|派给|派发|分配给|交给|指派|转交给|让.+(?:执行|处理|接手)|[找加](?=\s*(?:一个|一名|一位|个|位|[a-z0-9]))|\b(?:remove|kick|invite|add|bring|assign|dispatch)\b/i.test(subject))) {
     if (memberDraft) clearTimeout(memberDraft.timer);
     memberDraft = null;
@@ -211,8 +218,8 @@ async function membershipForSend(body) {
 // questions get the shortcut, and the user can always choose normal delivery.
 let usageVersion = 0, normalDraft = '';
 function quotaIntent() {
-  const raw = draft.value.trim();
-  if (!raw || raw.length > 90 || raw === normalDraft || pendingFiles.length ||
+  const raw = roomAliases.route(draft.value.trim());
+  if (!raw || raw.length > 90 || draft.value.trim() === normalDraft || pendingFiles.length ||
       !['msg', 'question'].includes($('kind').value)) return '';
   const text = raw.replace(/[@＠](?:所有人|全员|所有智能体|[a-z0-9_.-]+)/gi, '').replace(/[\s，,。！？?!、：:]/g, '').toLowerCase();
   const command = /^\/(?:quota|usage|status)$/.test(text);
@@ -285,9 +292,9 @@ let currentPolicy = null;
 function updateAdminOptions() {
   // An automatically inserted admin mention should not hijack a quote
   // forwarded to an ordinary member. Keep any mentions the user typed.
-  if (replyPrefix === '@RoomAdmin ' && draft.value.startsWith(replyPrefix) &&
+  if (replyPrefix && roomAliases.route(replyPrefix) === '@RoomAdmin ' && draft.value.startsWith(replyPrefix) &&
       !/任务\s*[#＃]?\s*\d+|派给|派发|分配给|指派|移除|踢出|邀请|拉入|接入|更新决策/i.test(draft.value) &&
-      Array.from(draft.value.slice(replyPrefix.length).matchAll(/(?<![a-z0-9_.-])[@＠](所有人|全员|所有智能体|[a-z0-9_-]+(?:\.[a-z0-9_-]+)*)/gi))
+      Array.from(roomAliases.route(draft.value.slice(replyPrefix.length)).matchAll(/(?<![a-z0-9_.-])[@＠](所有人|全员|所有智能体|[a-z0-9_-]+(?:\.[a-z0-9_-]+)*)/gi))
         .some(m => mentionable().some(a => a.name !== 'RoomAdmin' && a.name.toLowerCase() === m[1].toLowerCase()))) {
     const pos = draft.selectionStart - replyPrefix.length, end = draft.selectionEnd - replyPrefix.length;
     draft.value = draft.value.slice(replyPrefix.length);
@@ -296,7 +303,7 @@ function updateAdminOptions() {
   }
   const query = quotaIntent();
   $('quota-mode').hidden = !query;
-  const active = !query && !!state.snapshot?.admin?.bound && /(?<![a-z0-9_.-])[@＠]roomadmin(?![a-z0-9_-]|\.[a-z0-9_-])/i.test(draft.value);
+  const active = !query && !!state.snapshot?.admin?.bound && /(?<![a-z0-9_.-])[@＠]roomadmin(?![a-z0-9_-]|\.[a-z0-9_-])/i.test(roomAliases.route(draft.value));
   $('admin-options').hidden = !active;
   const policy = state.snapshot?.admin_policy;
   if (currentPolicy !== policy?.version) {
@@ -316,6 +323,7 @@ function updateAdminOptions() {
 }
 
 let speakerSelection = [];
+let unknownAddress = '';
 let selectionContext = '';
 function discussionLevel() {
   const level = $('discussion-level');
@@ -323,13 +331,17 @@ function discussionLevel() {
 }
 
 function updateDiscussion(admin) {
-  const mentions = Array.from(draft.value.matchAll(/(?<![a-z0-9_.-])[@＠](所有智能体|所有人|全员|[a-z0-9_-]+(?:\.[a-z0-9_-]+)*)/gi), m => m[1].toLowerCase());
+  const routed = roomAliases.route(draft.value);
+  const mentions = Array.from(routed.matchAll(/(?<![a-z0-9_.-])[@＠](所有智能体|所有人|全员|[a-z0-9_-]+(?:\.[a-z0-9_-]+)*)/gi), m => m[1].toLowerCase());
+  // Unknown non-ASCII names used to look like unaddressed broadcasts.
+  unknownAddress = !mentions.length && /^\s*[@＠](?![a-z0-9_-]|我(?:\s|[，。]|$)|用户(?:\s|[，。]|$))[\p{L}\p{Nd}]/iu.test(routed)
+    ? '没有找到这个别名，请从 @ 列表选择成员。' : '';
   if (!mentions.length && replyTarget && replyTarget.agent !== 'web') mentions.push(replyTarget.agent.toLowerCase());
   const optional = $('kind').value === 'msg' && !mentions.length;
   const group = !mentions.length || mentions.some(name => ['所有人', '全员', '所有智能体', 'all', 'agents'].includes(name));
   const matches = s => group || mentions.includes(s.name.toLowerCase());
   const available = state.snapshot?.speakers || [];
-  const selected = admin ? [] : available.filter(matches);
+  const selected = admin || unknownAddress ? [] : available.filter(matches);
   const parent = !admin && replyTarget && available.find(s => s.name === replyTarget.agent);
   const crossReply = !!parent && selected.some(s => s !== parent) && mentions.length > 0;
   const addParent = crossReply && !selected.includes(parent);
@@ -350,7 +362,8 @@ function updateDiscussion(admin) {
   speakerSelection = active.map(s => s.name);
   const disconnected = active.some(s => s.client === 'antigravity') && !state.snapshot?.admin?.ag_online;
   const detail = $('discussion-tip');
-  if (!roster.length) detail.textContent = '没有可唤醒的成员。请在成员页邀请新智能体或绑定已有对话。';
+  if (unknownAddress) detail.textContent = unknownAddress;
+  else if (!roster.length) detail.textContent = '没有可唤醒的成员。请在成员页邀请新智能体或绑定已有对话。';
   else {
     const unbound = (state.snapshot?.agents || []).filter(a => a.name !== 'web' && matches(a) && !roster.includes(a.name));
     const task = $('kind').value === 'task';
@@ -376,13 +389,18 @@ $('discussion-level').onchange = updateAdminOptions;
 function mentionFragment() {
   if (draft.selectionStart !== draft.selectionEnd) return null;
   const caret = draft.selectionStart;
-  const match = /(?<![a-z0-9_.-])[@＠]([a-z0-9_.-]*|所(?:有(?:人|智(?:能(?:体)?)?)?)?)$/i.exec(draft.value.slice(0, caret));
+  const match = /(?<![a-z0-9_.-])[@＠]([\p{L}\p{M}\p{Nd}_.·-]*(?: [\p{L}\p{M}\p{Nd}_.·-]+)*)$/iu.exec(draft.value.slice(0, caret));
   if (!match) return null;
   // Editing an existing mention in the middle must not leave a stale suffix.
-  const token = /^(?:所有智能体|所有人|全员|[a-z0-9_-]+(?:\.[a-z0-9_-]+)*)/i.exec(draft.value.slice(match.index + 1))?.[0];
-  const known = token && mentionable().some(a => a.name.toLowerCase() === token.toLowerCase());
-  const end = known ? Math.max(caret, match.index + 1 + token.length) : caret;
-  return { start: match.index, end, query: match[1].toLowerCase() };
+  const suffix = draft.value.slice(match.index + 1).toLowerCase();
+  const query = match[1].toLowerCase();
+  const handles = mentionable().flatMap(a => [a.name, roomAliases.get(a.name)]).filter(Boolean)
+    .map(s => s.toLowerCase()).sort((a, b) => b.length - a.length);
+  if (query.includes(' ') && !handles.some(s => s.includes(' ') && s.startsWith(query))) return null;
+  const token = handles.find(handle => suffix.startsWith(handle) && !/^[a-z0-9_-]/i.test(suffix.slice(handle.length)));
+  if (token && query.length > token.length && !handles.some(s => s.startsWith(query))) return null;
+  const end = token ? Math.max(caret, match.index + 1 + token.length) : caret;
+  return { start: match.index, end, query };
 }
 
 function closeMentions() {
@@ -406,7 +424,7 @@ function insertMention(name) {
   const fragment = mentionFragment();
   if (!fragment) { closeMentions(); return; }
   const { start, end } = fragment;
-  const value = '@' + name + (/^\s/.test(draft.value.slice(end)) ? '' : ' ');
+  const value = '@' + (roomAliases.get(name) || name) + (/^\s/.test(draft.value.slice(end)) ? '' : ' ');
   if (draft.value.length - (end - start) + value.length > draft.maxLength) {
     notify('消息过长，请先缩短内容。');
     return;
@@ -424,7 +442,8 @@ function showMentions(preserve = false) {
   const previous = preserve ? options.children[selectedIndex]?.dataset.name : '';
   const agents = mentionable();
   const matches = agents.filter(a => a.name.toLowerCase().includes(fragment.query) ||
-    memberLabel(a.name).effort.toLowerCase().startsWith(fragment.query) ||
+    memberLabel(a.name).title.toLowerCase().includes(fragment.query) ||
+    memberLabel(a.name).effort.toLowerCase().includes(fragment.query) ||
     (a.name === '所有人' && ('all'.startsWith(fragment.query) || '全员'.startsWith(fragment.query))) || (a.name === '所有智能体' && 'agents'.startsWith(fragment.query)));
   const rows = matches.map(({ name }, index) => {
     const row = el('div');
@@ -503,6 +522,7 @@ function activityBadge(value) {
 }
 
 function activityName(name) {
+  if (roomAliases.get(name)) return roomAliases.get(name);
   if (name === 'RoomAdmin') return 'Codex RoomAdmin';
   if (name === 'AntigravityRoomAdmin') return 'Antigravity RoomAdmin';
   const label = memberLabel(name);
@@ -548,7 +568,7 @@ function renderActivity(snapshot) {
   // scroll position, and does not repeat screen-reader announcements.
   function fill(container, items, make) {
     container.hidden = !items.length;
-    const key = JSON.stringify(items);
+    const key = roomAliases.version + JSON.stringify(items);
     if (key === container.dataset.key) return;
     container.dataset.key = key;
     container.replaceChildren(...items.map(make));
@@ -661,7 +681,7 @@ function receiptTime(timestamp) {
 function refreshReceipt(details, id, author) {
   const sent = Number(details.dataset.sent);
   const rows = receiptRows(id, author, sent);
-  const key = JSON.stringify(rows);
+  const key = roomAliases.version + JSON.stringify(rows);
   if (details.dataset.key === key) return;
   details.dataset.key = key;
   details.hidden = !rows.length;
@@ -754,7 +774,7 @@ let replyPrefix = '';
 
 function quoteLabel(message) {
   const { title, effort } = memberLabel(message.agent);
-  return [title, effort, '#' + message.id].filter(Boolean).join(' · ');
+  return [title, roomAliases.get(message.agent) ? '' : effort, '#' + message.id].filter(Boolean).join(' · ');
 }
 
 async function showOriginal(id) {
@@ -784,7 +804,7 @@ async function showOriginal(id) {
 function replyQuote(message) {
   const quote = action('', () => showOriginal(message.id), 'reply-quote');
   const filename = message.filename || message.attachments?.[0]?.name;
-  const summary = [filename && '附件 ' + filename, RoomMarkdown.preview(message.body)].filter(Boolean).join(' · ');
+  const summary = [filename && '附件 ' + filename, roomAliases.printable(RoomMarkdown.preview(message.body))].filter(Boolean).join(' · ');
   quote.title = '查看原消息 #' + message.id;
   quote.append(el('strong', '', '回复 ' + quoteLabel(message)), el('span', '', summary || '查看原消息'));
   return quote;
@@ -804,7 +824,7 @@ function selectReply(message) {
   clearReply();
   if (message) {
     replyTarget = message;
-    const prefix = '@' + (message.agent === 'AntigravityRoomAdmin' ? 'RoomAdmin' : message.agent) + ' ';
+    const prefix = '@' + (roomAliases.get('RoomAdmin') || 'RoomAdmin') + ' ';
     if (['RoomAdmin', 'AntigravityRoomAdmin'].includes(message.agent) &&
         !draft.value.toLowerCase().startsWith(prefix.toLowerCase()) && draft.value.length + prefix.length <= draft.maxLength) {
       replyPrefix = prefix;
@@ -820,7 +840,7 @@ function selectReply(message) {
   draft.focus();
 }
 
-const renderedMessages = new WeakMap();
+let renderedMessages = new WeakMap();
 
 function messageNode(message) {
   const outer = el('article', 'message');
@@ -967,6 +987,7 @@ function renderMembers(snapshot) {
     info.append(el('small', '', (agent.name === 'web' ? '' : readPosition(agent) + ' · ') + '最近活动 ' + time(agent.last_seen)));
     const identity = el('div', 'member-data');
     identity.append(member(agent.name));
+    if (agent.name !== 'web') info.append(roomAliases.button(agent.name));
     const channel = snapshot.speakers?.find(s => s.name === agent.name);
     if (channel?.project) identity.append(el('div', 'member-context', (channel.remote ? '远程项目 · ' : '项目 · ') + channel.project));
     function messageLink(label, id) {
@@ -1079,6 +1100,13 @@ function render(snapshot, force) {
     snapshot.messages = previous.messages.concat(snapshot.messages).slice(-80);
   }
   state.snapshot = snapshot;
+  const renamed = roomAliases.update(snapshot);
+  if (renamed) {
+    renderedMessages = new WeakMap();
+    if (memberDraft) clearTimeout(memberDraft.timer);
+    memberDraft = null;
+    if (replyTarget) $('reply-draft').querySelector('.reply-quote')?.replaceWith(replyQuote(replyTarget));
+  }
   cacheReceipts(snapshot);
   state.revision = snapshot.revision;
   $('room-name').textContent = snapshot.ping.name;
@@ -1086,7 +1114,7 @@ function render(snapshot, force) {
   renderActivity(snapshot);
   $('msg-count').textContent = snapshot.stats.messages;
   $('task-count').textContent = snapshot.stats.active_tasks || '';
-  if (!previous || force || snapshot.stats.messages !== previous.stats.messages) {
+  if (!previous || force || renamed || snapshot.stats.messages !== previous.stats.messages) {
     const first = snapshot.messages[0]?.id;
     const previousLast = state.history.at(-1)?.id ?? 0;
     const older = previousLast >= first - 1 ? state.history.filter(m => m.id < first) : [];
@@ -1094,11 +1122,14 @@ function render(snapshot, force) {
     if (state.view === 'messages' && !state.query)
       renderFeed(state.history, { bottom: !previous || force });
   } else if (state.view === 'messages' && !state.query) refreshMessageIndicators();
-  if (state.query && state.view === 'messages') refreshMessageIndicators();
+  if (state.query && state.view === 'messages') {
+    if (renamed) runSearch();
+    else refreshMessageIndicators();
+  }
   renderSummary(snapshot);
-  if (!previous || force || JSON.stringify(previous.tasks) !== JSON.stringify(snapshot.tasks)) renderTasks(snapshot.tasks);
-  if (!previous || force || JSON.stringify(previous.task_sync) !== JSON.stringify(snapshot.task_sync)) renderTaskSync(snapshot);
-  if (!previous || JSON.stringify(previous.decisions) !== JSON.stringify(snapshot.decisions)) renderDecisions(snapshot.decisions);
+  if (!previous || renamed || force || JSON.stringify(previous.tasks) !== JSON.stringify(snapshot.tasks)) renderTasks(snapshot.tasks);
+  if (!previous || renamed || force || JSON.stringify(previous.task_sync) !== JSON.stringify(snapshot.task_sync)) renderTaskSync(snapshot);
+  if (!previous || renamed || JSON.stringify(previous.decisions) !== JSON.stringify(snapshot.decisions)) renderDecisions(snapshot.decisions);
   renderMembers(snapshot);
   updateAdminOptions();
   if (!menu.hidden) showMentions(true);
@@ -1173,12 +1204,17 @@ $('compose').onsubmit = async event => {
     normalDraft = '';
     const admin = !$('admin-options').hidden;
     const discussion = discussionLevel();
+    if (unknownAddress) throw new Error(unknownAddress);
     const speakers = speakerSelection.slice();
     if ($('kind').value === 'task' && (admin || !speakers.length))
       throw new Error('请为任务选择已关联的普通成员，管理员请求可用普通消息。');
+    const aliasVersion = roomAliases.version;
     const plan = admin ? await membershipForSend(text.trim()) : '';
+    if (aliasVersion !== roomAliases.version) throw new Error('成员或别名已经变化，请核对收件人后再发送。');
     if (draft.value !== text) throw new Error('消息已修改，请确认后重新发送。');
-    const result = await sendPost({ body: text.trim(), kind: $('kind').value, reply_to: replyTarget?.id,
+    const routed = roomAliases.route(text.trim());
+    if (routed.length > draft.maxLength) throw new Error('消息展开成员提及后超出长度限制，请缩短后发送。');
+    const result = await sendPost({ body: routed, alias_version: routed !== text.trim() ? state.snapshot.alias_version : undefined, kind: $('kind').value, reply_to: replyTarget?.id,
       manage: admin && $('manage').checked, decide: admin && $('decide').checked, member_plan: memberDraft ? plan : undefined,
       confirm_change: !!plan && memberDraft?.confirm === true && $('manage-members').checked,
       plan_hint: admin && !plan && memberDraft ? memberDraft.hint || '用户未选择执行变更。' : '',
@@ -1273,6 +1309,7 @@ $('query').oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 window.addEventListener('hashchange', () => switchView(location.hash.slice(1)));
 setupUploads();
+roomAliases.setup();
 setupInvitations();
 switchView(location.hash.slice(1));
 refresh();

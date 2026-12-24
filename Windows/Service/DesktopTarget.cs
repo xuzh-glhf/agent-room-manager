@@ -71,10 +71,10 @@ namespace AgentRoom
         }
     }
 
-    // Read only an exact, isolated remote turn. A send acknowledgment, a
-    // plausible model-generated JSON reply or a recent unrelated turn cannot
-    // join the room. Remote Control does not expose clientUserMessageId, so
-    // bind the complete outgoing text including a fresh per-delivery tag.
+    // The native send receipt is authoritative for a Remote Control handoff.
+    // read_thread may expose only codex_app/send_message_to_thread as the
+    // initial item. Older transports without a turn ID must echo our entire
+    // tagged input. Never use the latest answer or an admin's prose alone.
     internal sealed class DesktopReceipt
     {
         public readonly DesktopTarget Target;
@@ -83,23 +83,47 @@ namespace AgentRoom
         public string Activity { get; private set; }
         public string Answer { get; private set; }
         public bool Sent { get; private set; }
-        string matchedTurn;
+        string matchedTurn, sentTurn;
         readonly Dictionary<string,Page> pages = new Dictionary<string,Page>();
 
         sealed class Page
         {
             public readonly HashSet<string> Users = new HashSet<string>();
+            public readonly HashSet<string> Handoffs = new HashSet<string>();
             public bool Own, Complete;
             public string Answer, Next;
         }
 
-        public DesktopReceipt(DesktopTarget target, string prompt)
+        public DesktopReceipt(DesktopTarget target, string prompt, string tag = null)
         {
             Target = target;
-            Prompt = "[Agent Room " + Guid.NewGuid().ToString("N") + "]\n" + prompt;
+            Prompt = "[Agent Room " + (tag ?? Guid.NewGuid().ToString("N")) + "]\n" + prompt;
         }
 
-        public void MarkSent() { Sent = true; }
+        public void MarkSent(Map result)
+        {
+            if (Sent) throw new InvalidOperationException("本次请求有重复的发送回执，请核对原对话。");
+            Map data = null;
+            // Some earlier tools acknowledge without a structured result.
+            // In that case Observe requires the complete tagged user input.
+            if (result.Flag("isError")) throw new InvalidOperationException("Codex 未确认投递。");
+            try { data = CodexConnection.DesktopData(result); }
+            catch (InvalidOperationException) { }
+            if (data != null)
+            {
+                string threadId = data.Text("threadId"), turnId = data.Text("turnId");
+                if (threadId != "" && !Paths.Same(threadId, Target.ThreadId))
+                    throw new InvalidOperationException("发送回执中的对话与目标不符，未采纳答复。");
+                if (turnId != "")
+                {
+                    Guid parsed;
+                    if (threadId == "" || !Guid.TryParseExact(turnId, "D", out parsed) || parsed == Guid.Empty)
+                        throw new InvalidOperationException("无法核对 Codex 发送回执中的对话和回合，未采纳答复。");
+                    sentTurn = turnId;
+                }
+            }
+            Sent = true;
+        }
 
         public bool OwnText(string text)
         {
@@ -121,6 +145,7 @@ namespace AgentRoom
 
         public void Observe(Map result, string cursor)
         {
+            if (!Sent) throw new InvalidOperationException("尚未取得发送回执。");
             var thread = result.Child("thread");
             Target.Check(thread, false);
             var turns = result.Rows("turns").ToList();
@@ -131,6 +156,9 @@ namespace AgentRoom
                 string id = turn.Text("id");
                 if (id == "" || (matchedTurn != null && id != matchedTurn))
                     throw new InvalidOperationException("原会话已切换回合，无法核对本次答复。请查看原对话，未自动重发。");
+                // The first poll can still show the previous turn. It is
+                // neither a receipt nor evidence that this delivery failed.
+                if (sentTurn != null && !Paths.Same(id, sentTurn)) continue;
                 Page page;
                 if (cursor == "")
                 {
@@ -144,6 +172,12 @@ namespace AgentRoom
                 page.Next = turn.Text("nextItemCursor");
                 foreach (var item in turn.Rows("items"))
                 {
+                    if (item.Text("type") == "functionCallOutput" && item.Text("namespace") == "codex_app" &&
+                        item.Text("name") == "send_message_to_thread")
+                    {
+                        if (item.Text("id") == "") throw new InvalidOperationException("远程转交标识不完整。");
+                        page.Handoffs.Add(item.Text("id"));
+                    }
                     if (item.Text("type") == "userMessage")
                     {
                         string text = string.Concat(item.Rows("content").Where(c => c.Text("type") == "text").Select(c => c.Text("text")));
@@ -155,8 +189,14 @@ namespace AgentRoom
                         !item.Flag("textTruncated") && item.Text("text").Trim() != "") page.Answer = item.Text("text").Trim();
                 }
                 if (turn.Text("status") == "completed") page.Complete = true;
-                if (!page.Own) continue;
-                if (page.Users.Count != 1)
+                bool handoff = sentTurn != null && page.Handoffs.Count == 1;
+                if (!page.Own && !handoff)
+                {
+                    if (sentTurn != null && page.Users.Count > 0)
+                        throw new InvalidOperationException("目标回合的用户输入与本次投递不一致，未采纳答复。");
+                    continue;
+                }
+                if (page.Users.Count > 1 || (page.Users.Count != 0 && !page.Own) || page.Handoffs.Count > 1)
                     throw new InvalidOperationException("远程回合含有其他用户输入，结果只保留在原对话。");
                 matchedTurn = id;
                 Read = true;

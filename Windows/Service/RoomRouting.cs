@@ -131,6 +131,8 @@ namespace AgentRoom
             foreach (var job in requests)
             {
                 job["mcp"] = db.Query("SELECT client,tool,created_at FROM room_mcp_events WHERE job_id=? ORDER BY id", job.Number("id"));
+                if (job.Text("stage") == "failed" && job.Text("category") == "invite" && job.Text("client") == "codex")
+                    job["can_verify"] = CanRecoverDesktop(job.Number("id"));
                 if (job.Text("stage") == "failed" && job.Text("category") == "invite" && job.Text("client") == "antigravity")
                     job["can_verify"] = db.One(@"SELECT id FROM room_jobs WHERE id=? AND target<>'' AND
                         (mode='resume' OR EXISTS(SELECT 1 FROM room_invite_inputs WHERE job_id=room_jobs.id)) AND

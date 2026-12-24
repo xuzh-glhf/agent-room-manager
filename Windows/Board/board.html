@@ -178,6 +178,21 @@
     <div class="heading"><strong id="image-label"></strong><button class="link" id="image-close" type="button" aria-label="关闭图片预览">关闭</button></div>
     <img id="large-image" alt="">
   </dialog>
+  <dialog id="alias-dialog" aria-labelledby="alias-title">
+    <form id="alias-form">
+      <h2 id="alias-title">设置别名</h2>
+      <div id="alias-preview" aria-live="polite"></div>
+      <label for="alias-input">房间别名</label>
+      <input id="alias-input" type="text" maxlength="24" autocomplete="off" placeholder="例如，资料复核" aria-describedby="alias-help alias-error" autofocus>
+      <p id="alias-help" class="dialog-help"></p>
+      <p id="alias-error" role="alert"></p>
+      <div class="toolbar">
+        <button id="alias-clear" type="button" class="link">清除别名</button>
+        <button id="alias-cancel" type="button">取消</button>
+        <button id="alias-save" class="primary" type="submit">保存</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="rights-dialog" aria-labelledby="rights-title">
     <form id="rights-form">
       <h2 id="rights-title">RoomAdmin 管理权限</h2>

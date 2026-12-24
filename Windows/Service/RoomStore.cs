@@ -35,6 +35,7 @@ namespace AgentRoom
                 // original login is still used in messages. Rebuild on every restart.
                 db.Query("CREATE TEMP TABLE member_labels(login TEXT PRIMARY KEY COLLATE NOCASE, handle TEXT, title TEXT)");
                 foreach (var row in db.Query("SELECT name FROM agents")) IndexMember(row.Text("name"));
+                InitializeAliases();
                 InitializeAttachments();
                 InitializeActivity();
                 InitializeRouting();
@@ -131,6 +132,9 @@ namespace AgentRoom
             lock (sync)
             {
                 if (closed) throw new IOException("房间正在关闭。");
+                if (browser && op == "post" && request.Text("alias_version") != "" &&
+                    request.Text("alias_version") != AliasVersion(AliasTargets()))
+                    throw new InvalidOperationException("成员或别名已在其他窗口变更，消息未发送。请重新核对收件人。");
                 var result = new Map();
                 if (op == "board" || op == "agent.list" || op == "admin.status") ExpireActivity();
                 if (op == "board" || op == "admin.status") MonitorCodex();
@@ -165,12 +169,18 @@ namespace AgentRoom
                         {
                             result["task_sync"] = TaskDeliveryStatus();
                             result["admin_policy"] = AdminPolicy();
+                            var aliasTargets = AliasTargets();
+                            result["aliases"] = aliasTargets.Select(t => t.Public()).ToList();
+                            result["alias_version"] = AliasVersion(aliasTargets);
                         }
                         result["decisions"] = Decisions();
                         result["agents"] = Agents();
                         result["claims"] = Claims();
                         AddRoutingStatus(result);
                         break;
+                    case "member.alias":
+                        if (!browser) throw new ArgumentException("成员别名只能由本机用户在看板中设置。");
+                        return SaveAlias(request);
                     case "admin.directory":
                         if (!browser) throw new ArgumentException("请从房间看板确认同步。");
                         result["request"] = RequestDirectorySync(request);
@@ -189,7 +199,10 @@ namespace AgentRoom
                         break;
                     case "invite.verify":
                         ExpireRequests();
-                        result["request"] = VerifyInvitation(request.Number("id"), browser && request.Flag("align"));
+                        int verification = request.Number("id");
+                        result["request"] = browser && db.One("SELECT id FROM room_jobs WHERE id=? AND client='codex'", verification) != null
+                            ? VerifyDesktopInvitation(verification, request.Flag("align"))
+                            : VerifyInvitation(verification, browser && request.Flag("align"));
                         break;
                     case "admin.reload":
                     case "admin.resume":
@@ -230,13 +243,16 @@ namespace AgentRoom
                         string term = keyword.Length > 1 && keyword[0] == '@' ? keyword.Substring(1) : keyword;
                         result["messages"] = db.Query(@"WITH matches AS (
                                 SELECT login,handle FROM member_labels WHERE
-                                instr(lower(handle), lower(?1)) > 0 OR instr(lower(title), lower(?1)) > 0)
+                                instr(lower(handle), lower(?1)) > 0 OR instr(lower(title), lower(?1)) > 0
+                                OR instr(?4, ',' || login || ',') > 0
+                                UNION SELECT 'RoomAdmin','RoomAdmin' WHERE instr(?4, ',RoomAdmin,') > 0
+                                UNION SELECT 'AntigravityRoomAdmin','AntigravityRoomAdmin' WHERE instr(?4, ',AntigravityRoomAdmin,') > 0)
                             SELECT * FROM (SELECT * FROM messages WHERE instr(lower(body),lower(?2)) > 0
                             OR instr(lower(agent),lower(?2)) > 0 OR agent IN (SELECT login FROM matches)
                             OR id IN (SELECT message_id FROM room_attachments WHERE instr(lower(filename),lower(?2))>0)
                             OR (instr(body,'@') > 0 AND EXISTS (SELECT 1 FROM matches WHERE
                                 instr(lower(body),'@' || lower(login)) > 0 OR instr(lower(body),'@' || lower(handle)) > 0))
-                            ORDER BY id DESC LIMIT ?3) ORDER BY id", term, keyword, Limit(request, 80));
+                            ORDER BY id DESC LIMIT ?3) ORDER BY id", term, keyword, Limit(request, 80), browser ? AliasSearch(term) : "");
                         break;
                     default:
                         // All authenticated mutations and cursor updates are serialized together.

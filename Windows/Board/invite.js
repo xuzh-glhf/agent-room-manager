@@ -11,11 +11,13 @@ function renderAdministration(snapshot) {
   function adminRow(client, profile, title, active) {
     const row = el('div', 'admin-row');
     const info = el('div', 'admin-info');
-    info.append(el('strong', '', client + ' RoomAdmin'), member(profile));
+    const handle = client === 'Codex' ? 'RoomAdmin' : 'AntigravityRoomAdmin';
+    info.append(el('strong', '', client + ' RoomAdmin'), roomAliases.get(handle) ? member(handle) : member(profile, true),
+      roomAliases.button(handle));
     info.title = title || '';
     const status = el('span', 'badge admin-online' + (active ? ' connected' : ''), active ? '在线' : '离线');
     status.setAttribute('aria-label', client + ' RoomAdmin ' + status.textContent);
-    row.append(avatar(profile), info, status);
+    row.append(roomAliases.get(handle) ? avatar(handle) : avatar(profile, true), info, status);
     team.append(row);
   }
   if (admin.bound) {
@@ -88,6 +90,8 @@ function renderAdministration(snapshot) {
     const foot = el('div', 'job-foot');
     foot.append(el('time', '', '#' + job.id + ' · ' + time(job.updated_at)));
     if (job.can_verify) {
+      if (job.client === 'codex') node.append(el('small', 'job-steps',
+        '可从原管理对话核对问候，无需重发邀请。成功后会发起分工交接并使用模型额度。'));
       const verify = action('核对回执并继续入房', async () => {
         verify.disabled = true;
         try { await api('invite.verify', { id: job.id, align: true }); await refresh(true); }
@@ -210,8 +214,8 @@ function setupInvitations() {
 
   $('ask-admin').onclick = () => {
     switchView('messages');
-    if (!/(?<![a-z0-9_.-])@roomadmin(?![a-z0-9_-]|\.[a-z0-9_-])/i.test(draft.value))
-      draft.value = '@RoomAdmin ' + draft.value;
+    if (!/(?<![a-z0-9_.-])@roomadmin(?![a-z0-9_-]|\.[a-z0-9_-])/i.test(roomAliases.route(draft.value)))
+      draft.value = '@' + (roomAliases.get('RoomAdmin') || 'RoomAdmin') + ' ' + draft.value;
     updateAdminOptions();
     draft.focus();
     draft.setSelectionRange(draft.value.length, draft.value.length);
@@ -279,7 +283,7 @@ function setupInvitations() {
     else if (!existing && present && !catalog.manual) issue = '已有同名成员。请换一个模型或强度，或邀请已有智能体。';
     summary.replaceChildren();
     summary.hidden = !model.value || !effort.value;
-    if (!summary.hidden) summary.append(avatar(profile), member(profile),
+    if (!summary.hidden) summary.append(avatar(profile, true), member(profile, true),
       el('small', '', present ? '沿用现有身份' : '加入后显示'));
     $('invite-error').textContent = issue;
     let tip = catalog.manual ?
@@ -310,7 +314,7 @@ function setupInvitations() {
     const fixed = selected();
     const preset = catalog[client.value].find(row => row.model === model.value);
     const list = fixed ? (fixed.profile ? [fixed.profile.split('-').at(-1)] : []) : (preset?.efforts || []);
-    effort.replaceChildren(...list.map(name => new Option(memberLabel(model.value + '-' + name).effort, name)));
+    effort.replaceChildren(...list.map(name => new Option(modelLabel(model.value + '-' + name).effort, name)));
     const preferred = preset?.default_effort || 'high';
     if (list.includes(preferred)) effort.value = preferred;
     effort.disabled = !!fixed || !list.length;
@@ -320,7 +324,7 @@ function setupInvitations() {
   function fillModels() {
     const fixed = selected();
     const list = fixed ? (fixed.profile ? [fixed.profile.split('-').slice(0, -1).join('-')] : []) : catalog[client.value].map(row => row.model);
-    model.replaceChildren(...list.map(name => new Option(memberLabel(name + '-high').title, name)));
+    model.replaceChildren(...list.map(name => new Option(modelLabel(name + '-high').title, name)));
     if (list.includes('gpt-6.3-astra')) model.value = 'gpt-6.3-astra';
     model.disabled = !!fixed || !list.length;
     const custom = mode === 'existing' && !catalog.manual && thread.value === 'custom';
@@ -358,7 +362,8 @@ function setupInvitations() {
       (!query || [row.title, row.project, row.id, row.profile, row.host, row.host_display, row.root, activityName(row.profile)]
         .join(' ').toLowerCase().includes(query))));
     const items = matches.map(row => {
-      const label = row.profile ? ' · ' + activityName(row.profile) : '';
+      const identity = modelLabel(row.profile || '');
+      const label = row.profile ? ' · ' + [identity.title, identity.effort].filter(Boolean).join(' · ') : '';
       const prefix = row.directory_only ? '待同步 · ' : row.control ? 'Remote Control · ' : row.remote ? 'SSH · ' : '';
       const option = new Option(prefix + (codex && !project ? projectLabel(row) + ' / ' : '') + row.title + label, row.id);
       option.title = [row.root, row.id].filter(Boolean).join(' · ');
