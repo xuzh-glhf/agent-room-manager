@@ -522,6 +522,8 @@ dialog input, dialog textarea { display: block; margin-top: 6px; width: 100%; re
 #desktop-directory[open] { background: #f5f7fb; border-radius: 9px; padding: 10px 12px }
 #desktop-directory p { margin: 6px 0 }
 .directory-actions { display: flex; flex-wrap: wrap; gap: 5px 18px; align-items: center }
+#invitation #ssh-projects { color: var(--muted); font-size: 12px; margin: 7px 0; align-items: center }
+#invitation #ssh-projects span { font-weight: 400 }
 #directory-progress:not(:empty) { margin-top: 6px; color: var(--ink); overflow-wrap: anywhere }
 #task-recipient { display: block; width: 100%; margin-top: 6px; font-weight: 400 }
 #editor :read-only:is(input,textarea) { background: #f7f8fc; color: #555c74 }

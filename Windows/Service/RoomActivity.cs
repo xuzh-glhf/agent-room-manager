@@ -284,7 +284,7 @@ namespace AgentRoom
                     }
                 }
                 memberSignals[agent] = signal;
-                if (signal.Client == "codex")
+                if (signal.Client == "codex" && !CodexWorkspace.IsControl(signal.WorkspaceKey))
                 {
                     var pinned = link;
                     ThreadPool.QueueUserWorkItem(_ => ObserveMember(agent, signal, pinned));

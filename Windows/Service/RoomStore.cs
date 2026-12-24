@@ -122,7 +122,7 @@ namespace AgentRoom
             if (op == "invite.catalog" && browser)
             {
                 if (request.Flag("directory")) return InvitationDirectory();
-                return InvitationCatalog(request.Flag("external"), request.Flag("refresh"), null, true);
+                return InvitationCatalog(request.Flag("external"), request.Flag("refresh"), null, true, request.Flag("ssh"));
             }
             if (op == "admin.plan" && browser) return PreviewMemberPlan(request);
             if (op == "post" && browser && !request.ContainsKey("member_plan"))

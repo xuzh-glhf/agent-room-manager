@@ -68,7 +68,7 @@ namespace AgentRoom
 
     // Use the installed Codex app-server's JSON-RPC transport. All user text
     // travels over stdin, never as a shell command or part of a file name.
-    internal sealed class CodexConnection : IDisposable
+    internal sealed partial class CodexConnection : IDisposable
     {
         readonly Process child;
         readonly CodexLink link;
@@ -80,6 +80,7 @@ namespace AgentRoom
         string queuedId, queuedThread, queuedClientId, queuedProfile;
         public bool TurnRunning { get; private set; }
         public Func<bool> Cancelled { private get; set; }
+        public bool WithdrawUnclaimedOnClose { private get; set; }
 
         public CodexConnection(CodexLink link, CodexWorkspace project = null)
         {
@@ -89,6 +90,7 @@ namespace AgentRoom
                 !Paths.Same(Path.GetFileName(link.program), "codex.exe"))
                 throw new InvalidOperationException("Codex 路径或项目已移动，请重新关联。");
             string program = link.program, args = "app-server --stdio";
+            if (workspace.Control) throw new InvalidOperationException("请通过已绑定的 Codex 桌面端访问 Remote Control 对话。");
             if (workspace.Remote)
             {
                 CodexWorkspace.RequireHost(workspace.Host);
@@ -166,9 +168,8 @@ namespace AgentRoom
             throw new TimeoutException("Codex 响应超时。请检查客户端。");
         }
 
-        // The app may expose its read-only project and conversation lists
-        // through the admin thread's own MCP registration. No tool names,
-        // server names or arguments come from browser input.
+        // Resolve through the local administrator's MCP registration. Browser
+        // input cannot supply an MCP tool name, server name or host identifier.
         public Map DesktopDirectory(string admin, string host, string cursor)
         {
             if (workspace.Remote || admin != link.thread || (host != null && !CodexRemoteIndex.IsControlHost(host)))
@@ -183,16 +184,7 @@ namespace AgentRoom
                 args["limit"] = 50;
                 if (cursor.Length > 0) args["cursor"] = cursor;
             }
-            var result = Request("mcpServer/tool/call", new { threadId = admin, server = "codex_app",
-                tool = host == null ? "list_projects" : "list_threads", arguments = args });
-            if (!result.Flag("isError"))
-            {
-                var data = result.Child("structuredContent");
-                if (data.Count > 0) return data;
-                var block = result.Rows("content").FirstOrDefault(b => b.Text("type") == "text");
-                if (block != null) return Map.Parse(block.Text("text"));
-            }
-            throw new InvalidOperationException("当前 Codex 连接未提供桌面目录。");
+            return DesktopData(DesktopCall(host == null ? "list_projects" : "list_threads", args));
         }
 
         Map Describe(Map item, bool browsing = false, CodexProjectNames labels = null)
@@ -420,7 +412,7 @@ namespace AgentRoom
 
         void WithdrawPending()
         {
-            if (queuedId == null || Cancelled == null || !Cancelled()) return;
+            if (queuedId == null || (!WithdrawUnclaimedOnClose && (Cancelled == null || !Cancelled()))) return;
             try
             {
                 // The ID came from our own queue/add response. Never remove
@@ -432,7 +424,7 @@ namespace AgentRoom
 
         // Match the native user item, never the newest assistant text. A
         // desktop session can contain manual turns and multiple queued items.
-        public string Reply(string threadId, string requestId, out bool read)
+        public string Reply(string threadId, string requestId, out bool read, Action<Map> observe = null)
         {
             read = false;
             TurnRunning = false;
@@ -447,6 +439,7 @@ namespace AgentRoom
                 read = true;
                 queuedId = null;
                 queuedAt = 0;
+                if (observe != null) observe(turn);
                 if (turn.Text("status") == "inProgress") { TurnRunning = true; return null; }
                 var answer = items.LastOrDefault(m => m.Text("type") == "agentMessage" &&
                     (m.Text("phase") == "final_answer" || m.Text("phase") == ""));

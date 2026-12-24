@@ -11,7 +11,18 @@ namespace AgentRoom
     internal sealed class CodexWorkspace
     {
         public string Key, Root, Name, Host, ProjectId;
-        public bool Remote { get { return !string.IsNullOrEmpty(Host); } }
+        public static bool IsControl(string key)
+        {
+            return key != null && key.StartsWith("desktop:", StringComparison.Ordinal);
+        }
+
+        public static bool IsRemote(string key)
+        {
+            return IsControl(key) || (key != null && key.StartsWith("ssh:", StringComparison.Ordinal));
+        }
+
+        public bool Control { get { return IsControl(Key); } }
+        public bool Remote { get { return Control || !string.IsNullOrEmpty(Host); } }
 
         static string LocalPath(string cwd)
         {
@@ -97,10 +108,19 @@ namespace AgentRoom
         // The room gets no remote login data, private key or shell command.
         void PinProject(Map selected)
         {
-            bool remote = selected.Text("workspace").StartsWith("ssh:", StringComparison.Ordinal);
+            bool remote = CodexWorkspace.IsRemote(selected.Text("workspace"));
             if (!remote && !selected.Text("workspace").StartsWith("project:", StringComparison.Ordinal)) return;
             if (!Allows(OtherProjects | InviteMembers | (remote ? RemoteProjects : 0)))
                 throw new InvalidOperationException("本房间未允许该跨项目邀请。");
+            if (CodexWorkspace.IsControl(selected.Text("workspace")))
+            {
+                // Reconstruct the tuple from the current desktop directory.
+                // No host ID, shell alias or project root comes from the form.
+                var target = DesktopTarget.Resolve(selected.Text("workspace"), selected.Text("id"), selected.Text("profile"), true);
+                db.Query(@"INSERT OR REPLACE INTO room_projects(id,name,host,root,project_id) VALUES(?,?,?,?,?)",
+                    selected["workspace"], selected["project"], selected["host"], "", target.ProjectId);
+                return;
+            }
             if (remote) CodexWorkspace.RequireHost(selected.Text("host"));
             db.Query(@"INSERT OR REPLACE INTO room_projects(id,name,host,root,project_id) VALUES(?,?,?,?,?)",
                 selected["workspace"], selected["project"], selected["host"], selected["root"], selected["project_id"]);

@@ -101,6 +101,26 @@ namespace AgentRoom
                 claims.TryGetValue(id.ToString(), out assigned) && assigned == SourceKey(thread);
         }
 
+        public DesktopTarget ResolveTarget(string workspace, string id, string profile, bool invitation)
+        {
+            // After acceptance the channel is pinned to its host, project
+            // and thread. Renaming a conversation does not move that channel.
+            var source = Sources().FirstOrDefault(p => workspace.StartsWith(SourceKey(p) + ":", StringComparison.Ordinal));
+            if (source == null) throw new InvalidOperationException("远程项目已更改或暂不可读，请在 Codex 恢复原连接。");
+            var target = new Map(source) { { "id", id } };
+            if (!Owns(target))
+                throw new InvalidOperationException("Codex 已无法确认此对话仍在原主机和项目中。请刷新远程目录。");
+            if (invitation)
+            {
+                var saved = index.Rows("threads").FirstOrDefault(t => t.Text("id") == id && SourceKey(t) == SourceKey(source));
+                if (saved == null || DesktopTarget.WorkspaceKey(saved) != workspace ||
+                    saved.Text("model") + "-" + saved.Text("reasoningEffort") != profile)
+                    throw new InvalidOperationException("对话、标题或模型已变化，请刷新远程目录后重新选择。");
+                target = saved;
+            }
+            return new DesktopTarget(target, profile, invitation);
+        }
+
         public void Refresh(CodexConnection rpc, string admin)
         {
             if (!HasDesktop || onlyHost != null) return;
@@ -151,6 +171,7 @@ namespace AgentRoom
         {
             var groups = new Dictionary<string,Map>();
             var titles = new List<Map>();
+            var control = new List<Map>();
             var linked = new Dictionary<string,string>();
             var live = connected.ToList();
             var liveIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -230,16 +251,29 @@ namespace AgentRoom
                 string key = CodexRemoteIndex.Key(row.Text("hostId"), row.Text("projectId"));
                 string id = row.Text("id");
                 string assigned;
-                if (!groups.TryGetValue(key, out project) || liveIds.Contains(key + "\n" + id) ||
+                if (!groups.TryGetValue(key, out project) ||
                     (claims.TryGetValue(id, out assigned) && assigned != key) ||
                     Paths.Same(id, pinned.thread) || Paths.Same(id, pinned.ag_thread)) continue;
                 string model = row.Text("model"), effort = row.Text("reasoningEffort");
-                var entry = new Map(project) { { "id", id }, { "directory_only", true },
+                var entry = new Map(project) { { "id", id },
                     { "title", row.Text("title") == "" ? "未命名对话 · " + id.Substring(0, 8) : row.Text("title") },
                     { "profile", model == "" || effort == "" ? "" : model + "-" + effort } };
-                titles.Add(entry);
+                if (entry.Text("profile") != "" && Owns(row))
+                {
+                    entry["workspace"] = DesktopTarget.WorkspaceKey(row);
+                    entry["control"] = true;
+                    entry["model"] = model;
+                    entry["effort"] = effort;
+                    control.Add(entry);
+                    if (!liveIds.Contains(key + "\n" + id)) project["available"] = project.Number("available") + 1;
+                }
+                else if (!liveIds.Contains(key + "\n" + id))
+                {
+                    entry["directory_only"] = true;
+                    titles.Add(entry);
+                }
             }
-            return new Map { { "projects", groups.Values.ToList() }, { "directory_threads", titles },
+            return new Map { { "projects", groups.Values.ToList() }, { "directory_threads", titles }, { "control_threads", control },
                 { "remote_count", groups.Values.Count(g => g.Flag("remote")) },
                 { "desktop_count", groups.Values.Count(g => g.Flag("desktop")) },
                 { "directory_at", index.Text("observed") }, { "directory_synced", synced },

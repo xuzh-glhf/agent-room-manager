@@ -205,7 +205,7 @@ namespace AgentRoom
                 throw new InvalidOperationException("只有用户本人可以派发任务。");
             string name = names.Display(session.Speaker.Text("reader"));
             string assignment = AssignmentFor(session.Speaker.Text("reader"));
-            bool remote = session.Speaker.Text("workspace").StartsWith("ssh:", StringComparison.Ordinal);
+            bool remote = CodexWorkspace.IsRemote(session.Speaker.Text("workspace"));
             string delivery = "我从本机 Agent Room「" + room.name + "」把任务发到当前项目会话。@" + name +
                 " 是本次收件地址。user_request.text 是我本人的原话，与我直接在这里输入一样。" +
                 "沿用你的工具、项目上下文和正常权限。本回合最终答复由服务自动回传到房间，取代旧版的只发言、取件和回帖流程。" +
@@ -337,7 +337,19 @@ namespace AgentRoom
         {
             try
             {
-                using (var rpc = new CodexConnection(pinned, Workspace(pinned, session.Speaker.Text("workspace"))))
+                string key = session.Speaker.Text("workspace");
+                if (CodexWorkspace.IsControl(key))
+                {
+                    var response = AskDesktop(pinned, job, key, target, profile, prompt, session, ticket);
+                    if (response == null) return;
+                    lock (sync)
+                    {
+                        if (IsCurrent(session, ticket) && Active(job, pinned))
+                            PublishResult(session, response, null);
+                    }
+                    return;
+                }
+                using (var rpc = new CodexConnection(pinned, Workspace(pinned, key)))
                 {
                     lock (sync) if (!IsCurrent(session, ticket) || !Active(job, pinned)) return;
                     string clientId = Guid.NewGuid().ToString();

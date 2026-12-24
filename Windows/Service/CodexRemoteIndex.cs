@@ -22,7 +22,7 @@ namespace AgentRoom
         {
             get
             {
-                try { return File.GetLastWriteTimeUtc(Location).Ticks; }
+                try { return File.Exists(Location) ? File.GetLastWriteTimeUtc(Location).Ticks : 0; }
                 catch (Exception) { return 0; }
             }
         }

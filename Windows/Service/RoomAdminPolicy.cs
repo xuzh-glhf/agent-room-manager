@@ -64,7 +64,7 @@ namespace AgentRoom
                 {
                     int required = item.Text("category") == "members" ? item.Number("manage") :
                         InviteMembers | item.Number("manage") | (item.Text("workspace") == "" ? 0 : OtherProjects) |
-                        (item.Text("workspace").StartsWith("ssh:", StringComparison.Ordinal) ? RemoteProjects : 0);
+                        (CodexWorkspace.IsRemote(item.Text("workspace")) ? RemoteProjects : 0);
                     if (!Allows(required)) Finish(item, "cancelled", "管理权限已收回，未执行后续操作。");
                 }
             }
@@ -78,7 +78,7 @@ namespace AgentRoom
                 case "dispatch": return DispatchTasks;
                 case "remove": return RemoveMembers;
                 case "invite": return InviteMembers | (change.Text("workspace") == "" ? 0 : OtherProjects) |
-                    (change.Text("workspace").StartsWith("ssh:", StringComparison.Ordinal) ? RemoteProjects : 0) |
+                    (CodexWorkspace.IsRemote(change.Text("workspace")) ? RemoteProjects : 0) |
                     (change.Flag("replace") ? RemoveMembers : 0);
                 default: throw new ArgumentException("未知的房间操作。");
             }
@@ -89,7 +89,7 @@ namespace AgentRoom
             if (Allows(RequiredRights(change))) return;
             string action = change.Text("op") == "dispatch" ? "派发任务" : change.Text("op") == "remove" ? "移除成员" :
                 !Allows(InviteMembers) ? "邀请成员" : change.Text("workspace") != "" && !Allows(OtherProjects) ?
-                "跨项目邀请" : change.Text("workspace").StartsWith("ssh:", StringComparison.Ordinal) && !Allows(RemoteProjects) ?
+                "跨项目邀请" : CodexWorkspace.IsRemote(change.Text("workspace")) && !Allows(RemoteProjects) ?
                 "远程邀请" : "替换已有绑定";
             throw new InvalidOperationException("本房间未允许 RoomAdmin " + action + "。可在「成员 → 管理权限」调整。");
         }

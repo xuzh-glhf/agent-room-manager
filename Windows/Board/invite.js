@@ -117,7 +117,7 @@ function setupAdminPermissions() {
   const rights = [
     ['invite', '邀请成员', '新建智能体，或邀请已保存的对话。'],
     ['projects', '跨项目邀请', '允许在当前项目之外查找并邀请已有对话。'],
-    ['remote', '远程邀请', '可查看 Codex 远程项目和对话标题，并通过已连接的主机邀请。'],
+    ['remote', '远程邀请', '可用 Codex Remote Control 直接邀请已有对话，也可另选 SSH。'],
     ['remove', '移除和替换', '需要用户核对变更。保留原对话和房间记录。'],
     ['tasks', '维护任务板', '按用户要求新建任务卡或更新状态。'],
     ['dispatch', '派发任务', '将指定的任务卡发给指定成员，会使用模型额度。'],
@@ -256,8 +256,9 @@ function setupInvitations() {
     $('replace-field').hidden = !replaces;
     let issue = '';
     if (!catalog.manual && policy?.invite === false) issue = '邀请权限已关闭。可在成员页的管理权限中调整。';
-    else if (chosen?.directory_only) issue = loadingProjects ? '正在核对这个远程对话的连接…' :
-      '已找到对话标题。尚未通过 SSH 核实目标会话，暂时无法发送邀请。';
+    else if (chosen?.control && !catalog.external && !loadingProjects) issue = '项目列表未完整加载，请刷新列表后再邀请。';
+    else if (chosen?.directory_only) issue = loadingProjects ? '正在核对这个远程对话…' :
+      '缺少对话的项目归属或模型信息。请在「Codex 远程目录」同步标题。';
     else if (chosen?.remote && policy?.remote === false) issue = '远程邀请权限已关闭。';
     else if (replaces && policy?.remove === false) issue = '该身份已有绑定，替换权限已关闭。';
     else if (replaces && !$('invite-replace').checked) issue = '该身份已有绑定，请先核对要替换的对话。';
@@ -268,7 +269,7 @@ function setupInvitations() {
     else if (!ag && existing && loadingProjects && !chosen) issue = '';
     else if (!ag && existing && !chosen && !filteredThreads.length && !$('invite-search').value.trim() &&
         catalog.projects?.some(p => p.desktop && p.project_key === $('invite-project').value))
-      issue = '项目已找到，尚未取得这个项目的对话。请刷新列表或同步 Codex 目录。';
+      issue = '项目已找到。可直接在聊天中请 @RoomAdmin 按项目和对话标题邀请，或同步远程目录。';
     else if (!ag && catalog.error && !chosen && (!existing || !filteredThreads.length)) issue = catalog.error;
     else if (!catalog.manual && existing && !currentTarget())
       issue = ag ? '请提供有效的对话 ID。' : thread.options.length > 1 ? '请选择要邀请的对话。' : '没有匹配的 Codex 对话。请调整项目或搜索条件。';
@@ -285,8 +286,10 @@ function setupInvitations() {
       '未绑定 RoomAdmin。请选择与目标一致的模型和强度，再将邀请提示发到' + (existing ? '已有对话。' : '新对话。') :
       '提交后由 Codex RoomAdmin 判断' + (ag ? '，通过 MCP 转交 Antigravity。' : '。') +
         '入房后，RoomAdmin 和每位已绑定成员会各进行一次交接，消耗模型额度。';
-    if (chosen?.directory_only) tip = projectLabel(chosen) + ' / ' + chosen.title +
-      '。配置对应主机的 SSH 别名并启动远端 Codex 服务后，点「刷新列表」。只会连接匹配的原对话。';
+    if (chosen?.directory_only) tip = projectLabel(chosen) + ' / ' + chosen.title + '。同步不会发送邀请。';
+    else if (chosen?.control) tip = projectLabel(chosen) + ' / ' + chosen.title +
+      '。通过 Codex Remote Control 邀请。后续消息、引用、任务摘要和交接会发送给原会话，可能需要在 Codex 确认。' +
+      '桌面工具由 RoomAdmin 转交时会额外使用管理对话的模型额度。' + tip;
     else if (chosen) tip = (ag ? '' : projectLabel(chosen) + ' / ' + chosen.title + '。') +
       '保留原会话上下文、模型和权限。' + (chosen.remote ? '后续指令、引用和任务摘要会传给远程会话。' : '') + tip;
     else if (ag && existing && !catalog.manual) tip = '请按目标对话当前的实际模型和强度填写。' + tip;
@@ -300,7 +303,7 @@ function setupInvitations() {
       tip += '当前待连接，请在 15 分钟内连接。';
     $('invite-tip').textContent = tip;
     submit.disabled = !!issue || pending || (loadingProjects && existing && !ag);
-    submit.textContent = catalog.manual ? '生成邀请提示' : pending ? '提交中…' : '提交邀请';
+    submit.textContent = catalog.manual ? '生成邀请提示' : pending ? '提交中…' : chosen?.control ? '通过 Codex 邀请' : '提交邀请';
   }
 
   function fillEfforts() {
@@ -341,7 +344,8 @@ function setupInvitations() {
     const rows = catalog[client.value + '_threads'] || [];
     if (client.value !== 'codex' || state.snapshot?.admin_policy?.projects === false) return rows;
     const remote = state.snapshot?.admin_policy?.remote !== false;
-    return rows.concat(catalog.other_threads || [], catalog.directory_threads || []).filter(row => remote || !row.remote);
+    return rows.concat(catalog.other_threads || [], catalog.control_threads || [], catalog.directory_threads || [])
+      .filter(row => remote || !row.remote);
   }
 
   function fillThreads(keep) {
@@ -355,7 +359,7 @@ function setupInvitations() {
         .join(' ').toLowerCase().includes(query))));
     const items = matches.map(row => {
       const label = row.profile ? ' · ' + activityName(row.profile) : '';
-      const prefix = row.directory_only ? '仅目录 · ' : '';
+      const prefix = row.directory_only ? '待同步 · ' : row.control ? 'Remote Control · ' : row.remote ? 'SSH · ' : '';
       const option = new Option(prefix + (codex && !project ? projectLabel(row) + ' / ' : '') + row.title + label, row.id);
       option.title = [row.root, row.id].filter(Boolean).join(' · ');
       option.dataset.workspace = row.workspace || '';
@@ -376,7 +380,9 @@ function setupInvitations() {
     const status = [];
     if (codex && !project && catalog.remote_count) status.push(catalog.remote_count + ' 个远程项目');
     status.push((matches.length - listed) + ' 个可邀请对话');
-    if (listed) status.push(listed + ' 个仅目录');
+    if (listed) status.push(listed + ' 个待同步');
+    $('ssh-projects').hidden = !codex || policy?.invite === false || policy?.projects === false || policy?.remote === false;
+    $('invite-ssh').disabled = loadingProjects || pending;
     if (loadingProjects) status.push('正在核对连接…');
     else if (policy?.projects === false) status.push('跨项目邀请已关闭');
     else if (policy?.remote === false) status.push('远程邀请已关闭');
@@ -427,26 +433,31 @@ function setupInvitations() {
     projectError = '';
     $('refresh-projects').disabled = true;
     $('directory-sync').disabled = true;
+    $('invite-ssh').disabled = true;
     $('catalog-status').textContent = '正在读取项目目录…';
     submit.disabled = true;
     try {
       if (!catalog.external && state.snapshot?.admin_policy?.remote !== false) {
-        // The local picker can be used while disconnected SSH hosts time out.
+        // Preview desktop projects immediately; the full catalog issues the invitation session.
         const index = await api('invite.catalog', { directory: true }).catch(() => null);
         if (current !== version) return;
         if (index?.projects && index.desktop_count) {
-          catalog = { ...catalog, ...index };
+          catalog = { ...catalog, ...index, other_threads: (catalog.other_threads || []).filter(row => !row.control) };
           if (mode === 'existing' && client.value === 'codex') fillProjects(true);
         }
       }
-      const response = await api('invite.catalog', { external: true, refresh: force });
+      const response = await api('invite.catalog', { external: true, refresh: force, ssh: $('invite-ssh').checked });
       if (current !== version) return;
       catalog = response;
+      $('invite-ssh').checked = !!catalog.includes_ssh;
     } catch (error) {
-      if (current === version) projectError = error.message;
+      if (current === version) {
+        projectError = error.message;
+        $('invite-ssh').checked = !!catalog.includes_ssh;
+      }
     } finally {
       if (current === version) {
-        $('refresh-projects').disabled = loadingProjects = false;
+        $('refresh-projects').disabled = $('invite-ssh').disabled = loadingProjects = false;
         if (mode === 'existing' && client.value === 'codex') fillProjects(true);
         else preview();
         updateDirectoryProgress(state.snapshot);
@@ -492,6 +503,7 @@ function setupInvitations() {
   $('invite-project').onchange = () => fillThreads();
   $('invite-search').oninput = () => fillThreads();
   $('refresh-projects').onclick = () => readProjects(true);
+  $('invite-ssh').onchange = () => readProjects(true);
   $('invite-replace').onchange = preview;
   $('ag-cross-project').onchange = preview;
 
@@ -519,6 +531,7 @@ function setupInvitations() {
     replacement = projectError = '';
     $('refresh-projects').disabled = loadingProjects = false;
     form.reset();
+    $('invite-ssh').checked = false;
     selectMode('new');
     $('invite-error').textContent = '';
     $('invite-fields').hidden = $('manual-invite').hidden = true;

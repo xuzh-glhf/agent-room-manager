@@ -62,6 +62,13 @@ namespace AgentRoom
             return match.Success ? text.Substring(0, match.Index) : text;
         }
 
+        // A transport preference is independent of an instruction not to
+        // invite. Never probe an alias just because a user ruled SSH out.
+        static string WithoutSshPreference(string text)
+        {
+            return Regex.Replace(text, @"(?:不要|无需|不用|不需要|不|别)(?:再)?\s*(?:依赖|通过|使用|用|走|配置)?\s*ssh(?![A-Za-z0-9_.-])", " ", RegexOptions.IgnoreCase);
+        }
+
         static string ShortRole(string text)
         {
             var match = Regex.Match(text, @"(?:职责|分工|负责)\s*(?:是|为)?\s*[:：]?\s*(?<note>[\s\S]+)$");
@@ -90,7 +97,7 @@ namespace AgentRoom
         // request to create a model with a similar name.
         List<Map> NamedInvites(List<string> messages, Map catalog)
         {
-            string text = string.Join("\n", messages.Select(InstructionPart));
+            string text = WithoutSshPreference(string.Join("\n", messages.Select(InstructionPart)));
             if (!NamedRequest(text)) return null;
             var project = ProjectName.Matches(text).Cast<Match>().Select(m => m.Groups["name"].Value.Trim()).LastOrDefault();
             if (project == null) project = PlainProject.Matches(text).Cast<Match>().Select(m => m.Groups["name"].Value.Trim()).LastOrDefault();
@@ -111,6 +118,7 @@ namespace AgentRoom
                 foreach (var thread in rows)
                 {
                     if (remote && !thread.Flag("remote")) continue;
+                    if (catalog.Flag("includes_ssh") && !thread.Text("workspace").StartsWith("ssh:", StringComparison.Ordinal)) continue;
                     if (host != null && !Paths.Same(host, thread.Text("host")) && !Paths.Same(host, thread.Text("host_display"))) continue;
                     if (project != null && !Paths.Same(thread.Text("project"), project) &&
                         !Paths.Same(thread.Text("root"), project)) continue;
@@ -148,6 +156,29 @@ namespace AgentRoom
                     matches = matches.Where(c => c.Text("title").Length == length).ToList();
                 }
             }
+            // A newly created remote conversation may not yet have a cached
+            // title. Pin a single *project* now, then resolve a unique exact
+            // title from that host after submission, never on a keystroke.
+            if (project != null && !local && !catalog.Flag("includes_ssh") && Allows(DirectoryRights) &&
+                (id != "" || namesInText.Count > 0) && matches.All(m => m.Flag("directory_only")) &&
+                !Regex.IsMatch(scope, @"antigravity|gemini", RegexOptions.IgnoreCase))
+            {
+                var projects = catalog.Rows("projects").Where(p =>
+                    (!remote || p.Flag("remote")) && (host == null || Paths.Same(host, p.Text("host"))) &&
+                    (Paths.Same(p.Text("project"), project) || Paths.Same(p.Text("root"), project))).ToList();
+                if (projects.Count == 1 && projects[0].Flag("desktop"))
+                {
+                    var group = projects[0];
+                    var query = new Map { { "op", "invite" }, { "mode", "existing" }, { "client", "codex" },
+                        { "remote", true }, { "lookup", true }, { "workspace", group.Text("project_key") },
+                        { "project", group.Text("project") }, { "host", group.Text("host") },
+                        { "title", namesInText.LastOrDefault() ?? "" }, { "target", id },
+                        { "note", messages.Select(ShortRole).LastOrDefault(s => s.Length > 0) ?? "" } };
+                    return new List<Map> { query };
+                }
+                if (projects.Count > 1 && projects.Any(p => p.Flag("desktop")))
+                    throw new InvalidOperationException("多个主机有同名项目，请补充主机名，或在成员页选择对应项目。");
+            }
             if (matches.Count == 0 && id == "")
             {
                 var fragments = namesInText.AsEnumerable().Reverse().Take(1).Where(n => n.Length >= 2);
@@ -166,17 +197,19 @@ namespace AgentRoom
             // disconnected exact match must not select a different live chat.
             bool offline = matches.RemoveAll(m => m.Flag("directory_only")) != 0;
             if (offline && matches.Count == 0)
-                throw new InvalidOperationException("Codex 远程目录中有匹配的对话，当前尚未通过 SSH 核实原会话。请检查对应主机的 SSH 连接和远程 Codex 服务，再刷新列表。无需再提供对话 ID。");
+                throw new InvalidOperationException("Codex 远程目录中有匹配的对话，尚缺当前项目归属或模型信息。请在成员页同步远程目录再邀请，无需提供对话 ID。");
             if (matches.Count == 0)
             {
                 if (project == null && !remote && namesInText.Count == 0 && id == "") return null;
                 string reason = catalog.Text("project_errors");
                 if (!Allows(OtherProjects)) reason = "本房间的跨项目邀请已关闭。";
-                if (remote && project != null && catalog.Rows("projects").Any(p => p.Flag("desktop") &&
+                if (catalog.Flag("includes_ssh") && reason == "")
+                    reason = "未在指定 SSH 主机中找到目标。通过 Codex 桌面版邀请时，可直接指定远程项目和对话标题。";
+                else if (!catalog.Flag("includes_ssh") && remote && project != null && catalog.Rows("projects").Any(p => p.Flag("desktop") &&
                     (Paths.Same(p.Text("project"), project) || Paths.Same(p.Text("root"), project))))
                     reason = "已找到这个 Codex 远程项目，请刷新成员页的对话目录并核对该主机的连接。";
                 else if (remote && catalog.Number("remote_count") == 0 && reason == "")
-                    reason = "没有发现匹配的 Codex 远程项目或已连接的 SSH 主机。";
+                    reason = "没有发现匹配的 Codex 远程项目。请确认桌面版已连接目标主机。";
                 throw new InvalidOperationException("没有找到匹配的已保存对话。" +
                     (reason == "" ? "请核对项目名、对话标题和客户端在线状态。" : reason));
             }

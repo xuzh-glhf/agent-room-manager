@@ -216,6 +216,14 @@ namespace AgentRoom
             foreach (var change in changes)
             {
                 AuthorizeChange(change);
+                if (change.Flag("lookup"))
+                {
+                    if (changes.Count != 1 || change.Text("op") != "invite" || change.Text("mode") != "existing" ||
+                        change.Text("client") != "codex" || !CodexWorkspace.IsControl(change.Text("workspace")) ||
+                        (change.Text("title") == "" && change.Text("target") == "") || change.Flag("replace"))
+                        throw new InvalidOperationException("远程查询只能对应一项明确的已有对话邀请。");
+                    continue;
+                }
                 if (change.Text("op") == "dispatch") { CheckDispatch(change); continue; }
                 string profile = change.Text("profile");
                 if (change.Text("op") == "remove")
@@ -238,6 +246,11 @@ namespace AgentRoom
 
         static string ActionSummary(Map change)
         {
+            if (change.Flag("lookup"))
+                return "请 RoomAdmin 在 " + change.Text("host") + " / " + change.Text("project") + " 查找「" +
+                    Short(change.Text("title") == "" ? change.Text("target") : change.Text("title"), 85) +
+                    "」，只邀请唯一精确匹配的已有对话，不替换成员" +
+                    (change.Text("note") == "" ? "" : "，负责" + change.Text("note"));
             string profile = MemberTitle(change.Text("profile"));
             if (change.Text("op") == "dispatch")
                 return "把任务 #" + change.Number("task_id") + "「" + Short(change.Text("title"), 70) + "」派给 " + profile;
@@ -267,7 +280,7 @@ namespace AgentRoom
                 dispatch = DispatchIntent(AdminText(body));
             }
             var messages = prior.Select(r => AdminText(r.Text("body"))).Concat(new[] { AdminText(body) }).ToList();
-            string command = string.Join("\n", messages.Select(InstructionPart));
+            string command = WithoutSshPreference(string.Join("\n", messages.Select(InstructionPart)));
             if (Regex.IsMatch(command, @"(?:暂不|不要|无需|还没|别(?:再|去)?(?:拉|请|加|邀|移|派)|不用|取消|禁止|不允许|不想|不同意|do\s+not|don't|cancel)", RegexOptions.IgnoreCase))
                 return new Map { { "hint", "未安排操作，将按普通管理消息处理。" } };
             bool invites = dispatch == null && Regex.IsMatch(command, InviteVerbs + "|" + InviteIntent, RegexOptions.IgnoreCase);
@@ -278,7 +291,8 @@ namespace AgentRoom
             string qualifiers = QuotedName.Replace(command, " ");
             if (host == null && !Regex.IsMatch(qualifiers, @"远程|远端|remote|ssh", RegexOptions.IgnoreCase) &&
                 Regex.IsMatch(qualifiers, @"本地|本机|local\b|antigravity|gemini|carbon|neon|helium|hydrogen", RegexOptions.IgnoreCase)) host = "";
-            Map catalog = invites ? InvitationCatalog(external, false, host) : null;
+            bool ssh = Regex.IsMatch(qualifiers, @"(?<![a-z0-9_.-])ssh(?![a-z0-9_.-])", RegexOptions.IgnoreCase);
+            Map catalog = invites ? InvitationCatalog(external, false, host, false, ssh) : null;
             lock (sync)
             {
                 if (closed || link == null || link != pinned || generation != projectGeneration || (invites && CatalogFor(catalog.Text("session")) != catalog))
@@ -305,7 +319,7 @@ namespace AgentRoom
                 }
                 else if (dispatch != null) changes = new List<Map> { dispatch };
                 else changes = ParseMembers(messages[0], catalog);
-                foreach (var change in changes.Where(c => c.Text("mode") == "existing"))
+                foreach (var change in changes.Where(c => c.Text("mode") == "existing" && !c.Flag("lookup")))
                     change["replace"] = ReplacesMember(change.Text("profile"), change.Text("target"));
                 ValidateMembers(changes);
                 bool confirm = changes.Any(c => c.Text("op") == "remove" || c.Flag("replace") || c.Flag("repeat") ||
@@ -319,6 +333,8 @@ namespace AgentRoom
                 string summary = string.Join("，", changes.Select(ActionSummary));
                 if (changes.Any(c => c.Text("op") == "invite"))
                     summary += "。入房后会问候并同步分工，使用模型额度。";
+                if (changes.Any(c => CodexWorkspace.IsControl(c.Text("workspace"))))
+                    summary += "通过 Codex Remote Control 邀请原对话，后续指令、引用、交接和任务摘要也经此连接传送。由 RoomAdmin 转交时会额外使用模型额度，可能需要在 Codex 确认。";
                 if (dispatch != null) summary += "。将发送卡片内容和原始引用，使用模型额度。";
                 return new Map { { "plan", key }, { "summary", summary }, { "confirm", confirm } };
             }
@@ -334,7 +350,7 @@ namespace AgentRoom
             ValidateMembers(plan.Changes);
             memberPlans.Remove(key);
             int rights = plan.Changes.Aggregate(0, (mask, change) => mask | RequiredRights(change));
-            return Enqueue("members", message.Number("id"), "codex", "", "", "",
+            return Enqueue("members", message.Number("id"), "codex", plan.Changes.Any(c => c.Flag("lookup")) ? "lookup" : "", "", "",
                 Shared.Json(new { changes = plan.Changes, prior = plan.Prior }), rights);
         }
 
@@ -350,6 +366,7 @@ namespace AgentRoom
             var lines = new List<string>();
             try
             {
+                if (changes.Any(c => c.Flag("lookup"))) changes = ResolveLookup(job, changes);
                 Atomic(() => {
                     ValidateMembers(changes);
                     foreach (var change in changes)

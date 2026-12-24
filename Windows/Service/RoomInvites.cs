@@ -60,7 +60,7 @@ namespace AgentRoom
             }
         }
 
-        Map InvitationCatalog(bool external = false, bool refresh = false, string onlyHost = null, bool browser = false)
+        Map InvitationCatalog(bool external = false, bool refresh = false, string onlyHost = null, bool browser = false, bool includeSsh = false)
         {
             lock (catalogSync)
             {
@@ -76,12 +76,13 @@ namespace AgentRoom
                     external = external && pinned != null && Allows(OtherProjects | InviteMembers);
                     if (!Allows(RemoteProjects)) onlyHost = "";
                     scope = !external ? "current" : onlyHost == null ? (browser ? "picker" : "all") : "host:" + onlyHost;
+                    if (external && includeSsh && onlyHost != "") scope += ":ssh";
                     catalogs.RemoveAll(c => Shared.Now - c.At >= 600000);
                     var recent = catalogs.LastOrDefault(c => c.Scope == scope);
                     if (!refresh && recent != null && Shared.Now - recent.At < 30000 &&
                         (!external || onlyHost == "" || recent.DirectoryRevision == CodexRemoteIndex.Revision)) return recent.Data;
                     generation = projectGeneration;
-                    if (external && onlyHost != "")
+                    if (external && onlyHost != "" && includeSsh)
                     {
                         // A desktop host label can differ from the SSH alias.
                         // Reuse only past live matches, never run a supplied name.
@@ -169,6 +170,13 @@ namespace AgentRoom
                         if (onlyHost != "") observed = CodexRemoteIndex.Revision;
                     }
                     foreach (var pair in directory.Merge(pinned, listed, threads.Concat(elsewhere))) result[pair.Key] = pair.Value;
+                    // The fast directory preview has no session. Only the full,
+                    // server-side catalog can issue a pinned invitation.
+                    // A user explicitly browsing SSH can select either route
+                    // even when both transports expose the same conversation.
+                    elsewhere.AddRange(result.Rows("control_threads"));
+                    result.Remove("control_threads");
+                    result["includes_ssh"] = includeSsh && onlyHost != "";
                 }
                 lock (sync)
                 {
@@ -400,12 +408,21 @@ namespace AgentRoom
         {
             var member = MemberId.Parse(job.Text("profile"));
             string prompt = JoinPrompt(member.Name, job.Text("note"));
-            string response = AskCodex(pinned, job, job.Text("target"), member, prompt, job.Text("mode") == "new");
+            bool control = CodexWorkspace.IsControl(job.Text("workspace"));
+            string response;
+            if (control)
+            {
+                job["joined_thread"] = job.Text("target");
+                response = AskDesktop(pinned, job, job.Text("workspace"), job.Text("target"), member.Name, prompt);
+            }
+            else response = AskCodex(pinned, job, job.Text("target"), member, prompt, job.Text("mode") == "new");
             if (response == null) return;
             bool accepted;
             Introduction intro;
             try { accepted = AcceptedInvitation(response, out intro); }
             catch (Exception) { throw new InvalidOperationException("目标对话未确认加入。请检查该对话。"); }
+            if (control && accepted && intro == null)
+                throw new InvalidOperationException("原对话没有返回可核对的入房问候，未登记为成员。");
             string token = accepted ? Client.Token(room, names.Login(member.Name)) : "";
             lock (sync)
             {

@@ -124,7 +124,7 @@ namespace AgentRoom
             result["admin"] = admin;
             result["speakers"] = Speakers().Select(s => new Map {
                 { "name", names.Display(s.Text("reader")) }, { "client", s.Text("client") },
-                { "remote", s.Text("workspace").StartsWith("ssh:", StringComparison.Ordinal) },
+                { "remote", CodexWorkspace.IsRemote(s.Text("workspace")) },
                 { "project", ProjectLabel(s) }
             }).ToList();
             var requests = db.Query("SELECT " + PublicJob + " FROM room_jobs ORDER BY ended,id DESC LIMIT 30");
@@ -426,6 +426,7 @@ namespace AgentRoom
             try { McpToolClient.Call(room, "codex", pinned.SharedTeam, "route", args); }
             finally
             {
+                if (job.Text("mode") == "lookup") lock (sync) job.Remove("desktop_lookup");
                 if (job.Text("category") == "directory")
                     lock (sync)
                     {
@@ -456,6 +457,15 @@ namespace AgentRoom
                     thread = rpc.Create(member, "Agent Room · " + room.name + " · " + member.Title);
                     lock (sync) if (!Active(job, pinned)) return null;
                 }
+                DesktopLookup lookup = reviewTicket != null && job.Text("category") == "members" && job.Text("mode") == "lookup"
+                    ? (DesktopLookup)job["desktop_lookup"] : null;
+                Action<Map> observe = null;
+                if (lookup != null)
+                {
+                    prompt = lookup.Prepare(rpc, pinned.thread, prompt);
+                    observe = lookup.Observe;
+                    lock (sync) if (!Active(job, pinned) || currentReview != job) return null;
+                }
                 job["joined_thread"] = thread;
                 rpc.Cancelled = () => {
                     lock (sync) return !closed && db.One("SELECT id FROM room_jobs WHERE id=? AND stage='cancelled'", job["id"]) != null;
@@ -467,10 +477,11 @@ namespace AgentRoom
                     Thread.Sleep(i < 5 ? 1000 : 2000);
                     lock (sync) if (!Active(job, pinned)) return null;
                     bool read;
-                    string reply = rpc.Reply(thread, correlation, out read);
+                    string reply = rpc.Reply(thread, correlation, out read, observe);
                     if (!read && !fresh)
                     {
-                        rpc.StartPending(() => { lock (sync) return Active(job, pinned); });
+                        if (lookup == null || rpc.PickupDelayed)
+                            rpc.StartPending(() => { lock (sync) return Active(job, pinned); });
                         if (!reminded && rpc.PickupDelayed)
                         {
                             lock (sync) if (Active(job, pinned)) PickupReminder(job);
@@ -519,7 +530,8 @@ namespace AgentRoom
                     if (job.Text("workspace") != "")
                         data["existing_project"] = job.Text("client") == "antigravity" ?
                             "Antigravity 客户端按已选对话核对所属项目" : Workspace(link, job.Text("workspace")).Name;
-                    rule = "用户已在邀请表单确认了一项邀请。判断是否合理，合理时 Codex 选 local，Antigravity 选 antigravity。" +
+                    data["remote_control"] = CodexWorkspace.IsControl(job.Text("workspace"));
+                    rule = "用户已在邀请表单确认了一项邀请。判断是否合理，合理时 Codex（含 Remote Control）选 local，Antigravity 选 antigravity。" +
                         "有矛盾或越权要求选 decline 并说明。仅裁决，房间处理真实邀请，不得修改目标、角色或代替执行。";
                     break;
                 case "members":
@@ -530,8 +542,17 @@ namespace AgentRoom
                         responsibility = c.Text("note"), project = c.Text("project"), remote = c.Flag("remote"),
                         title = c.Text("title"), selected = c.Flag("selected"), replace = c.Flag("replace"), task_id = c.Number("task_id")
                     }).ToArray();
+                    if (job.Text("mode") == "lookup")
+                    {
+                        var pending = MemberChanges(job);
+                        ValidateMembers(pending);
+                        var lookup = new DesktopLookup(pending.Single());
+                        job["desktop_lookup"] = lookup;
+                        return lookup.Review(data);
+                    }
                     rule = "这是用户通过房间提交的可执行清单。请结合 message 和 prior_user_messages 中同一用户的原话核对 changes。" +
-                        "房间已从真实客户端核实候选、项目、模型和强度，唯一匹配或用户已点选。不需要提供 ID、链接或重复输入命令。" +
+                        "房间已定位候选、项目、模型和强度，唯一匹配或用户已点选。不需要提供 ID、链接或重复输入命令。" +
+                        "远程 Codex 已支持通过桌面 Remote Control 转交，发送前会自动核对原会话，不能要求用户配置 SSH。" +
                         "补充项目名、对话标题、确认之前的邀请也可以授权。selected 表示用户从候选中点选，replace 已由用户确认。" +
                         "核对无误时选 local，不附 actions。房间会实际移除、邀请或派发指定的任务卡。Antigravity 邀请由另一管理员经 MCP 接收。" +
                         "responsibility 是用户给受邀者的职责说明，不在此执行。任务派发只发送指定卡片，不能忽略额外的实质性要求。" +
