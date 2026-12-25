@@ -81,7 +81,6 @@ namespace AgentRoom
         public bool QueueConfirmed { get { return queuedId != null; } }
         public bool TurnRunning { get; private set; }
         public Func<bool> Cancelled { private get; set; }
-        public bool WithdrawUnclaimedOnClose { private get; set; }
 
         public CodexConnection(CodexLink link, CodexWorkspace project = null)
         {
@@ -342,6 +341,8 @@ namespace AgentRoom
 
         public void Deliver(string threadId, string requestId, string prompt, MemberId profile, bool fresh)
         {
+            if (desktopOnly && (fresh || workspace.Remote || !Paths.Same(threadId, link.thread) || profile.Name != link.profile))
+                throw new InvalidOperationException("远程转交只能使用已绑定的本机 Codex RoomAdmin 对话。");
             var input = new[] { new { type = "text", text = prompt, text_elements = new object[0] } };
             if (fresh)
             {
@@ -354,20 +355,22 @@ namespace AgentRoom
             var result = Request("thread/queue/add", new { threadId = threadId, clientUserMessageId = requestId, input = input });
             var submission = result.Child("queuedSubmission");
             queuedAt = Shared.Now;
+            queuedThread = threadId;
+            queuedClientId = requestId;
+            queuedProfile = profile.Name;
             // A missing/legacy queue receipt may still mean successful delivery.
             // Never add a second copy, or start a submission by position alone.
             if (submission.Text("clientUserMessageId") == requestId && submission.Text("id") != "")
-            {
                 queuedId = submission.Text("id");
-                queuedThread = threadId;
-                queuedClientId = requestId;
-                queuedProfile = profile.Name;
-            }
         }
 
-        bool OwnsHead()
+        Map QueueHead()
         {
-            var head = Request("thread/queue/list", new { threadId = queuedThread, limit = 1 }).Rows("data").FirstOrDefault();
+            return Request("thread/queue/list", new { threadId = queuedThread, limit = 1 }).Rows("data").FirstOrDefault();
+        }
+
+        bool OwnsHead(Map head)
+        {
             return head != null && head.Text("id") == queuedId && head.Text("clientUserMessageId") == queuedClientId;
         }
 
@@ -377,24 +380,25 @@ namespace AgentRoom
         // configuration, and consume the original item by ID if still idle.
         public void StartPending(Func<bool> active)
         {
-            if (queuedId == null || Shared.Now < nextAttempt || !active()) return;
+            // The standalone app-server cannot supply Codex Desktop's host tools.
+            if (desktopOnly || queuedId == null || Shared.Now < nextAttempt || !active()) return;
             nextAttempt = Shared.Now + 8000;
             try
             {
-                if (!OwnsHead()) return;
+                if (!OwnsHead(QueueHead())) return;
                 var thread = Request("thread/read", new { threadId = queuedThread, includeTurns = false }).Child("thread");
                 if (!Paths.Same(thread.Text("id"), queuedThread) || Describe(thread).Text("profile") != queuedProfile) return;
                 string state = thread.Child("status").Text("type");
                 if (state == "notLoaded")
                 {
-                    if (!active() || !OwnsHead()) return;
+                    if (!active() || !OwnsHead(QueueHead())) return;
                     var resumed = Request("thread/resume", new { threadId = queuedThread, excludeTurns = true });
                     thread = resumed.Child("thread");
                     if (!Paths.Same(thread.Text("id"), queuedThread) || Describe(thread).Text("profile") != queuedProfile ||
                         MemberId.Create(resumed.Text("model"), resumed.Text("reasoningEffort")).Name != queuedProfile) return;
                     state = thread.Child("status").Text("type");
                 }
-                if (state != "idle" || !OwnsHead() || !active()) return;
+                if (state != "idle" || !OwnsHead(QueueHead()) || !active()) return;
                 Request("thread/queue/start", new { threadId = queuedThread, queuedSubmissionId = queuedId });
                 queuedId = null;
             }
@@ -413,10 +417,10 @@ namespace AgentRoom
 
         void WithdrawPending()
         {
-            if (queuedId == null || (!WithdrawUnclaimedOnClose && (Cancelled == null || !Cancelled()))) return;
+            if (queuedId == null || (!desktopOnly && (Cancelled == null || !Cancelled()))) return;
             try
             {
-                // The ID came from our own queue/add response. Never remove
+                // The ID was matched to our own client request. Never remove
                 // another entry or interrupt a turn that has already started.
                 Request("thread/queue/delete", new { threadId = queuedThread, queuedSubmissionId = queuedId });
             }
@@ -429,8 +433,10 @@ namespace AgentRoom
         {
             read = false;
             TurnRunning = false;
-            var page = Request("thread/turns/list", new { threadId = threadId, limit = 6, itemsView = "full",
+            Func<Map> fetch = () => Request("thread/turns/list", new { threadId = threadId, limit = 6, itemsView = "full",
                 deferImages = true, sortDirection = "desc" });
+            var page = desktopOnly ? ProbeDesktop(fetch) : fetch();
+            if (page == null) return null;
             foreach (var turn in page.Rows("data"))
             {
                 var items = turn.Rows("items").ToList();

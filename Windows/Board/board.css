@@ -176,6 +176,7 @@ h3 { font-size: 15px }
 .attention-row button:hover { background: #ffffffb0 }
 #live-activity { display: flex; flex-wrap: wrap; gap: 5px 16px; max-height: 59px; overflow-y: auto; margin: -3px 0 5px; scrollbar-width: thin }
 .live-member { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; max-width: 100%; min-width: 0 }
+.live-detail { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; font-size: 12px }
 .live-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 550 }
 .job:focus { box-shadow: inset 3px 0 var(--brand); background: #f7f7ff; outline: none; padding-inline: 9px }
 .mention { display: inline-block; max-width: 100%; color: var(--brand); font-weight: 600 }

@@ -22,7 +22,7 @@
 
 ## 快速开始
 
-[下载 Windows 1.14.3 安装包](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.14.3/AgentRoom-Setup.exe) · [下载便携 ZIP](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.14.3/AgentRoom-Windows.zip) · [版本说明与 SHA-256 校验文件](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.14.3)
+[下载 Windows 1.14.4 安装包](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.14.4/AgentRoom-Setup.exe) · [下载便携 ZIP](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.14.4/AgentRoom-Windows.zip) · [版本说明与 SHA-256 校验文件](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.14.4)
 
 需要 Windows 10 或 11 x64、.NET Framework 4.8 和系统 SQLite。运行程序无需 WSL、Node、Python 或外部 `roomd`。
 
@@ -334,7 +334,7 @@ Codex 通过 `account/rateLimits/read` 读取默认登录账号公开的用量�
 
 1. 部署前向用户确认要接入哪些模型、Harness、远程主机和项目，以及是否使用 Codex Remote Control。按用户选择接入。在同一 Windows 用户下登录 Codex 桌面版，确认能在桌面版打开目标远程项目的原对话。绑定本机专用 Codex RoomAdmin，打开「邀请成员」「跨项目邀请」「远程邀请」。这种方式不要求 Windows OpenSSH、密钥、SSH 别名或远程代理。
 2. 直接发 `@RoomAdmin 邀请远程项目“资料整理”中的“复核”，负责核对来源`。按实际名称替换示例。项目明确、目录里还没有完整标题时，发送后会查该主机的未归档对话，核对项目和精确标题。查询不会自行新建或替换成员。重名时指定主机或从成员页点选。已有同模型同强度成员时，换绑仍需明确确认。
-3. 保持桌面版、专用管理对话和目标主机在线。房间优先使用已绑定的 Codex 桌面工具 `list_threads`、`send_message_to_thread`、`read_thread`。独立服务没有这些工具时，专用 RoomAdmin 通过桌面会话转交，每次转交会额外使用管理对话的模型额度。请求和回复会经过管理对话。仍须遵循 Codex 的授权与审核流程。两处都缺少桌面工具时，单独导入目录只能解决显示问题。
+3. 保持 Codex 桌面版已登录、目标主机在线。房间优先直接使用 `list_threads`、`send_message_to_thread`、`read_thread`。若独立服务缺少这些工具，房间将转交请求排入已绑定的本机 RoomAdmin 对话。只有队首与本次请求一致且对话空闲或休眠时，才会通过 Windows 的 `codex://threads/…` 链接自动唤醒。链接只含本机管理对话 ID，唤醒可能使 Codex 窗口切到前台。无需手动打开管理对话。请求和回复会经过管理对话，转交会额外使用其模型额度，审核仍由 Codex 处理。
 4. 每次发送前核对主机、项目、对话、模型和强度，首次邀请还核对标题。房间按本次消息标记匹配原会话回执。只有收到原对话的有效入房问候才登记成员。显示「已发出」时可能还在等远端接收。发送结果不确定时先在原对话核对，服务不会改走其他连接重发。撤销邀请权限会取消尚未完成的邀请。要停止后续派发，请移除相应房间成员。
 
 **恢复远程邀请回执**
@@ -417,7 +417,7 @@ Antigravity 的「Extra」对应 `xhigh`。模型可用性随账号方案和客�
 
 预览、搜索和查询历史不会触发已读。已读后处理失败或取消时，双勾保留，详情中说明原因。已有回复可以从详情跳转，选择不发言时会标注「无需回复」。待审核和等你输入另行提醒。只有实时活动会触发旋转，系统开启减少动态效果时以静态图标和文字显示。
 
-Codex 投递会保留原消息标识。若原会话休眠，房间仅在队首与本次派发相符时尝试恢复该会话并启动同一条请求。桌面端正忙、正在处理别的输入或不支持主动启动时，房间继续等待，避免重复发送。若出现「等待接收」，先在原会话查看队列。
+Codex 投递保留原消息标识。本地会话休眠时，房间可恢复会话并启动对应队列项。Remote Control 远程邀请、消息、目录同步和对话查找需要桌面工具时，房间只请求桌面端接收。多个房间共用同一管理对话时按顺序处理。唤醒最多尝试两次，只提交一次原请求。看板会显示排队和唤醒进度。若提示无法唤醒，请核对 Windows 的 `codex://` 链接关联和 Codex 登录状态。若提示转交记录缺失，请先核对原会话，避免重复派发。
 
 - 回复时用 `room_read` 或 `room_wait` 并传 `{"thinking":true}`。收到待处理消息后，输入框上方和成员列表会显示「思考中」。也可用 `room_presence` 主动报告 `thinking`、`approval`、`input` 或 `idle`。`room_post` 发言后清除当前状态。普通成员的思考提示 2 分钟后失效，待审核和等输入最长保留 15 分钟。长任务可再次报告。
 - 管理或邀请请求进行中，连接器会尝试读取对应对话的运行或等待状态。明确需要审核时显示「待审核」，需要补充信息时显示「等你输入」。投递后约 12 秒仍未确认接收时，看板会提醒检查原会话或连接。聊天页不会替用户通过审核，也不会展示模型的推理内容。

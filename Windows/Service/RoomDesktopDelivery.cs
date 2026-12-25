@@ -88,12 +88,13 @@ namespace AgentRoom
                 progress("等待 Codex RoomAdmin 在桌面版转交。", null);
                 var relay = new CodexDesktopRelay(receipt);
                 string localId = Guid.NewGuid().ToString();
+                using (var slot = new CodexAdminTurn(pinned, current, detail => progress(detail, null)))
                 using (var admin = new CodexConnection(pinned))
                 {
                     // If the watcher exits before pickup (timeout, cancellation,
                     // disconnection or shutdown), withdraw only our own queue
                     // receipt. A transfer must not start after its job has ended.
-                    admin.WithdrawUnclaimedOnClose = true;
+                    admin.RequireDesktop();
                     if (!current()) return null;
                     attempted = true;
                     if (invitation)
@@ -106,6 +107,7 @@ namespace AgentRoom
                         }
                     }
                     admin.Deliver(pinned.thread, localId, relay.Instructions(pinned.thread), MemberId.Parse(pinned.profile), false);
+                    progress("等待 Codex 桌面版接收转交请求。", null);
                     for (int i = 0; current(); i++)
                     {
                         Thread.Sleep(i < 5 ? 1100 : 2800);
@@ -114,13 +116,8 @@ namespace AgentRoom
                         string result = admin.Reply(pinned.thread, localId, out pickedUp, relay.Observe);
                         if (!pickedUp)
                         {
-                            // Give the desktop writer first chance to pick up
-                            // a turn which needs the app's own tools.
-                            if (admin.PickupDelayed)
-                            {
-                                admin.StartPending(current);
-                                progress("RoomAdmin 尚未接收，请在 Codex 桌面版打开专用管理对话。", null);
-                            }
+                            string detail = admin.PickupDesktop(current);
+                            if (detail != null) progress(detail, null);
                             continue;
                         }
                         string localState = null;

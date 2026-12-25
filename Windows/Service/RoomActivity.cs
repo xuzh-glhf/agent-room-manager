@@ -498,7 +498,7 @@ namespace AgentRoom
             foreach (var pair in memberSignals)
                 rows.Add(new Map { { "name", names.Display(pair.Key) }, { "state", pair.Value.State },
                     { "client", pair.Value.Client == "antigravity" ? "Antigravity" : pair.Value.Client == "codex" ? "Codex" : "" } });
-            foreach (var job in db.Query("SELECT id,source,stage,profile,client,review,category FROM room_jobs WHERE ended=0 ORDER BY id"))
+            foreach (var job in db.Query("SELECT id,source,stage,profile,client,review,category,workspace,mode,detail FROM room_jobs WHERE ended=0 ORDER BY id"))
             {
                 int id = job.Number("id");
                 string stage = job.Text("stage");
@@ -511,12 +511,16 @@ namespace AgentRoom
                 Signal signal;
                 bool observed = jobSignals.TryGetValue(id, out signal) && signal.Stage == stage;
                 string state = observed ? signal.State : "waiting";
+                bool desktop = !ag && (CodexWorkspace.IsControl(job.Text("workspace")) ||
+                    job.Text("category") == "directory" || (job.Text("category") == "members" && job.Text("mode") == "lookup"));
                 if (ag && !online) state = "offline";
                 else if (stage == "approved" && job.Text("review") == "auto" && !supportsAuto) state = "upgrade";
-                else if (delayed.Contains(id) && (!observed || state == "idle")) state = "delayed";
+                else if (!desktop && delayed.Contains(id) && (!observed || state == "idle")) state = "delayed";
                 if (state == "idle") state = "waiting";
-                rows.Add(new Map { { "name", actor }, { "state", state }, { "job", id }, { "source", job["source"] },
-                    { "client", ag ? "Antigravity" : "Codex" }, { "stage", stage } });
+                var activity = new Map { { "name", actor }, { "state", state }, { "job", id }, { "source", job["source"] },
+                    { "client", ag ? "Antigravity" : "Codex" }, { "stage", stage } };
+                if (desktop && state == "waiting") activity["detail"] = job.Text("detail");
+                rows.Add(activity);
             }
             return rows;
         }

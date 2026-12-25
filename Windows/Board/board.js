@@ -615,6 +615,11 @@ function renderActivity(snapshot) {
     const node = el('span', 'live-member');
     node.append(el('span', 'live-name', activityName(signal.name)), activityBadge(signal.state));
     if (signal.source) node.append(el('small', '', '#' + signal.source));
+    if (signal.detail) {
+      const detail = el('small', 'live-detail', signal.detail);
+      detail.title = signal.detail;
+      node.append(detail);
+    }
     if (signal.stage?.startsWith('talk_')) node.append(action('讨论进度', () => showRequest(signal.job)));
     return node;
   });

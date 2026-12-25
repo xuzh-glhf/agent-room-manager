@@ -394,10 +394,11 @@ namespace AgentRoom
             }
         }
 
-        void PickupReminder(Map job)
+        void PickupReminder(Map job, string detail = CodexConnection.PickupHint)
         {
             // Leave both the ticket and the original timeout intact.
-            db.Query("UPDATE room_jobs SET detail=? WHERE id=? AND ended=0", CodexConnection.PickupHint, job["id"]);
+            if (detail == null || db.One("SELECT id FROM room_jobs WHERE id=? AND ended=0 AND detail=?", job["id"], detail) != null) return;
+            db.Query("UPDATE room_jobs SET detail=? WHERE id=? AND ended=0", detail, job["id"]);
             revision++;
         }
 
@@ -468,9 +469,16 @@ namespace AgentRoom
             string correlation = Guid.NewGuid().ToString();
             string stage = reviewTicket == null ? "inviting" : "review_dispatch";
             var workspace = reviewTicket == null ? Workspace(pinned, job.Text("workspace")) : null;
+            Func<bool> current = () => {
+                lock (sync) return Active(job, pinned) && (reviewTicket == null || currentReview == job);
+            };
+            Action<string> report = detail => {
+                lock (sync) if (current()) PickupReminder(job, detail);
+            };
+            using (var slot = reviewTicket == null ? null : new CodexAdminTurn(pinned, current, report))
             using (var rpc = new CodexConnection(pinned, workspace))
             {
-                lock (sync) if (!Active(job, pinned)) return null;
+                if (!current()) return null;
                 if (fresh)
                 {
                     thread = rpc.Create(member, "Agent Room · " + room.name + " · " + member.Title);
@@ -484,6 +492,13 @@ namespace AgentRoom
                     prompt = lookup.Prepare(rpc, pinned.thread, prompt);
                     observe = lookup.Observe;
                     lock (sync) if (!Active(job, pinned) || currentReview != job) return null;
+                }
+                bool desktopReview = reviewTicket != null && (job.Text("category") == "directory" ||
+                    (lookup != null && lookup.RequiresDesktop));
+                if (desktopReview)
+                {
+                    rpc.RequireDesktop();
+                    report("等待 Codex 桌面版接收远程查询。");
                 }
                 job["joined_thread"] = thread;
                 rpc.Cancelled = () => {
@@ -501,10 +516,10 @@ namespace AgentRoom
                     lock (sync) if (!Active(job, pinned)) return null;
                     bool read;
                     string reply = rpc.Reply(thread, correlation, out read, observe);
-                    if (!read && !fresh)
+                    if (!read && desktopReview) report(rpc.PickupDesktop(current));
+                    else if (!read && !fresh)
                     {
-                        if (lookup == null || rpc.PickupDelayed)
-                            rpc.StartPending(() => { lock (sync) return Active(job, pinned); });
+                        rpc.StartPending(current);
                         if (!reminded && rpc.PickupDelayed)
                         {
                             lock (sync) if (Active(job, pinned)) PickupReminder(job);
@@ -524,7 +539,8 @@ namespace AgentRoom
                     if (reply != null) return reply;
                     if (read && i % 3 == 0) ObserveCodex(pinned, job, rpc, thread, stage);
                 }
-                throw new TimeoutException("Codex 对话未及时回应。请在桌面版打开相应对话检查排队消息。");
+                throw new TimeoutException(desktopReview ? "Codex 桌面版未及时返回远程查询结果，未自动重发。" :
+                    "Codex 对话未及时回应。请在桌面版打开相应对话检查排队消息。");
             }
         }
 

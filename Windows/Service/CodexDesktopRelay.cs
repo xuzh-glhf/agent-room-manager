@@ -107,7 +107,8 @@ namespace AgentRoom
                 case "changed": return new InvalidOperationException("主机上的对话、项目或模型已变化。请同步目录后重新核对。");
                 case "approval": case "declined": return new InvalidOperationException("Codex 尚未批准此次发送，请在桌面版核对。");
                 case "busy": return new InvalidOperationException("原会话正在处理其他输入，请在该会话空闲后再派发。");
-                default: return new InvalidOperationException("未取得 Codex 桌面端的转交记录。请在桌面版打开专用 RoomAdmin，确认其可使用 Codex 会话工具且远程主机在线。");
+                case "unavailable": return new InvalidOperationException("RoomAdmin 报告桌面会话工具不可用，未取得远程发送记录。请检查 Codex 桌面版登录状态和 Remote Control 连接。");
+                default: return new InvalidOperationException("未取得匹配的 Codex 桌面转交记录。请核对远程原对话，未自动重发。");
             }
         }
     }

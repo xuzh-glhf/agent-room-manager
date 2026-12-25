@@ -13,6 +13,7 @@ namespace AgentRoom
         readonly HashSet<string> cursors = new HashSet<string>();
         string next = "";
         bool direct, complete;
+        public bool RequiresDesktop { get { return !direct; } }
 
         public DesktopLookup(Map query)
         {
