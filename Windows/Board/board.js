@@ -379,6 +379,7 @@ function updateDiscussion(admin) {
         roster.length > 1 ? '，不互相接话。' : '。') +
       (unbound.length ? '另有 ' + unbound.length + ' 位未绑定，无法自动回复。' : '') +
       (disconnected ? 'Antigravity 成员需等监听器恢复。' : '');
+    if (active.some(s => s.bridge && !s.bridge_online)) detail.textContent += '远程 Codex 成员正在等待监听器重连。';
     if (active.some(s => s.remote) && (pendingFiles.length || replyTarget?.attachments?.length))
       detail.textContent += '远程项目只会收到附件文件名，请另行共享文件。';
     if (optional && !discuss) detail.textContent += '需要明确答复时请 @ 成员或选择「派发任务」。';
@@ -1003,6 +1004,13 @@ function renderMembers(snapshot) {
     if (agent.name !== 'web') info.append(roomAliases.button(agent.name));
     const channel = snapshot.speakers?.find(s => s.name === agent.name);
     if (channel?.project) identity.append(el('div', 'member-context', (channel.remote ? '远程项目 · ' : '项目 · ') + channel.project));
+    if (channel?.desktop_remote) {
+      const status = { connecting: '连接远程监听器中', tls: '远程证书握手失败', binding: '房间或会话配对不符',
+        daemon: '远程 Codex 后台不可用', unreachable: '远程监听器离线，正在重连' };
+      const label = snapshot.admin?.bridge_error || (channel.bridge_online ? '远程监听器在线'
+        : status[channel.bridge_status] || '未配对远程监听器');
+      identity.append(el('div', 'member-context bridge-state' + (channel.bridge_online ? ' online' : ''), label));
+    }
     function messageLink(label, id) {
       info.append(action(label, () => {
         $('query').value = state.query = '';

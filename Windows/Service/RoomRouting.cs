@@ -133,6 +133,7 @@ namespace AgentRoom
             admin["ag_upgrade"] = ListenerNeedsUpdate;
             admin["ag_projects"] = ProjectListener;
             admin["ag_progress"] = ProgressListener;
+            if (bridge.Error != null) admin["bridge_error"] = bridge.Error;
             admin["codex_mcp_seen"] = codexHello;
             admin["ag_mcp_seen"] = agHello;
             if (link != null && link.HasDelegate) admin["reconnect"] = ConnectorCommand();
@@ -140,6 +141,10 @@ namespace AgentRoom
             result["speakers"] = Speakers().Select(s => new Map {
                 { "name", names.Display(s.Text("reader")) }, { "client", s.Text("client") },
                 { "remote", CodexWorkspace.IsRemote(s.Text("workspace")) },
+                { "bridge", CodexWorkspace.IsControl(s.Text("workspace")) && bridge.Paired(s.Text("target")) },
+                { "bridge_online", bridge.Online(s.Text("target")) },
+                { "bridge_status", bridge.Status(s.Text("target")) },
+                { "desktop_remote", CodexWorkspace.IsControl(s.Text("workspace")) },
                 { "project", ProjectLabel(s) }
             }).ToList();
             var requests = db.Query("SELECT " + PublicJob + " FROM room_jobs ORDER BY ended,id DESC LIMIT 30");

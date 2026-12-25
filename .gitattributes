@@ -1,3 +1,5 @@
 *.cmd text eol=crlf
 *.sh text eol=lf
+Remote/*.py text eol=lf
+Remote/*.ps1 text eol=lf
 *.icns binary

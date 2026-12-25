@@ -293,8 +293,8 @@ function setupInvitations() {
         '入房后，RoomAdmin 和每位已绑定成员会各进行一次交接，消耗模型额度。';
     if (chosen?.directory_only) tip = projectLabel(chosen) + ' / ' + chosen.title + '。同步不会发送邀请。';
     else if (chosen?.control) tip = projectLabel(chosen) + ' / ' + chosen.title +
-      '。通过 Codex Remote Control 邀请。后续消息、引用、任务摘要和交接会发送给原会话，可能需要在 Codex 确认。' +
-      '桌面工具由 RoomAdmin 转交时会额外使用管理对话的模型额度。' + tip;
+      '。邀请可由 RoomAdmin 通过 Remote Control 转交，可能使用管理员额度。' +
+      '后续消息、引用、任务摘要和交接需要远程监听器或桌面直连工具，不经管理员转发。' + tip;
     else if (chosen) tip = (ag ? '' : projectLabel(chosen) + ' / ' + chosen.title + '。') +
       '保留原会话上下文、模型和权限。' + (chosen.remote ? '后续指令、引用和任务摘要会传给远程会话。' : '') + tip;
     else if (ag && existing && !catalog.manual) tip = '请按目标对话当前的实际模型和强度填写。' + tip;

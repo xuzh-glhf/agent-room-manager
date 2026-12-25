@@ -22,7 +22,7 @@
 
 ## 快速开始
 
-[下载 Windows 1.14.4 安装包](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.14.4/AgentRoom-Setup.exe) · [下载便携 ZIP](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.14.4/AgentRoom-Windows.zip) · [版本说明与 SHA-256 校验文件](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.14.4)
+[下载 Windows 1.15.0 安装包](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.15.0/AgentRoom-Setup.exe) · [下载便携 ZIP](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.15.0/AgentRoom-Windows.zip) · [版本说明与 SHA-256 校验文件](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.15.0)
 
 需要 Windows 10 或 11 x64、.NET Framework 4.8 和系统 SQLite。运行程序无需 WSL、Node、Python 或外部 `roomd`。
 
@@ -334,8 +334,34 @@ Codex 通过 `account/rateLimits/read` 读取默认登录账号公开的用量�
 
 1. 部署前向用户确认要接入哪些模型、Harness、远程主机和项目，以及是否使用 Codex Remote Control。按用户选择接入。在同一 Windows 用户下登录 Codex 桌面版，确认能在桌面版打开目标远程项目的原对话。绑定本机专用 Codex RoomAdmin，打开「邀请成员」「跨项目邀请」「远程邀请」。这种方式不要求 Windows OpenSSH、密钥、SSH 别名或远程代理。
 2. 直接发 `@RoomAdmin 邀请远程项目“资料整理”中的“复核”，负责核对来源`。按实际名称替换示例。项目明确、目录里还没有完整标题时，发送后会查该主机的未归档对话，核对项目和精确标题。查询不会自行新建或替换成员。重名时指定主机或从成员页点选。已有同模型同强度成员时，换绑仍需明确确认。
-3. 保持 Codex 桌面版已登录、目标主机在线。房间优先直接使用 `list_threads`、`send_message_to_thread`、`read_thread`。若独立服务缺少这些工具，房间将转交请求排入已绑定的本机 RoomAdmin 对话。只有队首与本次请求一致且对话空闲或休眠时，才会通过 Windows 的 `codex://threads/…` 链接自动唤醒。链接只含本机管理对话 ID，唤醒可能使 Codex 窗口切到前台。无需手动打开管理对话。请求和回复会经过管理对话，转交会额外使用其模型额度，审核仍由 Codex 处理。
+3. 查找、同步目录或邀请可能需要已登录的 Codex 桌面版。邀请时若没有直连工具，房间可通过 `codex://threads/…` 唤醒专用 RoomAdmin，可能使用管理员额度。普通消息不会交给管理员转发。已配对的远程成员只走监听器，其他 Remote Control 成员需要当前服务能直接调用 Codex 桌面会话工具。
 4. 每次发送前核对主机、项目、对话、模型和强度，首次邀请还核对标题。房间按本次消息标记匹配原会话回执。只有收到原对话的有效入房问候才登记成员。显示「已发出」时可能还在等远端接收。发送结果不确定时先在原对话核对，服务不会改走其他连接重发。撤销邀请权限会取消尚未完成的邀请。要停止后续派发，请移除相应房间成员。
+
+**用双向 TLS 连接 Linux 上的 Codex 监听器**
+
+1.15.0 起，已配对成员的普通消息、引用、任务派发、自动讨论、分工和看板同步都直达远端原会话。RoomAdmin 仍可处理邀请、移除和显式管理请求。Windows 主动连接指定的私网地址，Linux 服务连接原用户的 Codex 后台。无需 SSH、Tailscale 或保持桌面窗口打开。TLS 需要可达的 TCP 端口。若只有 SSH 端口可用，请先向用户确认网络方案。不要对公网开放服务或更改已有远程登录设置。
+
+部署前确认用户选择的模型、强度、Harness、房间、远程会话和连接方式。核对房间目录中的 `room-manager.json` 的 `id`、Codex 的远程项目 ID、会话 UUID 和实际 `cwd`。用原会话的操作系统账号运行监听器。成员已通过 Remote Control 入房时无需重新邀请。新成员仍需完成正常邀请。每个房间使用独立端口。
+
+1. 从[同版发布页](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.15.0)下载 Linux 端 `codex_bridge.py`、Windows 端 `Connect-CodexBridge.ps1` 及各自的 SHA-256 文件。核对摘要。源码位于 `Remote/` 目录。Linux 需要 Python 3.9+、OpenSSL、systemd 用户服务，以及支持 `app-server proxy` 和会话队列的 Codex CLI。运行 `codex app-server daemon version` 查看原后台。若未启动，先核对原用户和 CODEX_HOME，使用该用户的 `codex app-server daemon start`。
+2. 在 Linux 运行 `python3 -I codex_bridge.py identity --room <房间ID>` 生成或复用证书。只将输出的 SHA-256 指纹传给 Windows。退出登录后仍需常驻时，可由用户运行 `sudo loginctl enable-linger "$(id -un)"`。该设置影响这个账号的所有用户服务。监听器本身不使用 sudo。
+3. 在 Windows 上用房间所属用户运行以下命令。替换所有示例值。脚本生成当前用户的不可导出证书并写入房间目录的 `codex-bridge.json`。保留输出的 `pin`。在没有未完成请求时通过管理器停止并启动该房间以加载配置。
+
+```powershell
+.\Connect-CodexBridge.ps1 -RoomHome '<房间目录>' -Address '<服务器内网IPv4>' -Port 39752 -WorkerPin '<Linux指纹>' -Thread '<会话UUID>' -Project '<项目ID>'
+```
+
+4. 在 Linux 上执行安装命令，工作目录、模型 ID 和推理强度须对应已有对话。绑定具体的私网 IPv4 或回环地址。按需将防火墙的来源限于发起连接的 Windows 主机。请勿使用通配地址。
+
+```bash
+python3 -I codex_bridge.py install --room '<房间ID>' --listen '<服务器内网IPv4>' --port 39752 \
+  --pin '<Windows指纹>' --worker-pin '<Linux指纹>' --thread '<会话UUID>' \
+  --project '<项目ID>' --cwd '<原项目绝对路径>' --model '<模型ID>' --effort '<推理强度>'
+```
+
+5. 在成员页查看「远程监听器在线」。注册时只读取原会话元数据。服务逐条核对请求编号，队列接收后显示发送成功，读到匹配输入才显示已读。等待审核或需要补充输入时在原客户端处理。短暂断线后只查询已发请求，未收到确认时不换线路重发。回执只带对应回合的最终答复、活动状态和显式标记的看板更新。任务摘要、确认的决策和引用会随派发传到原会话。附件只传文件名。
+
+监听器配置、私钥和请求去重记录保存在 Linux 用户目录 `~/.local/share/agent-room-bridge/<房间ID>/`。服务名为 `agent-room-bridge-<房间ID>.service`。用 `systemctl --user status <服务名>`、`journalctl --user -u <服务名> -n 30` 查看运行情况。离线时核对 IP 和端口，握手失败时核对两端指纹和证书有效期，配对失败时核对房间、项目、会话、目录和模型。新增对话需在两端重复登记，同一监听器两端的会话清单须一致。更新时复用相同参数和证书。更换 Windows 证书须重新确认指纹并在 Linux 安装命令中加 `--rotate`。停用时先在 Linux 运行 `systemctl --user disable --now <服务名>`，再移除 Windows 配对配置中的对应项并重启空闲房间。不要分享私钥或把配对配置提交到仓库。
 
 **恢复远程邀请回执**
 
@@ -417,7 +443,7 @@ Antigravity 的「Extra」对应 `xhigh`。模型可用性随账号方案和客�
 
 预览、搜索和查询历史不会触发已读。已读后处理失败或取消时，双勾保留，详情中说明原因。已有回复可以从详情跳转，选择不发言时会标注「无需回复」。待审核和等你输入另行提醒。只有实时活动会触发旋转，系统开启减少动态效果时以静态图标和文字显示。
 
-Codex 投递保留原消息标识。本地会话休眠时，房间可恢复会话并启动对应队列项。Remote Control 远程邀请、消息、目录同步和对话查找需要桌面工具时，房间只请求桌面端接收。多个房间共用同一管理对话时按顺序处理。唤醒最多尝试两次，只提交一次原请求。看板会显示排队和唤醒进度。若提示无法唤醒，请核对 Windows 的 `codex://` 链接关联和 Codex 登录状态。若提示转交记录缺失，请先核对原会话，避免重复派发。
+Codex 投递保留原消息标识。本机或远端会话休眠时，只启动与本次请求对应的队列项。已配对成员的普通消息不再唤醒管理员。桌面邀请、目录同步和对话查找仍可按需唤醒管理员。若管理请求无法唤醒，请核对 Windows 的 `codex://` 链接关联和 Codex 登录状态。
 
 - 回复时用 `room_read` 或 `room_wait` 并传 `{"thinking":true}`。收到待处理消息后，输入框上方和成员列表会显示「思考中」。也可用 `room_presence` 主动报告 `thinking`、`approval`、`input` 或 `idle`。`room_post` 发言后清除当前状态。普通成员的思考提示 2 分钟后失效，待审核和等输入最长保留 15 分钟。长任务可再次报告。
 - 管理或邀请请求进行中，连接器会尝试读取对应对话的运行或等待状态。明确需要审核时显示「待审核」，需要补充信息时显示「等你输入」。投递后约 12 秒仍未确认接收时，看板会提醒检查原会话或连接。聊天页不会替用户通过审核，也不会展示模型的推理内容。

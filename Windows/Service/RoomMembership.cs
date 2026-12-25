@@ -334,7 +334,7 @@ namespace AgentRoom
                 if (changes.Any(c => c.Text("op") == "invite"))
                     summary += "。入房后会问候并同步分工，使用模型额度。";
                 if (changes.Any(c => CodexWorkspace.IsControl(c.Text("workspace"))))
-                    summary += "通过 Codex Remote Control 邀请原对话，后续指令、引用、交接和任务摘要也经此连接传送。由 RoomAdmin 转交时会额外使用模型额度，可能需要在 Codex 确认。";
+                    summary += "邀请可通过 Codex Remote Control 完成。后续指令、引用、交接和任务摘要需要远程监听器或桌面直连工具，普通消息不经 RoomAdmin 转发。";
                 if (dispatch != null) summary += "。将发送卡片内容和原始引用，使用模型额度。";
                 return new Map { { "plan", key }, { "summary", summary }, { "confirm", confirm } };
             }

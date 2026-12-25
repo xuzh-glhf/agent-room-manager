@@ -5,9 +5,8 @@ namespace AgentRoom
 {
     internal sealed partial class RoomStore
     {
-        // Invitations and all subsequent work use the identical pinned
-        // Remote Control address. A delivery is never retried on another
-        // transport, even when the desktop reply is lost.
+        // Select the transport before any submission. A paired member uses
+        // the bridge exclusively, even when the desktop or worker is offline.
         string AskDesktop(CodexLink pinned, Map job, string workspace, string thread, string profile,
             string prompt, Discussion session = null, string ticket = null)
         {
@@ -25,9 +24,12 @@ namespace AgentRoom
             if (invitation && (job.Text("client") != "codex" || job.Text("category") != "invite" ||
                 job.Text("mode") != "existing" || (job.Number("manage") & DirectoryRights) != DirectoryRights))
                 throw new InvalidOperationException("未取得本次远程邀请授权。");
-            var target = DesktopTarget.Resolve(workspace, thread, profile, invitation);
             if (Paths.Same(thread, pinned.thread) || Paths.Same(thread, pinned.ag_thread))
                 throw new InvalidOperationException("不能把管理会话当作普通成员。");
+            if (bridge.Error != null) throw new InvalidOperationException(bridge.Error);
+            if (bridge.Paired(thread))
+                return AskBridge(job, workspace, thread, profile, prompt, session, current);
+            var target = DesktopTarget.Resolve(workspace, thread, profile, invitation);
             var receipt = new DesktopReceipt(target, prompt);
             if (!invitation) receipt.ProgressMarker = session.BoardMarker;
             Action<string,string> progress = (detail, localState) => {
@@ -85,6 +87,8 @@ namespace AgentRoom
                     }
                 }
                 if (!current()) return null;
+                if (!invitation)
+                    throw new InvalidOperationException("该远程会话未配对监听器，当前也没有直连工具。普通消息不会交给 RoomAdmin 转发。");
                 progress("等待 Codex RoomAdmin 在桌面版转交。", null);
                 var relay = new CodexDesktopRelay(receipt);
                 string localId = Guid.NewGuid().ToString();
@@ -97,14 +101,11 @@ namespace AgentRoom
                     admin.RequireDesktop();
                     if (!current()) return null;
                     attempted = true;
-                    if (invitation)
+                    lock (sync)
                     {
-                        lock (sync)
-                        {
-                            if (!current()) return null;
-                            db.Query(@"INSERT OR REPLACE INTO room_invite_inputs(job_id,fingerprint,input_id,step_offset)
-                                VALUES(?,?,?,0)", job["id"], ChannelDigest(profile, "codex", thread, workspace), localId);
-                        }
+                        if (!current()) return null;
+                        db.Query(@"INSERT OR REPLACE INTO room_invite_inputs(job_id,fingerprint,input_id,step_offset)
+                            VALUES(?,?,?,0)", job["id"], ChannelDigest(profile, "codex", thread, workspace), localId);
                     }
                     admin.Deliver(pinned.thread, localId, relay.Instructions(pinned.thread), MemberId.Parse(pinned.profile), false);
                     progress("等待 Codex 桌面版接收转交请求。", null);

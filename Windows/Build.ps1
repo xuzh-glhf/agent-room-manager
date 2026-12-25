@@ -114,4 +114,12 @@ if ($Tests) {
     } finally { $stream.Dispose() }
     Write-Host "Packaged $outDir.zip"
     Write-RoomChecksum $zipPath
+    # Pairing is optional. Publish the two helpers separately, without
+    # including a room configuration, credentials, or any private keys.
+    foreach ($name in 'codex_bridge.py','Connect-CodexBridge.ps1') {
+        $source = Join-Path (Join-Path $root 'Remote') $name
+        $destination = Join-Path $setupDir $name
+        if ($source -ne $destination) { Copy-Item -LiteralPath $source -Destination $destination -Force }
+        Write-RoomChecksum $destination
+    }
 }

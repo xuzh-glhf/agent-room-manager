@@ -13,6 +13,7 @@ namespace AgentRoom
         readonly object sync = new object();
         readonly Database db;
         readonly MemberNames names;
+        readonly CodexBridge bridge;
         readonly Room room;
         readonly Map ping;
         public string BoardIdentity { get { return Shared.Digest(room.id + "\n" + room.Home.ToUpperInvariant()); } }
@@ -40,6 +41,7 @@ namespace AgentRoom
                 InitializeActivity();
                 InitializeCardActions();
                 InitializeRouting();
+                bridge = new CodexBridge(room, () => { lock (sync) if (!closed) revision++; });
             }
             catch { db.Dispose(); throw; }
             ping = new Map { { "home", room.Home }, { "name", room.name }, { "pid", pid }, { "web_port", port },
@@ -542,6 +544,7 @@ namespace AgentRoom
         public void Dispose()
         {
             lock (sync) { closed = true; delegateReady.Set(); db.Dispose(); }
+            bridge.Dispose();
         }
     }
 }
