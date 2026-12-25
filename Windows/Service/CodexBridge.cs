@@ -22,6 +22,7 @@ namespace AgentRoom
             public string Pin;
             public IPEndPoint Endpoint;
             public volatile string Status = "connecting";
+            public volatile string Version = "";
             public readonly Dictionary<string, string> Projects = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             public Connection Live;
         }
@@ -200,13 +201,26 @@ namespace AgentRoom
                     status = "binding";
                     conn = new Connection(client, tls);
                     var hello = conn.Call(new Map { { "op", "hello" }, { "version", 1 }, { "room", roomId } });
-                    if (hello.Text("state") == "daemon") { status = "daemon"; return; }
+                    if (hello.Text("state") == "daemon")
+                    {
+                        switch (hello.Text("stage"))
+                        {
+                            case "socket": status = "socket"; break;
+                            case "upgrade": status = "upgrade"; break;
+                            case "initialize": status = "initialize"; break;
+                            case "thread/read": status = "thread"; break;
+                            default: status = "daemon"; break;
+                        }
+                        return;
+                    }
                     if (hello.Text("state") != "ready" || hello.Number("version") != 1 ||
                         hello.Text("room") != roomId || !peer.Projects.OrderBy(p => p.Key)
                             .SequenceEqual(hello.Child("threads").OrderBy(p => p.Key)
                                 .Select(p => new KeyValuePair<string, string>(p.Key, p.Value as string)))) return;
                     if (stopped) return;
                     status = "unreachable";
+                    Version worker;
+                    peer.Version = System.Version.TryParse(hello.Text("worker"), out worker) ? worker.ToString() : "";
                     Interlocked.Exchange(ref peer.Live, conn);
                     SetStatus(peer, "online");
                     while (!stop.WaitOne(8000) && Volatile.Read(ref peer.Live) == conn)
@@ -226,6 +240,7 @@ namespace AgentRoom
 
         public bool Paired(string thread) { return routes.ContainsKey(thread); }
         public string Status(string thread) { return Paired(thread) ? routes[thread].Status : ""; }
+        public string WorkerVersion(string thread) { return Online(thread) ? routes[thread].Version : ""; }
         public bool Online(string thread)
         {
             Peer peer;

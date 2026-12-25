@@ -1006,8 +1006,10 @@ function renderMembers(snapshot) {
     if (channel?.project) identity.append(el('div', 'member-context', (channel.remote ? '远程项目 · ' : '项目 · ') + channel.project));
     if (channel?.desktop_remote) {
       const status = { connecting: '连接远程监听器中', tls: '远程证书握手失败', binding: '房间或会话配对不符',
-        daemon: '远程 Codex 后台不可用', unreachable: '远程监听器离线，正在重连' };
-      const label = snapshot.admin?.bridge_error || (channel.bridge_online ? '远程监听器在线'
+        daemon: '远程 Codex 后台不可用', socket: 'Codex 控制套接字不可用', upgrade: 'Codex 后台握手失败',
+        initialize: 'Codex 后台初始化失败', thread: '无法读取远程原会话', unreachable: '远程监听器离线，正在重连' };
+      const version = channel.bridge_version ? ' · ' + channel.bridge_version : '';
+      const label = snapshot.admin?.bridge_error || (channel.bridge_online ? '远程监听器在线' + version
         : status[channel.bridge_status] || '未配对远程监听器');
       identity.append(el('div', 'member-context bridge-state' + (channel.bridge_online ? ' online' : ''), label));
     }

@@ -20,7 +20,7 @@
 
 ## 来源与发布范围
 
-[Windows 1.15.0 安装器、便携包与 SHA-256 校验值](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.15.0)
+[Windows 1.15.1 安装器、便携包与 SHA-256 校验值](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.15.1)
 
 [Agent Room for Windows](https://github.com/xuzh-glhf/agent-room-manager) 是 [RedAmancy918/agent-room-manager](https://github.com/RedAmancy918/agent-room-manager) 的独立 Windows fork，分叉基点为 [`415954e`](https://github.com/RedAmancy918/agent-room-manager/commit/415954e4743f19b36f00f0acd3d6a0d4ed937580)。感谢原作者的 macOS 多房间管理设计。Windows 版重新实现了桌面管理器、本机服务、看板、CLI 与 MCP。便携包使用独立图标，未打包上游 Swift 代码和 macOS 资源。两个平台的数据库与进程通信协议分开维护，请使用独立的数据目录。
 
@@ -334,7 +334,7 @@ Codex 通过 `account/rateLimits/read` 读取默认登录账号公开的用量�
 
 部署前确认用户选择的模型、强度、Harness、房间、远程会话和连接方式。核对房间目录中的 `room-manager.json` 的 `id`、Codex 的远程项目 ID、会话 UUID 和实际 `cwd`。用原会话的操作系统账号运行监听器。成员已通过 Remote Control 入房时无需重新邀请。新成员仍需完成正常邀请。每个房间使用独立端口。
 
-1. 从[同版发布页](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.15.0)下载 Linux 端 `codex_bridge.py`、Windows 端 `Connect-CodexBridge.ps1` 及各自的 SHA-256 文件。核对摘要。源码位于 `Remote/` 目录。Linux 需要 Python 3.9+、OpenSSL、systemd 用户服务，以及支持 `app-server proxy` 和会话队列的 Codex CLI。运行 `codex app-server daemon version` 查看原后台。若未启动，先核对原用户和 CODEX_HOME，使用该用户的 `codex app-server daemon start`。
+1. 从[同版发布页](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.15.1)下载 Linux 端 `codex_bridge.py`、Windows 端 `Connect-CodexBridge.ps1` 及各自的 SHA-256 文件。核对摘要。源码位于 `Remote/` 目录。Linux 需要 Python 3.9+、OpenSSL、systemd 用户服务，以及提供 Unix 控制套接字和会话队列的 Codex CLI。1.15.1 起，监听器在原账号的 `$CODEX_HOME/app-server-control/app-server-control.sock` 上完成 WebSocket 握手，默认使用 `~/.codex`。运行 `codex app-server daemon version` 查看原后台。若未启动，先核对原用户和 CODEX_HOME，使用该用户的 `codex app-server daemon start`。
 2. 在 Linux 运行 `python3 -I codex_bridge.py identity --room <房间ID>` 生成或复用证书。只将输出的 SHA-256 指纹传给 Windows。退出登录后仍需常驻时，可由用户运行 `sudo loginctl enable-linger "$(id -un)"`。该设置影响这个账号的所有用户服务。监听器本身不使用 sudo。
 3. 在 Windows 上用房间所属用户运行以下命令。替换所有示例值。脚本生成当前用户的不可导出证书并写入房间目录的 `codex-bridge.json`。保留输出的 `pin`。在没有未完成请求时通过管理器停止并启动该房间以加载配置。
 
@@ -352,7 +352,7 @@ python3 -I codex_bridge.py install --room '<房间ID>' --listen '<服务器内�
 
 5. 在成员页查看「远程监听器在线」。注册时只读取原会话元数据。服务逐条核对请求编号，队列接收后显示发送成功，读到匹配输入才显示已读。等待审核或需要补充输入时在原客户端处理。短暂断线后只查询已发请求，未收到确认时不换线路重发。回执只带对应回合的最终答复、活动状态和显式标记的看板更新。任务摘要、确认的决策和引用会随派发传到原会话。附件只传文件名。
 
-监听器配置、私钥和请求去重记录保存在 Linux 用户目录 `~/.local/share/agent-room-bridge/<房间ID>/`。服务名为 `agent-room-bridge-<房间ID>.service`。用 `systemctl --user status <服务名>`、`journalctl --user -u <服务名> -n 30` 查看运行情况。离线时核对 IP 和端口，握手失败时核对两端指纹和证书有效期，配对失败时核对房间、项目、会话、目录和模型。新增对话需在两端重复登记，同一监听器两端的会话清单须一致。更新时复用相同参数和证书。更换 Windows 证书须重新确认指纹并在 Linux 安装命令中加 `--rotate`。停用时先在 Linux 运行 `systemctl --user disable --now <服务名>`，再移除 Windows 配对配置中的对应项并重启空闲房间。不要分享私钥或把配对配置提交到仓库。
+监听器配置、私钥和请求去重记录保存在 Linux 用户目录 `~/.local/share/agent-room-bridge/<房间ID>/`。服务名为 `agent-room-bridge-<房间ID>.service`。用 `systemctl --user status <服务名>`、`journalctl --user -u <服务名> -n 30` 查看运行情况。离线时核对 IP 和端口，握手失败时核对两端指纹和证书有效期，配对失败时核对房间、项目、会话、目录和模型。新增对话需在两端重复登记，同一监听器两端的会话清单须一致。从 1.15.0 更新时，在空闲时用校验后的新脚本运行 `python3 -I codex_bridge.py upgrade --room <房间ID>`，保留证书、配置和请求记录，只重启监听器。更换 Windows 证书须重新确认指纹并在 Linux 安装命令中加 `--rotate`。停用时先在 Linux 运行 `systemctl --user disable --now <服务名>`，再移除 Windows 配对配置中的对应项并重启空闲房间。不要分享私钥或把配对配置提交到仓库。
 
 **恢复远程邀请回执**
 

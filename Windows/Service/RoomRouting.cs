@@ -144,6 +144,7 @@ namespace AgentRoom
                 { "bridge", CodexWorkspace.IsControl(s.Text("workspace")) && bridge.Paired(s.Text("target")) },
                 { "bridge_online", bridge.Online(s.Text("target")) },
                 { "bridge_status", bridge.Status(s.Text("target")) },
+                { "bridge_version", bridge.WorkerVersion(s.Text("target")) },
                 { "desktop_remote", CodexWorkspace.IsControl(s.Text("workspace")) },
                 { "project", ProjectLabel(s) }
             }).ToList();

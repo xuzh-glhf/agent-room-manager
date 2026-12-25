@@ -3,6 +3,7 @@
 
 import argparse
 import asyncio
+import base64
 import contextlib
 import hashlib
 import ipaddress
@@ -21,7 +22,7 @@ import sys
 import time
 import uuid
 
-VERSION = '1.15.0'
+VERSION = '1.15.1'
 MAX_FRAME = 2 * 1024 * 1024
 MAX_LINE = 32 * 1024 * 1024
 BASE = Path.home() / '.local' / 'share' / 'agent-room-bridge'
@@ -60,67 +61,153 @@ def session_id(value):
 
 
 class Codex:
-    """One connection to the same user's existing daemon. Never launch a new session."""
+    """WebSocket RPC on the original user's private app-server control socket."""
 
-    def __init__(self, binary):
-        self.binary = binary
-        self.process = None
+    def __init__(self):
+        home = Path(os.environ.get('CODEX_HOME', Path.home() / '.codex'))
+        self.path = home / 'app-server-control' / 'app-server-control.sock'
+        self.stage = 'socket'
         self.sequence = 0
+        self.writer = self.pump = self.pending = None
 
     async def close(self):
-        process, self.process = self.process, None
-        if process is not None and process.returncode is None:
-            process.stdin.close()
-            with contextlib.suppress(ProcessLookupError):
-                process.terminate()  # just our stdio proxy, never the shared daemon
-            with contextlib.suppress(asyncio.TimeoutError):
-                await asyncio.wait_for(process.wait(), 2)
+        if self.pump:
+            self.pump.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await self.pump
+            self.pump = None
+        if self.writer:
+            self.writer.close()
+            self.writer = None
 
     async def connect(self):
-        if self.process is not None and self.process.returncode is None:
+        if self.pump and not self.pump.done():
             return
-        self.process = await asyncio.create_subprocess_exec(
-            self.binary, 'app-server', 'proxy', limit=MAX_LINE,
-            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL)
-        await self.call('initialize', clientInfo={'name': 'agent_room_bridge', 'title': 'Agent Room Bridge', 'version': VERSION},
+        await self.close()
+        self.stage = 'socket'
+        # Codex commonly symlinks the control socket into a per-uid directory
+        # under /tmp. Verify the actual process on the connected Linux socket.
+        reader, self.writer = await asyncio.open_unix_connection(str(self.path))
+        sock = self.writer.get_extra_info('socket')
+        _, uid, _ = struct.unpack('3i', sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        if uid != os.geteuid():
+            raise PermissionError('unexpected daemon owner')
+        self.stage = 'upgrade'
+        key = base64.b64encode(os.urandom(16)).decode('ascii')
+        self.writer.write((
+            'GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n'
+            'Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n'
+            f'Sec-WebSocket-Key: {key}\r\n\r\n').encode('ascii'))
+        await self.writer.drain()
+        raw = await reader.readuntil(b'\r\n\r\n')
+        status, *lines = raw.decode('iso-8859-1').strip().split('\r\n')
+        headers = {}
+        for line in lines:
+            name, _, value = line.partition(':')
+            headers[name.lower()] = value.strip()
+        # RFC 6455 section 4.2.2. This value confirms the HTTP upgrade.
+        expected = base64.b64encode(hashlib.sha1(
+            (key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode('ascii')).digest()).decode('ascii')
+        if (status.split()[1:2] != ['101'] or headers.get('sec-websocket-accept') != expected or
+                headers.get('upgrade', '').lower() != 'websocket' or
+                'upgrade' not in {s.strip().lower() for s in headers.get('connection', '').split(',')} or
+                headers.get('sec-websocket-extensions') or headers.get('sec-websocket-protocol')):
+            raise ConnectionError('invalid socket upgrade')
+        self.pump = asyncio.create_task(self.receive(reader))
+        await self.call('initialize', clientInfo={'name': 'agent_room_bridge', 'title': 'Agent Room Bridge',
+                                                   'version': VERSION},
                         capabilities={'experimentalApi': True, 'requestAttestation': False})
-        await self.write({'method': 'initialized', 'params': {}})
+        await self.frame(1, encode({'method': 'initialized', 'params': {}}))
 
-    async def write(self, data):
-        self.process.stdin.write(encode(data) + b'\n')
-        await self.process.stdin.drain()
+    async def frame(self, opcode, data):
+        size = len(data)
+        if size <= 125:
+            length = bytes([128 | size])
+        elif size < 65536:
+            length = struct.pack('!BH', 254, size)
+        else:
+            length = struct.pack('!BQ', 255, size)
+        mask = os.urandom(4)
+        body = bytes(value ^ mask[i % 4] for i, value in enumerate(data))
+        self.writer.write(bytes([128 | opcode]) + length + mask + body)
+        await self.writer.drain()
+
+    async def receive(self, reader):
+        # Drain notifications even while idle. Respond to WebSocket control
+        # frames only. Never answer a tool or approval request on a user's behalf.
+        payload = None
+        try:
+            while True:
+                flags, size = await reader.readexactly(2)
+                opcode, final = flags & 15, flags & 128
+                if flags & 112 or size & 128 or opcode not in (0, 1, 8, 9, 10):
+                    raise ConnectionError('invalid frame')
+                if opcode >= 8:
+                    if not final or size > 125:
+                        raise ConnectionError('invalid control frame')
+                    body = await reader.readexactly(size)
+                    if opcode == 8:
+                        await self.frame(8, body)
+                        return
+                    if opcode == 9:
+                        await self.frame(10, body)
+                    continue
+                if size == 126:
+                    size, = struct.unpack('!H', await reader.readexactly(2))
+                elif size == 127:
+                    size, = struct.unpack('!Q', await reader.readexactly(8))
+                if (opcode == 1) != (payload is None):
+                    raise ConnectionError('bad continuation')
+                if payload is None:
+                    payload = bytearray()
+                if size + len(payload) > MAX_LINE:
+                    raise ConnectionError('frame too large')
+                payload.extend(await reader.readexactly(size))
+                if not final:
+                    continue
+                msg = json.loads(payload)
+                payload = None
+                if ('method' not in msg and msg.get('id') == self.sequence and
+                        self.pending and not self.pending.done()):
+                    self.pending.set_result(msg)
+        except (OSError, EOFError, TypeError, ValueError, AttributeError) as exc:
+            LOG.info('Codex connection closed (%s)', type(exc).__name__)
+        finally:
+            if self.pending and not self.pending.done():
+                self.pending.set_exception(ConnectionError('daemon'))
 
     async def call(self, method, **params):
+        self.stage = method
+        if not self.pump or self.pump.done():
+            raise ConnectionError('daemon')
         self.sequence += 1
-        await self.write({'method': method, 'params': params, 'id': self.sequence})
-        while True:
-            raw = await self.process.stdout.readline()
-            if not raw:
-                raise ConnectionError('daemon')
-            msg = json.loads(raw)
-            if 'method' in msg:
-                # Leave approvals and questions pending for the user's real
-                # client. Never answer them, execute tools, or export events.
-                continue
-            if msg.get('id') != self.sequence:
-                continue
-            if msg.get('error'):
-                raise RpcError(msg['error'])
-            return msg['result']
+        self.pending = asyncio.get_running_loop().create_future()
+        try:
+            await self.frame(1, encode({'method': method, 'params': params, 'id': self.sequence}))
+            msg = await self.pending
+        finally:
+            self.pending = None
+        if msg.get('error'):
+            raise RpcError(msg['error'])
+        return msg['result']
 
 
 def check_thread(thread, target, title=''):
-    checked(thread.get('id') == target['id'] and not thread.get('archived') and
-            not thread.get('ephemeral') and thread.get('model') == target['model'] and
-            thread.get('reasoningEffort') == target['effort'])
+    def matches(equal, field):
+        if not equal:
+            LOG.warning('Pinned thread does not match: %s', field)
+            raise Rejected('binding')
+    matches(thread.get('id') == target['id'] and not thread.get('archived') and
+            not thread.get('ephemeral'), 'identity')
+    matches(thread.get('model') == target['model'], 'model')
+    matches(thread.get('reasoningEffort') == target['effort'], 'reasoning effort')
     cwd = thread.get('cwd', '')
-    checked(os.path.isabs(cwd) and os.path.realpath(cwd) == target['cwd'])
+    matches(os.path.isabs(cwd) and os.path.realpath(cwd) == target['cwd'], 'directory')
     # Some daemon versions omit the Desktop-only project assignment. Both
     # ends still pin the exact UUID, project and canonical working directory.
-    checked(thread.get('projectId') in (None, target['project']))
+    matches(thread.get('projectId') in (None, target['project']), 'project')
     if title:
-        checked((thread.get('name') or '').strip() == title)
+        matches((thread.get('name') or '').strip() == title, 'title')
 
 
 class Delivery:
@@ -129,7 +216,7 @@ class Delivery:
     def __init__(self, directory, config):
         self.config = config
         self.lock = asyncio.Lock()
-        self.rpc = Codex(config['codex'])
+        self.rpc = Codex()
         self.db = sqlite3.connect(directory / 'requests.sqlite3', isolation_level=None, timeout=3)
         self.db.row_factory = sqlite3.Row
         self.db.execute('''CREATE TABLE IF NOT EXISTS requests(
@@ -306,6 +393,10 @@ class Delivery:
     async def handle(self, req):
         envelope = {'nonce': req.get('nonce')}
         if req.get('op') == 'ping':
+            if not self.rpc.pump or self.rpc.pump.done():
+                # Reconnect and repeat metadata registration after the native
+                # daemon restarts. A heartbeat must never create a model turn.
+                await asyncio.wait_for(self.register(), timeout=20)
             return dict(envelope, state='ready')
         envelope.update(request=req.get('request'), thread=req.get('thread'))
         try:
@@ -313,7 +404,8 @@ class Delivery:
             return dict(envelope, **result)
         except Rejected as exc:
             return dict(envelope, state='failed', reason=str(exc))
-        except (OSError, asyncio.TimeoutError, RpcError, ValueError, KeyError, TypeError) as exc:
+        except (OSError, EOFError, asyncio.TimeoutError, RpcError, ValueError, KeyError, TypeError) as exc:
+            LOG.warning('Daemon request failed at %s (%s)', self.rpc.stage, type(exc).__name__)
             await self.rpc.close()
             if isinstance(exc, RpcError) and exc.unsupported:
                 return dict(envelope, state='failed', reason='unsupported')
@@ -356,14 +448,15 @@ async def communicate(sock, ctx, config, service):
             try:
                 try:
                     await asyncio.wait_for(service.register(), timeout=20)
-                except (Rejected, RpcError, OSError, asyncio.TimeoutError, ValueError, KeyError) as exc:
+                except (Rejected, RpcError, OSError, EOFError, asyncio.TimeoutError, ValueError, KeyError) as exc:
                     reason = 'binding' if isinstance(exc, Rejected) else 'daemon'
-                    LOG.warning('Registration failed: %s (%s)', reason, type(exc).__name__)
-                    await write_frame(writer, {'nonce': hello['nonce'], 'state': reason})
+                    LOG.warning('Registration failed: %s at %s (%s)', reason, service.rpc.stage, type(exc).__name__)
+                    await write_frame(writer, {'nonce': hello['nonce'], 'state': reason, 'stage': service.rpc.stage})
                     return
                 await write_frame(writer, {
                     'nonce': hello['nonce'], 'state': 'ready', 'room': config['room'],
-                    'version': 1, 'threads': {k: v['project'] for k, v in config['threads'].items()}
+                    'version': 1, 'worker': VERSION,
+                    'threads': {k: v['project'] for k, v in config['threads'].items()}
                 })
                 LOG.info('Authenticated room connection established')
                 while True:
@@ -396,7 +489,7 @@ async def listen(directory):
     async def serve_one(sock):
         try:
             await communicate(sock, ctx, config, service)
-        except (OSError, asyncio.IncompleteReadError, asyncio.TimeoutError, ValueError,
+        except (OSError, EOFError, RpcError, asyncio.TimeoutError, ValueError,
                 KeyError, Rejected, TypeError) as exc:
             LOG.info('Disconnected (%s)', type(exc).__name__)
         finally:
@@ -526,7 +619,7 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='action', required=True)
-    for name in ('identity', 'install', 'listen'):
+    for name in ('identity', 'install', 'upgrade', 'listen'):
         part = sub.add_parser(name)
         part.add_argument('--room', required=True)
         if name == 'install':
@@ -549,6 +642,16 @@ def main():
         print(identity(directory))
     elif args.action == 'install':
         install(args, directory)
+    elif args.action == 'upgrade':
+        checked((directory / 'config.json').is_file() and (directory / 'client.key').is_file(),
+                'install and pair this room before upgrading')
+        unit = 'agent-room-bridge-' + args.room + '.service'
+        script = directory / 'codex_bridge.py'
+        checked(script.is_file() and not script.is_symlink(), 'unexpected service path')
+        atomic_write(directory / 'previous.py', script.read_bytes(), 0o700)
+        atomic_write(script, Path(__file__).read_bytes(), 0o700)
+        subprocess.run(['systemctl', '--user', 'restart', unit], check=True)
+        print('Updated listener', VERSION, unit)
     else:
         asyncio.run(listen(directory))
 

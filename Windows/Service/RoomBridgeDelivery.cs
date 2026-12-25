@@ -42,7 +42,7 @@ namespace AgentRoom
                     {
                         if (lostAt == 0) lostAt = Shared.Now;
                         string why = bridge.Status(thread);
-                        if (!dispatched && (why == "tls" || why == "binding" || why == "daemon"))
+                        if (!dispatched && why != "online" && why != "unreachable" && why != "connecting")
                             throw new InvalidOperationException(why == "tls" ?
                                 "远程监听器 TLS 握手失败，请核对两端证书。未发送。" : BridgeFailure(why));
                         lock (sync)
@@ -117,6 +117,9 @@ namespace AgentRoom
             {
                 case "binding": return "远程会话的项目、工作目录、模型或强度与绑定不符，已停止派发。";
                 case "daemon": return "监听器无法连接远程 Codex 后台服务，请核对原用户的 CLI 和登录状态。";
+                case "socket": return "远程监听器无法连接原用户的 Codex 控制套接字，请核对 CODEX_HOME 和后台服务。";
+                case "upgrade": case "initialize": return "远程 Codex 后台握手失败，请检查后台版本和监听器版本。";
+                case "thread": return "远程后台无法读取原会话，请核对会话归属与登录用户。";
                 case "unsupported": return "远端 Codex 不支持所需的会话队列，请更新 CLI 和后台服务。";
                 case "unknown": return "未核实到远程原请求，结果不确定。请核对原会话，未重发。";
                 case "interrupted": return "远程 Codex 回合中断或执行失败，请在原会话核对。";
