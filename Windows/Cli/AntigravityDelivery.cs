@@ -261,6 +261,28 @@ namespace AgentRoom
             return string.IsNullOrWhiteSpace(text) ? answer.Text("response").Trim() : text.Trim();
         }
 
+        // A tool may fail and be followed by a successful fallback in the
+        // same turn. Clear any earlier candidate, then keep watching. Older
+        // clients omit status on completed planner responses.
+        static bool FailedStep(Map step)
+        {
+            switch (step.Text("status"))
+            {
+                case "CORTEX_STEP_STATUS_ERROR":
+                case "CORTEX_STEP_STATUS_CANCELED":
+                case "CORTEX_STEP_STATUS_INTERRUPTED":
+                case "CORTEX_STEP_STATUS_INVALID":
+                case "CORTEX_STEP_STATUS_CLEARED":
+                case "CORTEX_STEP_STATUS_HALTED": return true;
+                default: return false;
+            }
+        }
+
+        static bool CompleteStep(Map step)
+        {
+            return step.Text("status") == "" || step.Text("status") == "CORTEX_STEP_STATUS_DONE";
+        }
+
         // Reconciliation is a read-only operation on the original invocation.
         // It has no code path to CreateConversation or SendUserCascadeMessage.
         void CheckExistingReceipt(Room destination, CodexLink local, Map work, string target, ModelChoice model)
@@ -283,14 +305,12 @@ namespace AgentRoom
                     if (seen) throw new DeliveryException("changed");
                     seen = SameInput(step.Child("userInput"), work.Text("input_id"), work.Text("prompt"));
                 }
-                if (!seen || !step.ContainsKey("plannerResponse")) continue;
+                if (!seen) continue;
+                if (!CompleteStep(step)) { final = ""; meta = null; continue; }
+                if (!step.ContainsKey("plannerResponse")) continue;
                 var answer = step.Child("plannerResponse");
-                string body = AnswerText(answer);
-                if (body != "" || answer.Rows("toolCalls").Any())
-                {
-                    meta = step.Child("metadata");
-                    final = body;
-                }
+                meta = step.Child("metadata");
+                final = AnswerText(answer);
             }
             if (!seen) throw new DeliveryException("notfound");
             if (final == "" || meta == null) throw new DeliveryException("notfinal");
@@ -310,7 +330,7 @@ namespace AgentRoom
             string final = null;
             string marker = work.Text("board_marker");
             var sent = new HashSet<string>();
-            bool actual = false;
+            bool actual = false, stepFailed = false;
             while (true)
             {
                 Thread.Sleep(seen ? 2800 : 1200);
@@ -320,11 +340,11 @@ namespace AgentRoom
                 {
                     string run = ConfirmTarget(target, work).Child("state").Text("runState");
                     int count = StepCount(target);
-                    if (count < offset) throw new DeliveryException("changed");
+                    if (count < offset || (seen && count == offset)) throw new DeliveryException("changed");
                     if (count > offset)
                     {
-                        var page = ReadSteps(target, offset);
-                        foreach (var step in page.Rows("steps"))
+                        var steps = ReadSteps(target, offset).Rows("steps").ToList();
+                        foreach (var step in steps)
                         {
                             if (step.ContainsKey("userInput"))
                             {
@@ -334,8 +354,14 @@ namespace AgentRoom
                                 seen = true;
                             }
                             if (!seen) continue;
-                            if (step.Text("status") == "CORTEX_STEP_STATUS_ERROR" && step.ContainsKey("error"))
-                                throw new DeliveryException("execution");
+                            if (!CompleteStep(step))
+                            {
+                                // Never publish a partial answer or recycle a
+                                // progress message that preceded a failed tool.
+                                stepFailed |= FailedStep(step);
+                                final = null;
+                                continue;
+                            }
                             if (!step.ContainsKey("plannerResponse")) continue;
                             var answer = step.Child("plannerResponse");
                             // Forward only a complete, explicitly marked public progress line.
@@ -349,7 +375,8 @@ namespace AgentRoom
                                     line.EndsWith("}") && !line.Contains("\n") && sent.Add(line))
                                     DeliverySignal(destination, local, work, target, "read", null, line);
                             }
-                            if (answer.Rows("toolCalls").Any()) { final = null; continue; }
+                            final = null;
+                            if (answer.Rows("toolCalls").Any()) continue;
                             string body = AnswerText(answer);
                             if (body == "") continue;
                             actual = MatchesModel(step.Child("metadata"), model);
@@ -357,7 +384,10 @@ namespace AgentRoom
                         }
                         // Revisit the current last step until generation has
                         // finished, including the client-supplied model fields.
-                        if (seen && count > offset + 1) offset = count - 1;
+                        if (steps.Count == 0) throw new InvalidDataException();
+                        int end = offset + steps.Count;
+                        offset = end < count ? end : end - 1;
+                        if (end != count) { idleCount = 0; errors = 0; continue; }
                     }
                     if (!seen && run == "RUN_STATE_RUNNING") since = Shared.Now;
                     if (!seen && run == "RUN_STATE_IDLE" && Shared.Now - since > 55000) throw new DeliveryException("empty");
@@ -369,7 +399,7 @@ namespace AgentRoom
                             DeliverySignal(destination, local, work, target, "completed", final);
                             return;
                         }
-                        if (idleCount >= 6) throw new DeliveryException("noanswer");
+                        if (idleCount >= 6) throw new DeliveryException(stepFailed ? "execution" : "noanswer");
                     }
                     else idleCount = 0;
                     errors = 0;

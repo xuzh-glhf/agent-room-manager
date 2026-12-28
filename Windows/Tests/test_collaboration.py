@@ -2,6 +2,7 @@
 
 import json
 import re
+import sqlite3
 
 from test_admin import GUEST, MEMBER
 
@@ -121,6 +122,18 @@ class CollaborationTests:
             self.assertFalse(receipt.get('delivered_at'))
             self.assertNotIn(REVIEWER, board['read_by'][str(ask['id'])])
             self.assertIn(board['receipt_progress'][first][0]['state'], ('thinking', 'read'))
+            # Move the queued question past the normal 15-minute delivery
+            # window. Its recipient is still acknowledged on the first turn.
+            db = sqlite3.connect(self.home / 'room.db')
+            try:
+                with db:
+                    changed = db.execute("""UPDATE room_jobs SET created_at=created_at-960000,
+                        updated_at=updated_at-960000 WHERE stage='talk_queued' AND source=?""", (ask['id'],))
+                    self.assertEqual(changed.rowcount, 1)
+                waiting = self.board()['receipt_progress'][str(ask['id'])][0]
+                self.assertEqual((waiting['state'], waiting['stage']), ('sent', 'talk_queued'))
+            finally:
+                db.close()
         finally:
             gate.unlink()
         self.finished(active['request']['id'], 'done')
@@ -129,6 +142,104 @@ class CollaborationTests:
         self.assertEqual(final['state'], 'read')
         self.assertGreaterEqual(final['read_at'], receipt['sent_at'])
         self.assertTrue(final['response_id'])
+
+    def test_busy_native_turn_waits_before_single_delivery(self):
+        self.bind_team()
+        self.assertTrue(self.board()['admin']['ag_turn_outcome'])
+        self.native.running.add(GUEST)
+        busy = self.board('post', body='@' + WRITER + ' 请复核。', speakers=[WRITER])
+        mid = str(busy['item']['id'])
+        job = busy['request']['id']
+
+        def waiting(key):
+            row = self.board()['receipt_progress'][key][0]
+            return row if row['stage'] == 'talk_busy' else None
+
+        row = self.eventually(lambda: waiting(mid))
+        self.assertEqual(row['state'], 'sent')
+        self.assertFalse(row.get('read_at') or row.get('delivered_at'))
+        self.assertEqual(len(self.native.deliveries), 1)  # invitation only
+        with self.native.lock:
+            self.native.running.remove(GUEST)
+            self.native.reply = '已复核。'
+        self.finished(job, 'done')
+        self.assertEqual(len(self.native.deliveries), 2)
+        self.assertEqual(self.board()['receipt_progress'][mid][0]['state'], 'read')
+        self.native.running.add(GUEST)
+        second = self.board('post', body='@' + WRITER + ' 可取消。', speakers=[WRITER])
+        self.eventually(lambda: waiting(str(second['item']['id'])))
+        self.board('request.cancel', id=second['request']['id'])
+        self.finished(second['request']['id'], 'cancelled')
+        self.assertEqual(len(self.native.deliveries), 2)
+
+    def test_recoverable_step_error_keeps_observing_same_turn(self):
+        self.bind_team()
+        model = dict(generatorModel=self.native.models[WRITER])
+
+        def start(prompt):
+            self.native.running.add(GUEST)
+            return [dict(status='CORTEX_STEP_STATUS_DONE', plannerResponse=dict(response='过期的草稿'), metadata=model),
+                    dict(status='CORTEX_STEP_STATUS_ERROR', error=dict(message='工具临时失败'))]
+
+        self.native.reply = start
+        post = self.board('post', body='@' + WRITER + ' 写一份报告。', speakers=[WRITER])
+        mid = str(post['item']['id'])
+        self.eventually(lambda: self.board()['receipt_progress'][mid][0].get('read_at'))
+        with self.native.lock:
+            self.native.steps[GUEST].extend([
+                dict(status='CORTEX_STEP_STATUS_DONE', generic={}),
+                dict(status='CORTEX_STEP_STATUS_GENERATING', plannerResponse=dict(response='未输出完'), metadata=model)])
+        # The listener must poll again after the failure. The final response
+        # completes in place without changing the number of native steps.
+        index = len(self.native.steps[GUEST]) - 1
+        self.eventually(lambda: any(op == 'GetCascadeTrajectorySteps' and req['stepOffset'] == index
+                                    for op, req in self.native.calls))
+        with self.native.lock:
+            self.native.steps[GUEST][-1] = dict(status='CORTEX_STEP_STATUS_DONE',
+                                                  plannerResponse=dict(response='已交付报告。'), metadata=model)
+            self.native.running.remove(GUEST)
+        self.finished(post['request']['id'], 'done')
+        board = self.board()
+        self.assertEqual([m['body'] for m in board['messages'] if m.get('reply_to') == int(mid)], ['已交付报告。'])
+        self.assertEqual(board['receipt_progress'][mid][0]['state'], 'read')
+        self.assertEqual(len(self.native.deliveries), 2)
+
+    def test_terminal_tool_failure_cannot_publish_stale_or_partial_answer(self):
+        self.bind_team()
+        model = dict(generatorModel=self.native.models[WRITER])
+        self.native.reply = [
+            dict(status='CORTEX_STEP_STATUS_DONE', plannerResponse=dict(response='临时草稿'), metadata=model),
+            dict(status='CORTEX_STEP_STATUS_ERROR', error=dict(message='private native error')),
+            dict(status='CORTEX_STEP_STATUS_INTERRUPTED', plannerResponse=dict(response='未完整回答'), metadata=model)]
+        post = self.board('post', body='@' + WRITER + ' 请处理。', speakers=[WRITER])
+        self.eventually(lambda: self.board()['receipt_progress'][str(post['item']['id'])][0].get('read_at'))
+        failed = self.finished(post['request']['id'], 'failed')
+        self.assertIn('执行失败', failed['detail'])
+        board = self.board()
+        for text in ('临时草稿', 'private native error', '未完整回答'):
+            self.assertNotIn(text, str(board))
+        self.assertEqual(len(self.native.deliveries), 2)
+
+    def test_wait_without_pending_question_preserves_work_and_bounds_correction(self):
+        self.bind_team()
+        self.native.reply = lambda prompt: annotate(prompt, '独立实验已完成。', wait=True,
+                                                     todos=[dict(title='合并独立实验记录')])
+        work = self.board('post', body='@' + WRITER + ' 请交付。', speakers=[WRITER])
+        self.finished(work['request']['id'], 'done')
+        board = self.board()
+        self.assertEqual(board['messages'][-1]['body'], '独立实验已完成。')
+        self.assertEqual(board['messages'][-1]['reply_to'], work['item']['id'])
+        self.assertEqual([row['title'] for row in board['tasks']], ['合并独立实验记录'])
+        self.assertEqual(len(self.native.deliveries), 2)
+        self.native.reply = lambda prompt: annotate(prompt, wait=True)
+        empty = self.board('post', body='@' + WRITER + ' 只发一次复核。', speakers=[WRITER])
+        failure = self.finished(empty['request']['id'], 'failed')
+        self.assertEqual(len(self.native.deliveries), 4)
+        self.assertIn('已停止等待', failure['detail'])
+        retry = payload(self.native.deliveries[-1]['items'][0]['text'])
+        self.assertEqual(retry['board']['collaboration']['inbox'][0]['state'], 'rejected')
+        self.assertEqual(retry['user_request']['id'], empty['item']['id'])
+        self.assertNotIn('[[room:board:', str(self.board()['messages']))
 
     def test_scoped_codex_task_write(self):
         self.setup_admin()

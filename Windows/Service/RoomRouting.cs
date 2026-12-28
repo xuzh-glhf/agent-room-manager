@@ -111,10 +111,22 @@ namespace AgentRoom
         {
             long now = Shared.Now;
             ExpireAdminHealth(now);
-            // Queued questions cannot keep a paused parent open forever.
+            // A peer can be behind a long, actively renewed turn. Only an
+            // acknowledgement for the exact destination extends that wait.
             foreach (var queued in db.Query(@"SELECT * FROM room_jobs WHERE category='discussion' AND mode IN ('ask','discuss')
                 AND ended=0 AND stage='talk_queued' AND updated_at<?", now - RequestLifetime))
-                Finish(queued, "failed", "目标会话一直忙碌，未发送问题。");
+            {
+                var pending = queuedDiscussions.FirstOrDefault(q => q.Id == queued.Number("id"));
+                if (pending == null) continue; // an earlier completion started this job
+                if (now - (long)queued["created_at"] < MaxActiveTime && db.One(@"SELECT id FROM room_jobs
+                    WHERE category='discussion' AND ended=0 AND stage='talk_read' AND target=? AND updated_at>=?",
+                    pending.Speaker.Text("target"), now - RequestLifetime) != null)
+                {
+                    db.Query("UPDATE room_jobs SET updated_at=? WHERE id=? AND ended=0 AND stage='talk_queued'", now, queued["id"]);
+                    continue;
+                }
+                Finish(queued, "failed", "目标会话持续忙碌或失联，未接收问题。");
+            }
             foreach (var job in db.Query(@"SELECT * FROM room_jobs WHERE ended=0 AND stage NOT IN ('talk_queued','peer_wait') AND
                 (CASE WHEN category IN ('discussion','invite') THEN updated_at ELSE created_at END) < ?", now - RequestLifetime))
                 Finish(job, "failed", "等待超时。请先核对目标对话，房间不会重复投递。");
@@ -129,7 +141,7 @@ namespace AgentRoom
         {
             RequireAdmin();
             if (!link.HasDelegate || !online) throw new InvalidOperationException("请先在 Antigravity 管理对话中恢复连接。");
-            if (ProgressListener) throw new InvalidOperationException("现有监听器已经支持任务进度回传。");
+            if (TracksTurnOutcome) throw new InvalidOperationException("现有监听器已经支持完整回合跟踪。");
             if (db.One("SELECT id FROM room_jobs WHERE client='antigravity' AND category IN ('invite','discussion') AND ended=0") != null)
                 throw new InvalidOperationException("Antigravity 仍有工作在处理，请在结束后更新监听器。");
             if (db.One("SELECT id FROM room_jobs WHERE category='connector' AND ended=0") != null)
@@ -151,6 +163,7 @@ namespace AgentRoom
             admin["ag_upgrade"] = ListenerNeedsUpdate;
             admin["ag_projects"] = ProjectListener;
             admin["ag_progress"] = ProgressListener;
+            admin["ag_turn_outcome"] = TracksTurnOutcome;
             if (bridge.Error != null) admin["bridge_error"] = bridge.Error;
             if (link != null && Allows(DirectoryRights) && bridge.HasMachines) admin["bridge_servers"] = bridge.Servers();
             admin["codex_mcp_seen"] = codexHello;
@@ -360,7 +373,8 @@ namespace AgentRoom
             try
             {
                 foreach (var item in db.Query("SELECT * FROM room_jobs WHERE source=? AND category='discussion' AND ended=0", job["source"]))
-                    Finish(item, "cancelled", item.Text("stage") == "talk_queued" ? "已取消，未投递到客户端。" :
+                    Finish(item, "cancelled", item.Text("stage") == "talk_queued" || item.Text("stage") == "talk_busy" ?
+                        "已取消，未投递到客户端。" :
                         "已取消后续处理，已接收的任务仍可能在原会话运行。");
             }
             finally { scheduling = busy; }

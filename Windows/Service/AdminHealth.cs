@@ -40,6 +40,13 @@ namespace AgentRoom
             get { return online && listenerRelease != null && listenerRelease >= new Version(1, 14, 0); }
         }
 
+        // Older versions are compatible but stop watching a live turn when
+        // a single tool fails. Upgrade them explicitly, never on a board read.
+        bool TracksTurnOutcome
+        {
+            get { return online && listenerRelease != null && listenerRelease >= new Version(2, 0, 2); }
+        }
+
         void ResetAdminHealth()
         {
             online = supportsAuto = listenerReady = codexOnline = codexChecking = false;
@@ -200,7 +207,7 @@ namespace AgentRoom
         // instance are required. Either may arrive first.
         void ConfirmListenerUpgrade()
         {
-            if (!online || !listenerReady || !ProgressListener) return;
+            if (!online || !listenerReady || !TracksTurnOutcome) return;
             var job = db.One("SELECT * FROM room_jobs WHERE category='connector' AND stage='ag_starting' AND ended=0");
             if (job == null) return;
             if (supportsAuto) Finish(job, "done", "Antigravity 监听器 v" + listenerVersion + " 已接管，支持 Auto。");

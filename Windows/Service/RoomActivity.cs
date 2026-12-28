@@ -224,7 +224,7 @@ namespace AgentRoom
             if (stage == "failed" || stage == "cancelled") item["stopped_at"] = job["updated_at"];
             if (job.Text("mode") == "task_sync" && stage == "done") item["synchronized"] = true;
             if (stage == "failed" || stage == "cancelled" || stage == "peer_wait" || stage == "talk_queued" ||
-                stage == "talk_wait" || stage == "talk_ready" || stage == "review_dispatch")
+                stage == "talk_wait" || stage == "talk_ready" || stage == "talk_busy" || stage == "review_dispatch")
                 item["detail"] = Short(job.Text("detail"), 220);
         }
 
@@ -503,7 +503,7 @@ namespace AgentRoom
                 if (memberSignals.Remove(key)) revision++;
             foreach (var key in jobSignals.Where(p => p.Value.Until < now).Select(p => p.Key).ToList())
                 if (jobSignals.Remove(key)) revision++;
-            foreach (var row in db.Query("SELECT id FROM room_jobs WHERE ended=0 AND stage NOT IN ('talk_queued','peer_wait','queued','talk_read','review_read','ag_read','await_user') AND updated_at <= ?", now - ReminderDelay))
+            foreach (var row in db.Query("SELECT id FROM room_jobs WHERE ended=0 AND stage NOT IN ('talk_queued','talk_busy','peer_wait','queued','talk_read','review_read','ag_read','await_user') AND updated_at <= ?", now - ReminderDelay))
                 if (delayed.Add(row.Number("id"))) revision++;
         }
 
@@ -517,7 +517,7 @@ namespace AgentRoom
             {
                 int id = job.Number("id");
                 string stage = job.Text("stage");
-                if (stage == "queued" || stage == "peer_wait" || stage == "talk_queued" || stage == "codex_ready" || stage == "await_user") continue;
+                if (stage == "queued" || stage == "peer_wait" || stage == "talk_queued" || stage == "talk_busy" || stage == "codex_ready" || stage == "await_user") continue;
                 bool discussion = job.Text("category") == "discussion";
                 bool target = discussion || stage == "accepting" || stage == "inviting";
                 bool ag = discussion ? job.Text("client") == "antigravity" :

@@ -16,6 +16,7 @@ class LocalAntigravity:
     def __init__(self, project):
         self.project = project
         self.steps = {}
+        self.running = set()
         self.titles = {}
         self.calls = []
         self.deliveries = []
@@ -72,7 +73,8 @@ class LocalAntigravity:
             self.titles[target] = req['title']
         if method in ('CreateConversation', 'GetConversation'):
             return dict(conversation=dict(id=target, metadata=dict(projectId=self.project),
-                        state=dict(runState='RUN_STATE_IDLE'), annotations=dict(title=self.titles.get(target, ''))))
+                        state=dict(runState='RUN_STATE_RUNNING' if target in self.running else 'RUN_STATE_IDLE'),
+                        annotations=dict(title=self.titles.get(target, ''))))
         if method == 'UpdateConversationAnnotations':
             return {}
         steps = self.steps.setdefault(target, [])
@@ -86,8 +88,11 @@ class LocalAntigravity:
                 return None
             self.deliveries.append(req)
             reply = self.reply(req['items'][0]['text']) if callable(self.reply) else self.reply
-            steps.extend([dict(userInput=dict(clientMessageId=req['clientMessageId'], items=req['items'])),
-                          dict(plannerResponse=dict(response=reply),
-                               metadata=dict(generatorModel=self.actual_model or model))])
+            steps.append(dict(userInput=dict(clientMessageId=req['clientMessageId'], items=req['items'])))
+            if isinstance(reply, list):
+                steps.extend(reply)
+            else:
+                steps.append(dict(plannerResponse=dict(response=reply),
+                                  metadata=dict(generatorModel=self.actual_model or model)))
             return {}
         return None

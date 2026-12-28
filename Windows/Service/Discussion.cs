@@ -17,6 +17,8 @@ namespace AgentRoom
             public Dictionary<string, string[]> WorkDirectories;
             public string WriteRoot;
             public bool Optional, Skipped, Sent, FromCard;
+            public bool NativePrepared;
+            public long BusySince;
             public bool Alignment { get { return Mode == "align_share" || Mode == "align_join"; } }
             public bool Synchronizing { get { return Mode == "task_sync"; } }
             public bool Peer { get { return Mode == "ask" || Mode == "discuss"; } }
@@ -48,7 +50,7 @@ namespace AgentRoom
             public readonly HashSet<string> Lookups = new HashSet<string>();
             public readonly HashSet<int> Fetched = new HashSet<int>();
             public readonly HashSet<string> SentQuestions = new HashSet<string>();
-            public bool Yielding;
+            public bool Yielding, WaitClarified;
             public int InvalidRequests;
 
             public string Contribution(string text)

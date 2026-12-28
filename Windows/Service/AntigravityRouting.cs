@@ -86,6 +86,7 @@ namespace AgentRoom
                 // turns, however, can fail after their input was read.
                 if (job.Text("stage") == "ag_read") return result;
                 if (req.Text("listener") != "" && req.Text("listener") != listenerInstance) return result;
+                if (req.Text("reason") == "busy" && WaitForAntigravity(job, req)) return result;
                 Finish(job, "failed", DeliveryError(req.Text("reason")));
                 return result;
             }
@@ -144,11 +145,18 @@ namespace AgentRoom
                     throw new InvalidOperationException("该任务已结束或已更换执行者。");
                 // The listener's "ready" precedes SendUserCascadeMessage.
                 // "waiting" is the first post-submission signal.
+                if (req.Text("state") == "ready") activeTurn.NativePrepared = true;
                 if (req.Text("state") == "waiting") MarkSent(activeTurn);
                 if (req.Text("state") == "read" || complete)
                 {
                     Acknowledge(activeTurn, job);
-                    if (complete) PublishResult(activeTurn, req.Text("body"), null);
+                    if (complete)
+                    {
+                        // A rejected final answer is terminal for this ticket.
+                        // Do not have the watcher replay it as a transport error.
+                        try { PublishResult(activeTurn, req.Text("body"), null); }
+                        catch (InvalidOperationException error) { Finish(job, "failed", Short(error.Message, 220)); }
+                    }
                     else
                     {
                         if (req.Text("milestone") != "") ObserveProgress(activeTurn, new[] { req.Text("milestone") });

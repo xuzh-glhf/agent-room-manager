@@ -217,7 +217,19 @@ namespace AgentRoom
 
         bool ContinueCollaboration(Discussion session, Map report, string body, Map result)
         {
-            if (!PeerEvent(report) && !session.Yielding && !report.Flag("wait")) return false;
+            if (!PeerEvent(report) && !session.Yielding)
+            {
+                // A wait flag is not a question. In particular a remote
+                // client may have produced useful text without a matching
+                // live marker. Do not roll that text or its card updates back.
+                if (!report.Flag("wait") || body.Length > 0) return false;
+                if (session.WaitClarified)
+                    throw new InvalidOperationException("本轮未收到协作请求或正文，已停止等待。");
+                session.WaitClarified = true;
+                session.Incoming.Add(new Map { { "state", "rejected" },
+                    { "reason", "没有待收的协作答复。请直接交付已有结果，缺少信息时明确提问。不要重复执行工作。" } });
+                session.Yielding = true;
+            }
             string reader = session.Speaker.Text("reader");
             var job = db.One("SELECT * FROM room_jobs WHERE id=? AND ended=0", session.Id);
             if (job == null) throw new InvalidOperationException("工作已取消。");
@@ -285,7 +297,7 @@ namespace AgentRoom
             rule += "主动提问用 {\"ask\":{\"to\":\"成员标识\",\"body\":\"问题\"}}，填 board.collaboration.peers 的 member。可在 ask 内加 review=true 请求复核，或加 \"refs\":[8] 交接 1–3 条原文。" +
                 "讨论改用 discuss，to 为成员数组，省略即全体。自动关联共享任务，正文 @ 不投递。每行限一种协作或补读，末行发出即等待续接。";
             if (LiveAnnotations(session))
-                rule += "中途提问可继续独立步骤，末行用 {\"wait\":true}，勿重发。";
+                rule += "本轮中途已用标记提问，才在末行用 {\"wait\":true} 等待，勿重发。否则直接交付。";
             return rule;
         }
 

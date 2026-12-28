@@ -479,7 +479,7 @@ function showRequest(id) {
 function renderActivity(snapshot) {
   const signals = (snapshot.activity || []).slice();
   for (const job of snapshot.requests || []) {
-    if (job.category === 'connector' && snapshot.admin?.ag_ready && snapshot.admin?.ag_progress) continue;
+    if (job.category === 'connector' && snapshot.admin?.ag_ready && snapshot.admin?.ag_turn_outcome) continue;
     if (job.category === 'invite' && snapshot.requests.some(later => later.id > job.id &&
         later.category === 'invite' && later.profile === job.profile && later.stage === 'joined')) continue;
     if (job.stage === 'failed' && ['invite', 'discussion', 'connector'].includes(job.category) &&
@@ -601,7 +601,7 @@ function receiptRows(id, author) {
       state.snapshot.activity?.find(a => a.source === id && a.name === item.reader)?.state);
     const hint = status === 'thinking' ? '' : item.skipped ? '无需回复' : item.synchronized ? '已同步' :
       item.stage === 'cancelled' ? '已取消' : item.stage === 'failed' ? (status === 'read' ? '处理未完成' : '接收失败') :
-      item.stage === 'talk_queued' || item.stage === 'queued' ? '排队中' :
+      item.stage === 'talk_queued' || item.stage === 'talk_busy' || item.stage === 'queued' ? '排队中' :
       ['offline', 'approval', 'input', 'upgrade', 'delayed'].includes(activity) ? activityLabels[activity] :
       item.stage === 'talk_ready' || item.stage === 'forwarded' ? '等待连接' : '';
     return { ...item, state: status, hint };

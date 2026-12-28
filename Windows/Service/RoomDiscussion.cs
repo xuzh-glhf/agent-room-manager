@@ -332,6 +332,8 @@ namespace AgentRoom
                 profile, actor["client"], target, actor.Text("workspace"), session.Received.Select(a => a.Number("answer")).LastOrDefault(id => id > 0), session.Id);
             session.Ticket = Guid.NewGuid().ToString("N");
             session.Sent = false;
+            session.NativePrepared = false;
+            session.BusySince = 0;
             session.BoardMarker = null;
             session.FilePlans = null;
             if (actor.Text("client") == "antigravity")
@@ -447,22 +449,49 @@ namespace AgentRoom
             }
         }
 
+        const long MaxActiveTime = 24 * 60 * 60 * 1000;
+
         void ExtendTask(Map job)
         {
             // Active work may outlive the delivery timeout. Renew only when
             // the specific turn is still present, up to a full workday.
             long now = Shared.Now;
-            if (now - (long)job["updated_at"] > 60000 && now - (long)job["created_at"] < 86400000)
+            if (now - (long)job["updated_at"] > 60000 && now - (long)job["created_at"] < MaxActiveTime)
                 db.Query("UPDATE room_jobs SET updated_at=? WHERE id=? AND ended=0 AND stage='talk_read'", now, job["id"]);
+        }
+
+        // The listener reports busy only before preparing a native input.
+        // Never retry once a submit is possible, even if no receipt arrived.
+        bool WaitForAntigravity(Map job, Map request)
+        {
+            Discussion session;
+            if (request.Text("listener") != listenerInstance || listenerInstance == "" ||
+                job.Text("category") != "discussion" || job.Text("client") != "antigravity" ||
+                job.Text("stage") != "talk_wait" || !activeDiscussions.TryGetValue(job.Number("id"), out session) ||
+                !IsCurrent(session, request.Text("code")) || session.NativePrepared || session.Sent ||
+                !CurrentMember(session.Speaker)) return false;
+            long now = Shared.Now;
+            if (session.BusySince == 0) session.BusySince = now;
+            if (now - session.BusySince >= RequestLifetime) return false;
+            session.Ticket = Guid.NewGuid().ToString("N");
+            Stage(job, "talk_busy", "目标会话忙碌，空闲后自动接收。");
+            return true;
         }
 
         Map TakeDiscussion()
         {
             if (ListenerNeedsUpdate || !listenerReady) return null;
-            var job = db.One("SELECT * FROM room_jobs WHERE stage='talk_ready' AND ended=0 ORDER BY id LIMIT 1");
+            var job = db.One(@"SELECT * FROM room_jobs WHERE ended=0 AND
+                (stage='talk_ready' OR (stage='talk_busy' AND updated_at<=?)) ORDER BY id LIMIT 1", Shared.Now - 5000);
             Discussion session;
             if (job == null || !activeDiscussions.TryGetValue(job.Number("id"), out session) ||
                 session.Speaker.Text("client") != "antigravity") return null;
+            if (job.Text("stage") == "talk_busy" && (!CurrentMember(session.Speaker) ||
+                Shared.Now - session.BusySince >= RequestLifetime))
+            {
+                Finish(job, "failed", "目标会话已变更或持续忙碌，未投递到客户端。");
+                return null;
+            }
             if (session.Speaker.Text("workspace") != "" && !ProjectListener)
             {
                 Finish(job, "failed", "请更新 Antigravity 监听器后再向其他项目派发。");

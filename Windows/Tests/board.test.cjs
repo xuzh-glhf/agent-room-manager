@@ -206,11 +206,14 @@ test('stored messages are unread while queued, even when that reader is thinking
   vm.runInContext(`
     state.snapshot.activity = [{ source: 5, name: 'peer', state: 'thinking' }];
     state.progress.set(6, [{ reader: 'peer', state: 'sent', stage: 'talk_queued' }]);
+    state.progress.set(7, [{ reader: 'peer', state: 'sent', stage: 'talk_busy' }]);
     state.progress.set(5, [{ reader: 'peer', state: 'thinking', read_at: 99 }]);
     state.freshReceipts.add(5);
   `, context);
   const row = id => vm.runInContext("receiptRows(" + id + ", 'writer')[0]", context);
   assert.equal(row(5).state, 'thinking');
+  assert.equal(row(7).state, 'sent');
+  assert.equal(row(7).hint, '排队中');
   assert.equal(row(6).state, 'sent');
   assert.equal(row(6).hint, '排队中');
   assert.equal(vm.runInContext('receiptLabels.sent', context), '未读');
