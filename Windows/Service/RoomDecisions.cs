@@ -188,7 +188,7 @@ namespace AgentRoom
         {
             // Include a direct quotation of a proposal even when the user
             // continues the discussion as a new message. No unrelated drafts.
-            return db.Query(@"SELECT d.id,d.title,substr(d.body,1,600) AS body,m.status,m.source,m.version
+            return db.Query(@"SELECT d.id,d.title,substr(d.body,1,600) AS body,length(d.body)>600 AS truncated,m.status,m.source,m.version
                 FROM room_decision_meta m JOIN decisions d ON d.id=m.decision_id
                 WHERE m.personal_key='' AND m.status IN ('proposed','consensus') AND (m.topic=?1 OR m.source=?2 OR
                     (?3>0 AND m.task_id=?3) OR m.topic IN (SELECT question FROM room_exchanges WHERE job_id=?4) OR
@@ -208,6 +208,11 @@ namespace AgentRoom
                 int id = vote.Number("id");
                 var shown = candidates.FirstOrDefault(c => c.Number("id") == id);
                 if (shown == null || !voted.Add(id)) continue;
+                if (shown.Number("truncated") != 0)
+                {
+                    MemoryReceipt(session, source, id, "vote", "rejected", "仅收到决策节选，请按编号补读全文后再表态。");
+                    continue;
+                }
                 var current = db.One("SELECT title,body FROM decisions WHERE id=?", id);
                 if (current == null || current.Text("title") != shown.Text("title") || current.Text("body") != shown.Text("body"))
                 {

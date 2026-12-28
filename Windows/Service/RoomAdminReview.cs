@@ -39,6 +39,7 @@ namespace AgentRoom
             if (alias != "") line += " · 别名「" + alias + "」";
             if (change.Flag("defer")) line += " · 先问候，稍后分工";
             if (change.Flag("repeat")) line += " · 再次派发";
+            if (change.Text("instruction") != "") line += " · 本次要求「" + change.Text("instruction") + "」";
             if (change.Flag("selected") && change.Text("target") != "") line += " · " + Short(change.Text("target"), 8);
             return line;
         }

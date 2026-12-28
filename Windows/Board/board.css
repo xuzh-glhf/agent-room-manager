@@ -358,7 +358,8 @@ button.card-feedback:hover { text-decoration: underline }
 #full-choices, #full-review { border-block: 1px solid var(--line); margin-block: 10px }
 #full-review { padding-bottom: 10px }
 #full-review h3 { margin-top: 10px }
-#full-evidence { margin: 6px 0 16px }
+#full-evidence, #full-notice { margin: 6px 0 16px }
+#full-notice-text { white-space: pre-line; line-height: 1.65 }
 #full-warning, .sync-alert { color: #a63635; font-size: 13px }
 #full-warning:not(:empty) { margin-bottom: 10px }
 .sync-change { margin-top: 5px; padding: 10px 12px; background: #f5f7fc; border-radius: 10px }

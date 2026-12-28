@@ -38,7 +38,7 @@ namespace AgentRoom
                     break;
                 case "member.alias": allowed = "member alias"; break;
                 case "member.remove": allowed = "member"; break;
-                case "task.dispatch": allowed = "id member"; break;
+                case "task.dispatch": allowed = "id member instruction"; break;
                 default: throw new ArgumentException("这批管理操作不能一起执行。");
             }
             foreach (var pair in action)
@@ -46,7 +46,8 @@ namespace AgentRoom
                 if (pair.Key == "op") continue;
                 if (!allowed.Split(' ').Contains(pair.Key) ||
                     !(pair.Key == "defer" ? pair.Value is bool : pair.Key == "id" ? pair.Value is int :
-                        pair.Value is string && ((string)pair.Value).Length <= 240 && !((string)pair.Value).Contains('\0')))
+                        pair.Value is string && ((string)pair.Value).Length <= (pair.Key == "instruction" ? 1600 : 240) &&
+                        !((string)pair.Value).Contains('\0')))
                     throw new ArgumentException("RoomAdmin 给出了无效的操作字段，未执行变更。");
             }
             if (action.Text("client") != "" && action.Text("client") != "codex" && action.Text("client") != "antigravity")
@@ -164,8 +165,19 @@ namespace AgentRoom
             var contacts = (Dictionary<string, string>)job["contacts"];
             if (!contacts.TryGetValue(target.Name, out original) || original != contact + ":" + work)
                 throw new InvalidOperationException("任务接收人或工作目录已经变化，未派发。");
+            // A delegated constraint must be a verbatim selection from this
+            // user's request, never a model-authored addition or quoted data.
+            string instruction = action.Text("instruction").Trim();
+            if (instruction != "")
+            {
+                var current = db.One("SELECT body FROM messages WHERE id=? AND agent='web'", job["source"]);
+                if (current == null || !current.Text("body").Contains(instruction) &&
+                    !job.Rows("prior").Any(p => p.Text("body").Contains(instruction)))
+                    throw new InvalidOperationException("补充要求未能与用户原话核对，未派发。");
+            }
             return new Map { { "op", "dispatch" }, { "mode", "dispatch" }, { "client", actor["client"] },
                 { "profile", target.Name }, { "contact", contact }, { "work_binding", work },
+                { "instruction", instruction },
                 { "task_id", id }, { "title", card.Text("title") }, { "version", card["version"] },
                 { "owner", names.Display(card.Text("owner")) }, { "repeat", card.Number("dispatch_id") > 0 } };
         }

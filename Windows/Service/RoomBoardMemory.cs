@@ -24,11 +24,12 @@ namespace AgentRoom
         void LoadPersonalRecords(Discussion session)
         {
             string reader = session.Speaker.Text("reader");
-            session.MyRecords = db.Query(@"SELECT d.id,substr(d.title,1,100) AS title,substr(d.body,1,480) AS body,
-                length(d.body)>480 AS truncated,m.version,m.group_name,m.status
+            session.MyRecords = db.Query(@"SELECT d.id,substr(d.title,1,100) AS title,m.version,m.group_name,m.status,
+                CASE WHEN m.task_id=?3 AND m.task_id>0 THEN substr(d.body,1,480) END AS body,
+                CASE WHEN m.task_id=?3 AND m.task_id>0 THEN length(d.body)>480 ELSE 1 END AS truncated
                 FROM decisions d JOIN room_decision_meta m ON m.decision_id=d.id
-                WHERE d.agent=? AND ((m.personal_key=? AND m.status='personal') OR (m.personal_key='' AND m.status='proposed'))
-                ORDER BY (m.task_id=? AND m.task_id>0) DESC,m.changed_at DESC LIMIT 6",
+                WHERE d.agent=?1 AND ((m.personal_key=?2 AND m.status='personal') OR (m.personal_key='' AND m.status='proposed'))
+                ORDER BY (m.task_id=?3 AND m.task_id>0) DESC,m.changed_at DESC LIMIT 6",
                 reader, BoardKey(reader), session.ContextTask);
         }
 
@@ -75,10 +76,11 @@ namespace AgentRoom
             }
         }
 
+        const int MaxCardReads = 6;
         void RequestCards(Discussion session, Map request)
         {
             var wanted = request.Rows("lookup").ToArray();
-            if (wanted.Length < 1 || wanted.Length > 3 || session.Lookups.Count + wanted.Length > 6)
+            if (wanted.Length < 1 || wanted.Length > 3 || session.Lookups.Count + wanted.Length > MaxCardReads)
                 throw new ArgumentException("一次补读 1–3 张卡，每项工作最多 6 张。");
             var keys = new HashSet<string>();
             foreach (var item in wanted)
@@ -138,12 +140,23 @@ namespace AgentRoom
             }
         }
 
-        const string BoardGuidance =
-            "任务板和决策板供你持续维护。todos、decisions 每项可填 visibility=personal（仅本人会话和用户查看）或 shared（默认），可填 group_name 主题分组，最多40字。" +
-            "个人卡适合自己的后续步骤、经验和交接提醒。个人内容只放在标记里，正文和问题公开，不能引用他人的个人卡。" +
-            "缺少已知编号的卡片或只收到节选时，可单独提交 {\"lookup\":[{\"type\":\"task或decision\",\"id\":编号}]} 续接补读。每次至多3张，勿枚举。"+
-            "优先维护已有卡，个人任务可用 updates 标 done。my_records 是你的个人决策和未采纳提案，用 revisions=[{\"id\":编号,\"body\":\"新内容\"}] 修订，或用 archive=true 归档。" +
-            "共享工作先对齐范围。一个人主责，协作者用 contributions=[{\"id\":编号,\"note\":\"本人负责的部分、进展或阻碍\"}] 追加记录，勿改同伴主责状态。" +
-            "版本冲突时按新分工协调，勿重复覆盖。看板记录不触发派发，公共动作须在已有任务权限内。";
+        static string BoardGuidance(Discussion session)
+        {
+            string text = "按需更新原卡。新增待办用 todos 数组(title,desc)，长期结论用 decisions 数组(title,body 含条件和依据，≤600字)。" +
+                "可加 group_name。默认共享，个人卡用 visibility=personal，勿公开。";
+            if (session.DecisionUpdates.Count > 0 || session.Candidates.Count > 0)
+                text += "confirmed 为用户确认，consensus 为成员共识供参考，proposed 待核对。";
+            if (session.Candidates.Count > 0)
+                text += "核对全文后可对 candidates 表态，用 votes 数组(id,position 取 support 或 oppose)。";
+            if (session.OpenTasks.Any(t => t.Flag("claimable")))
+                text += "已明确分工才用 claims 数组认领 claimable 的任务编号，认领不启动任务。";
+            if (session.OpenTasks.Any(t => t.Flag("can_update")))
+                text += "本人 can_update 的卡用 updates 数组（id,state,note），state 取 doing 或 blocked，个人卡还可用 done。";
+            if (session.OpenTasks.Any(t => t.Text("visibility") == "shared" && !Paths.Same(t.Text("owner"), session.Speaker.Text("reader"))))
+                text += "共享任务的协作者用 contributions 数组（id,note）追加进展，勿改负责人状态。";
+            if (session.MyRecords.Count > 0)
+                text += "my_records 为本人记录，补读全文后用 revisions 数组（id,body 或 archive=true）修订或归档。";
+            return text;
+        }
     }
 }

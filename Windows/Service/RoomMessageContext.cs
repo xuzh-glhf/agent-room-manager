@@ -81,12 +81,15 @@ namespace AgentRoom
         Map CollaborationData(Discussion session)
         {
             var items = new List<Map>();
+            var questions = new HashSet<int>();
             int remaining = ReferenceChars;
-            foreach (var response in session.Received)
+            // Explicit reads reserve the budget before unsolicited, potentially
+            // long peer replies. Those can be fetched later by answer ID.
+            foreach (var response in session.Received.OrderByDescending(r => r.Flag("requested")))
             {
                 var item = new Map(response);
                 int question = item.Number("question");
-                if (question > 0) item["question_text"] = SourceRecord(question).Text("body");
+                if (question > 0 && questions.Add(question)) item["question_text"] = SourceRecord(question).Text("body");
                 int answer = item.Number("answer");
                 if (answer > 0)
                 {
@@ -100,21 +103,29 @@ namespace AgentRoom
                 }
                 items.Add(item);
             }
-            return new Map {
-                { "enabled", CanDiscuss(session) },
-                { "peers", CanDiscuss(session) ? PeerDirectory(session.Scope, session.Speaker.Text("reader")) : new List<Map>() },
-                { "references", session.References.Select(SourceRecord).ToList() },
-                { "inbox", items }, { "reads_left", MaxReadsPerDelivery - session.Fetched.Count }
-            };
+            var result = new Map { { "enabled", CanDiscuss(session) } };
+            if (result.Flag("enabled"))
+                IncludeRows(result, "peers", PeerDirectory(session.Scope, session.Speaker.Text("reader")));
+            if (session.Index == 0)
+                IncludeRows(result, "references", session.References.Select(SourceRecord).ToList());
+            else if (session.References.Length > 0)
+                result["previous_refs"] = session.References;
+            IncludeRows(result, "inbox", items);
+            if (session.Fetched.Count > 0) result["reads_left"] = MaxReadsPerDelivery - session.Fetched.Count;
+            if (session.Lookups.Count > 0) result["cards_left"] = MaxCardReads - session.Lookups.Count;
+            return result;
         }
 
         void RequestSources(Discussion session, Map request)
         {
             int[] ids = SourceIds(request, "fetch");
             if (ids.Length == 0 || ids.Any(id => id == session.Topic || id == session.Parent ||
-                session.References.Contains(id) || session.Fetched.Contains(id)) ||
+                session.Index == 0 && session.References.Contains(id) || session.Fetched.Contains(id)) ||
                 session.Fetched.Count + ids.Length > MaxReadsPerDelivery)
                 throw new ArgumentException("请只补取确实缺失的消息，每项工作最多补读 6 条，不要重复取件。");
+            var queued = session.Incoming.Where(item => item.Flag("requested")).Select(item => item.Number("answer")).ToArray();
+            if (queued.Length > 0 && queued.Concat(ids).Sum(id => SourceRecord(id).Text("body").Length) > ReferenceChars)
+                throw new ArgumentException("本批原文合计超过 32000 字，先接收已申请的原文再按需补读。");
             foreach (int id in ids)
             {
                 session.Fetched.Add(id);
@@ -125,7 +136,9 @@ namespace AgentRoom
 
         void AcknowledgeContext(Discussion session, string actor)
         {
-            foreach (int id in session.References.Concat(session.Received.Where(i => !i.Flag("fetch_required")).Select(i => i.Number("answer"))).Where(i => i > 0).Distinct())
+            var sent = session.Received.Where(i => !i.Flag("fetch_required")).Select(i => i.Number("answer"));
+            if (session.Index == 0) sent = sent.Concat(session.References);
+            foreach (int id in sent.Where(i => i > 0).Distinct())
             {
                 var row = db.One("SELECT agent FROM messages WHERE id=?", id);
                 if (row != null && !Paths.Same(row.Text("agent"), actor)) MarkRead(id, actor);

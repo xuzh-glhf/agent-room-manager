@@ -52,11 +52,20 @@ namespace AgentRoom
 
         const string CardFeedback = "SELECT message_id,task_id,decision_id,action,outcome,detail,version FROM room_task_feedback ";
 
+        // Only advance after the client acknowledges the prompt. A daemon
+        // restart may replay one set of receipts, never the operations.
+        readonly Dictionary<string, int> feedbackSeen = new Dictionary<string, int>();
+
         List<Map> PreviousCardActions(Discussion session)
         {
-            return db.Query(CardFeedback + @"WHERE channel=?1 AND message_id=(
-                SELECT max(message_id) FROM room_task_feedback WHERE channel=?1) ORDER BY id LIMIT 26",
-                TaskContact(session.Speaker));
+            string channel = TaskContact(session.Speaker);
+            int seen;
+            feedbackSeen.TryGetValue(channel, out seen);
+            var rows = db.Query(CardFeedback + @"WHERE channel=?1 AND message_id=(
+                SELECT max(message_id) FROM room_task_feedback WHERE channel=?1 AND message_id>?2) ORDER BY id LIMIT 26",
+                channel, seen);
+            session.FeedbackMessage = rows.Count == 0 ? 0 : rows[0].Number("message_id");
+            return rows;
         }
 
         void AttachCardFeedback(List<Map> messages)

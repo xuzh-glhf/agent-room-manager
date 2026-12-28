@@ -183,6 +183,7 @@ namespace AgentRoom
                         {
                             BoardTask("task.dispatch", new Map { { "id", change["task_id"] }, { "version", change["version"] },
                                 { "assignee", profile }, { "contact", change["contact"] },
+                                { "instruction", change.Text("instruction") },
                                 { "work_binding", change.Text("work_binding") } }, new Map());
                             lines.Add("已向 " + title + " 派发任务 #" + change.Number("task_id") + "。");
                             continue;

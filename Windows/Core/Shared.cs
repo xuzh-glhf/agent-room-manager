@@ -10,6 +10,7 @@ using System.Threading;
 using System.Web.Script.Serialization;
 
 [assembly: AssemblyProduct("Agent Room for Windows")]
+[assembly: AssemblyMetadata("Contributors", "xuzh-glhf, Codex")]
 [assembly: AssemblyVersion(AgentRoom.Shared.Version)]
 [assembly: AssemblyFileVersion(AgentRoom.Shared.Version + ".0")]
 [assembly: AssemblyInformationalVersion(AgentRoom.Shared.Version)]
@@ -70,7 +71,7 @@ namespace AgentRoom
 
     internal static class Shared
     {
-        public const string Version = "1.18.0";
+        public const string Version = "2.0.0";
         public const int MaxBytes = 16 * 1024 * 1024;
         public static readonly Encoding Utf8 = new UTF8Encoding(false);
 

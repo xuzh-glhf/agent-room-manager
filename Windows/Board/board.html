@@ -281,7 +281,10 @@
     </section>
     <form id="full-sync-form">
       <h3>选择收件人</h3>
-      <p class="dialog-help">发送全部可见卡片，包括已完成任务和已归档决策。个人卡只发给本人。分批调用模型，不派发任务。</p>
+      <p class="dialog-help">分批同步全部可见任务和决策，包括已完成和已归档的卡片。个人卡只发给本人。首批附 2.0 协作说明。每人每批调用一次模型，不派发任务。</p>
+      <details id="full-notice"><summary>预览发给成员的更新说明</summary>
+        <p class="dialog-help" id="full-notice-text"></p>
+      </details>
       <div id="full-choices"></div>
       <label class="check-row"><input type="checkbox" id="full-audit" checked><span>同时核对差异<small>成员可根据本房间的已知进展提出修订或补卡建议，由你逐条采纳。</small></span></label>
       <details id="full-evidence"><summary>补充历史原文（可选）</summary>

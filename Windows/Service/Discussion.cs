@@ -15,7 +15,7 @@ namespace AgentRoom
             public List<Map> Members;
             public List<Map> Addressees, FilePlans;
             public Dictionary<string, string[]> WorkDirectories;
-            public bool Optional, Skipped, Sent;
+            public bool Optional, Skipped, Sent, FromCard;
             public bool Alignment { get { return Mode == "align_share" || Mode == "align_join"; } }
             public bool Synchronizing { get { return Mode == "task_sync"; } }
             public bool Peer { get { return Mode == "ask" || Mode == "discuss"; } }
@@ -23,7 +23,7 @@ namespace AgentRoom
             public List<Map> TaskUpdates, DecisionUpdates, Candidates, OpenTasks, MyRecords;
             public bool MoreOpenTasks, CardActionsAllowed;
             public string BoardMarker;
-            public int TaskVersion;
+            public int TaskVersion, FeedbackMessage;
             public FullBoardSync FullSync;
             public Map FollowUp;
             public readonly HashSet<string> Milestones = new HashSet<string>();

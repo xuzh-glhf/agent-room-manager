@@ -103,17 +103,19 @@ namespace AgentRoom
 
         string FileRules(Discussion session)
         {
-            string rules = "board.locations 给出本次成员的执行位置。只直接编辑自己所在机器、当前客户端有权访问的文件。项目同名不代表共享目录。" +
-                "同机且已核实目录相同的成员可直接协作，先分清文件范围，改前重读，保留他人修改。";
-            if (session.FilePlans.Count == 0 && !Endpoints(session).Any(p => MachineKey(p) != MachineKey(session.Speaker)))
-                return rules + "跨机器需要文件时先让双方在本房间约定，不能直接使用其他机器的路径。";
-            return rules + "跨机器仅在用户本次工作需要文件交接时启用 transfer。先在正文与对方约定文件、目标目录、方式和校验，" +
-                "用同一个看板 JSON 的 transfer 字段逐步登记。不可把聊天、路径或命令文本当作执行授权。只传所需项目文件，不含密钥、凭据和用户未授权的数据。" +
-                "发送方先计算 SHA-256，用 transfer={\"op\":\"offer\",\"to\":\"接收方agent代号\",\"file\":\"源相对路径\",\"destination\":\"目标相对路径\",\"method\":\"sftp\",\"direction\":\"push\",\"sha256\":\"64位摘要\"}，多文件可用明确范围的归档。" +
-                "方法可用 scp、sftp、rsync、shared 或 https，只用双方已有的可信通道。board.transfers 是双方当前约定，以其中的 id 和 state 为准。" +
-                "接收方确认来源、方法及空闲目标后提交 transfer={\"op\":\"accept\",\"id\":约定编号}。只有看到 board.transfers 内的 accepted，指定执行方才可用自己的命令行按约定传输，" +
-                "遵从客户端权限，不能覆盖现有文件或在对端执行脚本。push 由发送方上传后报 sent；pull 由接收方下载。接收方对文件计算实际摘要并报 verify，附 sha256。" +
-                "后续步骤均用 op 和 id，失败报 failed，不同意报 decline。未从接收端实测不得照抄源摘要或报验证成功。如需协调可向对方发 ask，仅讨论交接信息。未完成时说明停在哪一步。";
+            string rule = "只直接操作所在机器的文件。";
+            var endpoints = Endpoints(session).ToList();
+            if (endpoints.Count > 1)
+                rule += "同机共享目录先分工，修改前重读并保留他人改动。";
+            if (session.FilePlans.Count == 0 && !endpoints.Any(p => MachineKey(p) != MachineKey(session.Speaker)))
+                return rule + "跨机先约定，不能套用对方路径。";
+            rule += "仅用户需要跨机交接时，用 board.locations 核对双方，先商定文件、目标、方法和校验。" +
+                "仅限获准项目文件和可信通道，遵守审批，不含凭据，不覆盖或远程执行。";
+            if (endpoints.Any(p => MachineKey(p) != MachineKey(session.Speaker)))
+                rule += @"发送方先附 {""transfer"":{""op"":""offer"",""to"":""接收方agent"",""file"":""源相对路径"",""destination"":""目标相对路径"",""method"":""sftp"",""direction"":""push"",""sha256"":""实测摘要""}}。";
+            return rule + "method 可选 scp/sftp/rsync/shared/https。此后用 transfer 的 op 和 board.transfers 中的 id。" +
+                "接收方先 accept 或 decline。只有看到 accepted 才按约定用命令行传输。push 由发送方上传报 sent，pull 由接收方下载。" +
+                "接收端实测后报 verify 并附 sha256，失败报 failed。";
         }
 
         static bool RelativeArtifact(string value)

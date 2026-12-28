@@ -93,6 +93,7 @@ const boardSync = (() => {
       if (ticket !== serial || !$('full-sync-dialog').open) return;
       preview = result;
       const { stats, members, references, history } = result;
+      $('full-notice-text').textContent = result.notice;
       const last = history.last;
       $('full-inventory').textContent = stats.messages + ' 条消息 · ' + stats.tasks + ' 张任务卡 · ' + stats.decisions + ' 张决策卡' +
         (last ? '\n最近归档 · archives/' + last.folder + ' · ' + last.files + ' 个附件' +
@@ -108,7 +109,9 @@ const boardSync = (() => {
         check.checked = !check.disabled && checked.has(row.contact);
         check.onchange = updateButton;
         info.append(el('strong', '', activityName(row.name) + (row.busy ? ' · 忙碌' : '')),
-          el('small', '', row.tasks + ' 项任务 · ' + row.decisions + ' 条决策 · 其中个人记录 ' + row.personal + ' 项 · ' + row.parts + ' 批'));
+          el('small', '', row.tasks || row.decisions ?
+            row.tasks + ' 项任务 · ' + row.decisions + ' 条决策 · 其中个人记录 ' + row.personal + ' 项 · ' + row.parts + ' 批' :
+            '暂无卡片 · 同步协作说明' + (references.length ? '和所选原文' : '') + ' · 1 批'));
         label.append(check, info);
         list.append(label);
         return { row, check };
@@ -123,6 +126,8 @@ const boardSync = (() => {
     if (busy) return;
     choices = [];
     $('full-sync-form').reset();
+    $('full-notice').open = false;
+    $('full-notice-text').textContent = '';
     $('full-evidence').open = false;
     $('full-review').hidden = true;
     $('full-choices').replaceChildren();
