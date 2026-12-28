@@ -146,25 +146,48 @@ function mentionable() {
 }
 
 let memberDraft = null;
+function previewNewMembers(preview, result) {
+  const groups = new Map();
+  for (const member of result.new_members) {
+    if (!groups.has(member.duty)) groups.set(member.duty, []);
+    groups.get(member.duty).push(member.title + (member.auto ? '（Auto）' : ''));
+  }
+  const origin = result.original ? ' · 沿用你的消息 #' + result.original : '';
+  const list = el('span', 'new-invites');
+  list.append(el('strong', '', '新建并邀请 ' + result.new_members.length + ' 位成员' + origin));
+  for (const [duty, names] of groups) {
+    const row = el('span', 'new-invite-group');
+    row.append(el('span', 'new-invite-names', names.join('、')));
+    if (duty) row.append(el('span', '', duty));
+    list.append(row);
+  }
+  if (result.common_duty) list.append(el('span', '', result.common_duty));
+  list.append(el('span', 'invite-onboarding', '入房后问候并对齐分工，项目任务另行派发。'));
+  preview.replaceChildren(list);
+}
+
 function resolveMembers(entry) {
   if (entry.promise) return entry.promise;
   clearTimeout(entry.timer);
-  entry.promise = api('admin.plan', { body: roomAliases.route(entry.body), reply_to: entry.parent,
+  entry.promise = api('admin.plan', { body: roomAliases.route(entry.body), reply_to: entry.parent, refresh: entry.refresh,
     choice: entry.choice?.id, workspace: entry.choice?.workspace, client: entry.choice?.client })
-    .catch(error => ({ hint: error.message }))
+    .catch(error => ({ hint: error.message, error: true }))
     .then(result => {
       if (memberDraft !== entry) return null;
       entry.plan = result.plan || '';
       entry.confirm = !!result.confirm;
       entry.choices = result.choices || [];
       entry.hint = result.hint || '';
+      entry.blocked = result.blocked || (result.error && /邀请|拉(?!取)|招募|新建.*(?:成员|智能体|模型)|\binvite\b/i.test(entry.body));
       $('allow-members').hidden = !entry.plan;
       $('manage-members').checked = !entry.confirm;
-      $('plan-action').textContent = entry.confirm ? '确认执行变更' : '按清单执行';
+      $('plan-action').textContent = entry.confirm ? '确认执行变更' : result.new_members?.length ? '发送时邀请' : '按清单执行';
       $('member-plan').classList.toggle('issue', !entry.plan || entry.confirm);
       const preview = $('member-preview');
       preview.replaceChildren(el('span', '', result.summary || entry.hint || '未匹配到管理操作。'));
-      if (entry.choices.length) {
+      if (result.new_members?.length) {
+        previewNewMembers(preview, result);
+      } else if (entry.choices.length) {
         const list = el('div', 'candidate-list');
         for (const choice of entry.choices) list.append(action(choice.label, () => {
           if (entry !== memberDraft) return;
@@ -173,6 +196,20 @@ function resolveMembers(entry) {
           resolveMembers(next);
         }, 'candidate'));
         preview.append(list);
+      } else if (entry.blocked) {
+        const retry = action('重新核对', () => {
+          if (entry !== memberDraft) return;
+          const next = memberDraft = { body: entry.body, parent: entry.parent, choice: entry.choice, refresh: true, created: Date.now() };
+          preview.textContent = '正在重新核对…';
+          resolveMembers(next);
+        });
+        preview.append(retry, action('改为仅提问', () => {
+          if (entry !== memberDraft) return;
+          entry.blocked = false;
+          entry.hint = '用户选择仅提问，不发起邀请。';
+          preview.replaceChildren(el('span', '', '本次仅向管理员提问，不发起邀请。'), retry);
+          draft.focus();
+        }));
       } else if (!entry.plan) preview.append(el('span', '', ' 发送后只向管理员提问。'));
       return entry.plan;
     });
@@ -183,9 +220,9 @@ function previewMembers(active) {
   const body = draft.value.trim();
   const parent = replyTarget?.id || 0;
   const resolved = roomAliases.route(body);
-  const subject = resolved.replace(/(?:新建|添加|新增|删除|移除)\s*(?:一个|一项|一条)?\s*(?:任务|决策)/g, '');
-  const continuation = /(?:^|[@＠]roomadmin\s*)[，,：:\s]*(?:确认|确定|没错|就是|是的|对[，,。！!\s]|(?:本机|本地|远程|另一个|那个)?(?:项目|工作区|对话)|链接|编号|id\b|选择|选第|用第|没有\s*id|我没.{0,3}id|是[「“"])/i.test(resolved);
-  if (!active || (!continuation && !/移除|移出|踢|删除|请出|移走|邀请|新建|添加|新增|拉(?!取)|叫|喊|请来|请进|进群|进来|加入|入群|接入|加上|派给|派发|分配给|交给|指派|转交给|让.+(?:执行|处理|接手)|[找加](?=\s*(?:一个|一名|一位|个|位|[a-z0-9]))|\b(?:remove|kick|invite|add|bring|assign|dispatch)\b/i.test(subject))) {
+  const subject = resolved.replace(/(?:新建|创建|添加|新增|删除|移除)\s*(?:一个|一项|一条)?\s*(?:任务|决策)/g, '');
+  const continuation = /(?:^|[@＠]roomadmin\s*)[，,：:\s]*(?:确认|确定|没错|就是|是的|对(?:[，,。！!\s]|$)|(?:本机|本地|远程|另一个|那个)?(?:项目|工作区|对话)|链接|编号|id\b|选择|选第|用第|没有\s*id|我没.{0,3}id|是[「“"])/i.test(resolved);
+  if (!active || (!continuation && !/移除|移出|踢|删除|请出|移走|邀请|新建|创建|招募|添加|新增|拉(?!取)|叫|喊|请来|请进|进群|进来|加入|入群|接入|加上|派给|派发|分配给|交给|指派|转交给|让.+(?:执行|处理|接手)|[找加](?=\s*(?:一个|一名|一位|个|位|[a-z0-9]))|\b(?:remove|kick|invite|add|bring|assign|dispatch)\b/i.test(subject))) {
     if (memberDraft) clearTimeout(memberDraft.timer);
     memberDraft = null;
     $('member-plan').hidden = true;
@@ -208,6 +245,7 @@ async function membershipForSend(body) {
   const key = await resolveMembers(entry);
   if (entry !== memberDraft || entry.body !== body || entry.parent !== (replyTarget?.id || 0))
     throw new Error('请核对最新的管理操作清单。');
+  if (entry.blocked) throw new Error('邀请未提交。' + entry.hint);
   if (entry.choices?.length) throw new Error('请点选一个匹配的对话后再发送。');
   if (entry.confirm && !$('manage-members').checked) throw new Error('请核对并勾选确认，再发送这项变更。');
   return $('manage-members').checked ? key : '';
@@ -1281,6 +1319,7 @@ $('compose').onsubmit = async event => {
     draftDiscussion = defaultDiscussion;
     if (result.queued_count) notify(result.queued_count + ' 位成员正在排队，空闲后自动发送。');
     else if ($('kind').value === 'task') notify('已派发到原会话，可在任务板跟踪。');
+    else if (result.request?.category === 'members') notify('清单已提交给 RoomAdmin，处理结果会回复到这条消息。');
     else if (result.optional_reply) notify('成员会自行判断是否需要回复。');
     else if (discussion !== 'none') notify('成员先各自回答，再自行讨论。');
     else if (speakers.length) notify('已请求 ' + speakers.length + ' 位成员直接回复。');

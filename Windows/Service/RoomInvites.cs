@@ -61,7 +61,8 @@ namespace AgentRoom
             }
         }
 
-        Map InvitationCatalog(bool external = false, bool refresh = false, string onlyHost = null, bool browser = false, bool includeSsh = false)
+        Map InvitationCatalog(bool external = false, bool refresh = false, string onlyHost = null, bool browser = false,
+            bool includeSsh = false, bool modelsOnly = false)
         {
             lock (catalogSync)
             {
@@ -74,9 +75,9 @@ namespace AgentRoom
                 {
                     if (closed) throw new IOException("房间正在关闭。");
                     pinned = link;
-                    external = external && pinned != null && Allows(OtherProjects | InviteMembers);
+                    external = !modelsOnly && external && pinned != null && Allows(OtherProjects | InviteMembers);
                     if (!Allows(RemoteProjects)) onlyHost = "";
-                    scope = !external ? "current" : onlyHost == null ? (browser ? "picker" : "all") : "host:" + onlyHost;
+                    scope = modelsOnly ? "models" : !external ? "current" : onlyHost == null ? (browser ? "picker" : "all") : "host:" + onlyHost;
                     if (external && includeSsh && onlyHost != "") scope += ":ssh";
                     catalogs.RemoveAll(c => Shared.Now - c.At >= 600000);
                     var recent = catalogs.LastOrDefault(c => c.Scope == scope);
@@ -114,14 +115,16 @@ namespace AgentRoom
                         {
                             try { models = rpc.Catalog().Rows("models").ToList(); }
                             catch (InvalidOperationException) { error = "暂时无法读取 Codex 模型列表。"; }
-                            foreach (var row in rpc.Threads(external, directory == null ? null : directory.State, listed))
-                                (row.Text("workspace") == "" ? threads : elsewhere).Add(row);
+                            if (!modelsOnly)
+                                foreach (var row in rpc.Threads(external, directory == null ? null : directory.State, listed))
+                                    (row.Text("workspace") == "" ? threads : elsewhere).Add(row);
                             if (browser && directory != null && (refresh || directory.MissingTitles) &&
                                 directory.Sources().Any(p => !bridge.CoversHost(p.Text("hostId"))))
                                 directory.Refresh(rpc, pinned.thread);
                         }
                     }
-                    catch (Exception) { error = "暂时无法读取本机 Codex 对话，请核对登录和项目路径。"; }
+                    catch (Exception) { error = modelsOnly ? "暂时无法读取 Codex 模型列表，请核对登录状态。" :
+                        "暂时无法读取本机 Codex 对话，请核对登录和项目路径。"; }
                     // Never send a conversation title, draft or message to SSH.
                     // Read metadata only through already configured aliases. The
                     // project is verified again when queuing and resuming.
@@ -153,7 +156,7 @@ namespace AgentRoom
                 }
                 else models.Add(ModelOption("gpt-6.3-astra", "low", "medium", "high", "xhigh", "max", "ultra"));
                 var existing = new List<Map>();
-                if (pinned != null && !string.IsNullOrEmpty(pinned.ag_existing))
+                if (!modelsOnly && pinned != null && !string.IsNullOrEmpty(pinned.ag_existing))
                     existing.Add(new Map { { "id", pinned.ag_existing }, { "title", pinned.ag_existing_title },
                         { "profile", pinned.ag_existing_profile } });
                 var result = new Map { { "codex", models }, { "antigravity", GeminiOptions() },

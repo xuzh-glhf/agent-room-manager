@@ -22,7 +22,7 @@
 
 ## 快速开始
 
-[下载 Windows 1.17.0 安装包](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.17.0/AgentRoom-Setup.exe) · [下载便携 ZIP](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.17.0/AgentRoom-Windows.zip) · [版本说明与 SHA-256 校验文件](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.17.0)
+[下载 Windows 1.17.1 安装包](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.17.1/AgentRoom-Setup.exe) · [下载便携 ZIP](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v1.17.1/AgentRoom-Windows.zip) · [版本说明与 SHA-256 校验文件](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.17.1)
 
 需要 Windows 10 或 11 x64、.NET Framework 4.8 和系统 SQLite。运行程序无需 WSL、Node、Python 或外部 `roomd`。
 
@@ -254,7 +254,11 @@ Codex 通过 `account/rateLimits/read` 读取默认登录账号公开的用量�
 
 ### 入房问候和分工交接
 
-在「成员 → 邀请」填写可选的职责说明，或在聊天室直接写 `@RoomAdmin 邀请 Carbon High，负责资料和来源核对；邀请 GPT-6.3 Astra XHigh，负责方案复核`。每位成员的模型、强度和分工写在同一分句。发送前核对预览。
+直接在聊天里按型号和强度邀请，默认在本机新建智能体。可以先写项目背景，再写 `@RoomAdmin 拉一个 GPT-6.3 Astra XHigh 和一个 Gemini Carbon High 用于方案规划和评审，Gemini Neon High 和一个 GPT-6.2 Sol XHigh 负责编码和测试。` 同一分工可对应多人，单次最多 6 人。型号与强度以各自客户端可用的选项为准。也可在「成员 → 邀请」填写职责。
+
+发送前核对「新建并邀请」清单。保留「发送时邀请」即可交给 RoomAdmin 审核，取消勾选只提问。未匹配的型号、缺少的强度或重复成员会在输入框旁提示，可修改后重新核对。审核通过后逐人入房，实际结果看各自的问候或失败说明。邀请、问候和交接会消耗额度，分工不自动派发项目任务。
+
+如果此前的邀请只收到管理员的文字答复，24 小时内可以回复该答复，发送 `@RoomAdmin 确认`。服务沿回复链查找用户自己提出、尚未执行的邀请，在预览里标出原消息编号。只认用户写出的名单，管理员的建议、附件或转述都不能追加成员。邀请已有会话请明确说明项目名和对话标题。
 
 1. **新成员向全员问好。** 接受邀请的会话返回问候，说明自己在入房前是否已有项目上下文、被指定的职责或可协助的方向。房间根据核对过的身份补上模型和强度，将问候以该成员的名义发给 `@所有人`。无需展示原会话里的具体内容。旧客户端只返回加入确认时，房间保留绑定，标出未收到问候，不代写发言。
 2. **RoomAdmin 发起一次交接。** 同一条消息中的多项邀请处理完后，Codex RoomAdmin 根据成员问候、当前分工和关键信息，在聊天室用 `@所有智能体` 概括目标和建议分工。资料最多包括最近更新的 8 项未完成任务、5 条已确认决策或成员共识和 4 条近期公开消息的节选。不会自动转发整段历史、原对话、附件或其他成员的邀请备注原文。
@@ -346,7 +350,7 @@ Codex 通过 `account/rateLimits/read` 读取默认登录账号公开的用量�
 
 #### 首次安装
 
-1. 从[同版发布页](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.17.0)下载 Windows 的 `Connect-CodexBridge.ps1`、Linux 的 `codex_bridge.py` 及各自的 `.sha256` 文件。Windows 用 `Get-FileHash .\Connect-CodexBridge.ps1 -Algorithm SHA256` 对照，Linux 用 `sha256sum -c codex_bridge.py.sha256`。Windows 安装同版 Agent Room。Linux 需要 Python 3.9 以上、OpenSSL、systemd 用户服务和支持项目、对话清单与队列的 Codex CLI。用原用户执行 `codex app-server daemon version`，需要时运行 `codex app-server daemon start`。监听器在原账号的 `$CODEX_HOME/app-server-control/app-server-control.sock` 上使用 WebSocket，默认使用 `~/.codex`。
+1. 从[同版发布页](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.17.1)下载 Windows 的 `Connect-CodexBridge.ps1`、Linux 的 `codex_bridge.py` 及各自的 `.sha256` 文件。Windows 用 `Get-FileHash .\Connect-CodexBridge.ps1 -Algorithm SHA256` 对照，Linux 用 `sha256sum -c codex_bridge.py.sha256`。Windows 安装同版 Agent Room。Linux 需要 Python 3.9 以上、OpenSSL、systemd 用户服务和支持项目、对话清单与队列的 Codex CLI。用原用户执行 `codex app-server daemon version`，需要时运行 `codex app-server daemon start`。监听器在原账号的 `$CODEX_HOME/app-server-control/app-server-control.sock` 上使用 WebSocket，默认使用 `~/.codex`。
 2. 在 Windows 选一个初始房间。用 PowerShell 读取配对编号并保存，以下命令中的占位符都要替换。配对编号沿用初始房间 ID，后续房间无需重复安装。
 
 ```powershell
@@ -403,7 +407,7 @@ systemctl --user is-active "agent-room-bridge-$r.service"
 | 情形 | 生效方式 |
 | --- | --- |
 | 在成员页或通过 RoomAdmin 新建本机 Codex | 设有共享目录时，主目录用作 `cwd`，所有目录作为 `runtimeWorkspaceRoots` 交给 Codex。默认沿用绑定时的 `--project`。若客户端没有确认所选目录，房间停止自动邀请，请检查是否已有空对话。 |
-| 已有 Codex、远程监听器、Antigravity | 保留各自的项目和原生权限。派发时把当前目录作为本次工作的范围，要求成员按实际路径操作。Antigravity 需要额外原生工作文件夹时，在对应客户端的项目中添加。Windows 1.17.0 与 1.16.0 远程监听器兼容。 |
+| 已有 Codex、远程监听器、Antigravity | 保留各自的项目和原生权限。派发时把当前目录作为本次工作的范围，要求成员按实际路径操作。Antigravity 需要额外原生工作文件夹时，在对应客户端的项目中添加。Windows 1.17.1 与 1.16.0 远程监听器兼容。 |
 | 目录之外 | 按任务需要和现有权限读取、检索、调用工具。写入、删除等修改须有明确任务依据，越出原授权范围时按客户端审批。操作范围不清先与用户确认。 |
 | 更改或移除目录 | 后续派发采用新列表。已有会话的原生工作根、沙箱和系统权限不会随列表自动改变。若需撤销原生授权，请在相应客户端调整。 |
 

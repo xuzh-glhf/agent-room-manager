@@ -7,7 +7,7 @@ namespace AgentRoom
 {
     internal sealed partial class RoomStore
     {
-        const string InviteIntent = @"邀请|新建|新增|添加|拉进|拉入|拉到|拉上|叫上|叫来|加入|进群|入群|请进|接入|invite|bring|拉(?!取)";
+        const string InviteIntent = @"邀请|新建|创建|招募|新增|添加|拉进|拉入|拉到|拉上|叫上|叫来|加入|进群|入群|请进|接入|invite|bring|拉(?!取)";
         const string TaskIntent = @"派给|派发|分配给|交给|指派|转交给|让.{1,90}(?:执行|处理|接手)|assign|dispatch";
         static readonly Regex QuotedName = new Regex(@"[""“「『《‘'](?<value>[^""”」』》’'\r\n]{1,240})[""”」』》’']");
         static readonly Regex ProjectName = new Regex(@"(?:项目|工作区|project)\s*(?:名称|名|是|叫|为)?\s*[:：]?\s*[""“「『《‘'](?<name>[^""”」』》’'\r\n]{1,160})[""”」』》’']", RegexOptions.IgnoreCase);
@@ -27,7 +27,8 @@ namespace AgentRoom
         List<Map> InvitationHistory(string body, int parent)
         {
             var prior = new List<Map>();
-            if (!Followup.IsMatch(AdminText(body))) return prior;
+            string current = AdminText(body);
+            if (!TeamConfirmation.IsMatch(current) && (!Followup.IsMatch(current) || ModelInvitation(current) != null)) return prior;
             if (parent <= 0)
             {
                 var last = db.One("SELECT id,agent FROM messages ORDER BY id DESC LIMIT 1");
@@ -45,9 +46,12 @@ namespace AgentRoom
                 if (row == null || row.Text("body").Length > 1800) break;
                 var text = AdminText(row.Text("body"));
                 prior.Insert(0, new Map { { "id", row["id"] }, { "body", row["body"] } });
-                if (Regex.IsMatch(text, InviteIntent, RegexOptions.IgnoreCase) && !Followup.IsMatch(text))
-                    return prior;
-                if (!Followup.IsMatch(text)) break;
+                if (!TeamConfirmation.IsMatch(text))
+                {
+                    if (ModelInvitation(text) != null || (Regex.IsMatch(text, InviteIntent, RegexOptions.IgnoreCase) && !Followup.IsMatch(text)))
+                        return prior;
+                    if (!Followup.IsMatch(text)) break;
+                }
                 parent = row.Number("reply_to");
             }
             prior.Clear();
@@ -231,7 +235,9 @@ namespace AgentRoom
         {
             string body = request.Text("body");
             if (!MemberId.Mention.Matches(body).Cast<Match>().Any(m => Paths.Same(m.Groups[1].Value, CodexLink.Admin))) return;
-            if (!NamedRequest(InstructionPart(AdminText(body))) && !Followup.IsMatch(AdminText(body))) return;
+            string text = AdminText(body);
+            if (!NamedRequest(InstructionPart(text)) && !Followup.IsMatch(text) && !TeamConfirmation.IsMatch(text) &&
+                ModelInvitation(text) == null) return;
             try
             {
                 var preview = PreviewMemberPlan(request);
