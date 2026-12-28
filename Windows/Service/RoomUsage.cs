@@ -125,6 +125,7 @@ namespace AgentRoom
                         using (var rpc = new CodexConnection(pinned))
                             report = UsageReport.Codex(rpc.Request("account/rateLimits/read", new { excludeResetCreditDetails = true }));
                     }
+                    catch (CodexLaunchException ex) { report = ex.Message; }
                     catch (Exception) { report = "Codex 未返回当前账号用量，请检查客户端登录或连接。"; }
                     lock (sync)
                     {

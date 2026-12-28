@@ -127,6 +127,7 @@ namespace AgentRoom
         {
             var admin = link == null ? new Map { { "bound", false }, { "error", bindingError } } : link.Summary();
             admin["codex_online"] = codexOnline;
+            if (codexLaunchError != "") admin["codex_error"] = codexLaunchError;
             admin["ag_online"] = online;
             admin["ag_auto"] = online && supportsAuto;
             admin["ag_version"] = online ? listenerVersion : "";

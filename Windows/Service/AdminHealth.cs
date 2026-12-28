@@ -17,6 +17,7 @@ namespace AgentRoom
         string listenerModels = "";
         long listenerSince;
         bool listenerReady, codexOnline;
+        string codexLaunchError = "";
         long codexSeen, watchUntil, nextWatch;
         CodexLink watcher;
 
@@ -42,6 +43,7 @@ namespace AgentRoom
         void ResetAdminHealth()
         {
             online = supportsAuto = listenerReady = codexOnline = false;
+            codexLaunchError = "";
             listenerRelease = null;
             listenerInstance = listenerVersion = "";
             listenerModels = "";
@@ -59,10 +61,13 @@ namespace AgentRoom
             if (codexOnline && now - codexSeen > CodexLifetime) SetCodexOnline(false);
         }
 
-        void SetCodexOnline(bool value)
+        void SetCodexOnline(bool value, string launchError = "")
         {
             if (value) codexSeen = Shared.Now;
-            if (value != codexOnline) { codexOnline = value; revision++; }
+            if (value == codexOnline && codexLaunchError == launchError) return;
+            codexOnline = value;
+            codexLaunchError = launchError;
+            revision++;
         }
 
         // The management MCP server can be shared across multiple windows.
@@ -77,6 +82,8 @@ namespace AgentRoom
             ThreadPool.QueueUserWorkItem(_ => {
                 try
                 {
+                    bool packaged = CodexProgram.FromStore(pinned.program);
+                    while (true)
                     using (var rpc = new CodexConnection(pinned))
                     {
                         while (true)
@@ -86,30 +93,36 @@ namespace AgentRoom
                             // thread/read with includeTurns=false never wakes the
                             // model or reads the contents of a conversation.
                             bool matches = rpc.Describe(pinned.thread).Text("profile") == pinned.profile;
-                            bool desktop = CodexDesktopRunning(pinned);
+                            bool desktop = CodexDesktopRunning(rpc.Executable, packaged);
                             lock (sync)
                             {
                                 if (closed || pinned != link) return;
                                 SetCodexOnline(matches && (desktop || Shared.Now - codexHello < CodexLifetime));
                             }
                             Thread.Sleep(10000);
+                            // Replace only the read-only observer on a Store
+                            // update. Active turns own independent connections.
+                            lock (sync)
+                                if (closed || pinned != link || Shared.Now > watchUntil) return;
+                            if (packaged && !Paths.Same(rpc.Executable, CodexProgram.Resolve(pinned.program))) break;
                         }
                     }
                 }
-                catch (Exception)
+                catch (Exception error)
                 {
                     lock (sync)
                     {
                         if (closed || pinned != link) return;
                         nextWatch = Shared.Now + 8000;
-                        if (Shared.Now - codexSeen >= CodexLifetime) SetCodexOnline(false);
+                        if (error is CodexLaunchException) SetCodexOnline(false, error.Message);
+                        else if (Shared.Now - codexSeen >= CodexLifetime) SetCodexOnline(false);
                     }
                 }
                 finally { lock (sync) if (watcher == pinned) watcher = null; }
             });
         }
 
-        static bool CodexDesktopRunning(CodexLink binding)
+        static bool CodexDesktopRunning(string executable, bool packaged)
         {
             bool running = false;
             using (var current = Process.GetCurrentProcess())
@@ -124,7 +137,8 @@ namespace AgentRoom
                         {
                             if (running || app.SessionId != current.SessionId || app.MainWindowHandle == IntPtr.Zero) continue;
                             string folder = Path.GetDirectoryName(app.MainModule.FileName);
-                            running = host == "Codex" || Paths.Same(Path.Combine(folder, "resources", "codex.exe"), binding.program);
+                            running = (host == "Codex" && !packaged) ||
+                                Paths.Same(Path.Combine(folder, "resources", "codex.exe"), executable);
                         }
                         catch (InvalidOperationException) {}
                         catch (System.ComponentModel.Win32Exception) {}

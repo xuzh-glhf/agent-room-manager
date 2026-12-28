@@ -12,16 +12,17 @@ namespace AgentRoom
     {
         public static CodexLink Verify(Room room, string project, string program, string thread)
         {
-            if (string.IsNullOrWhiteSpace(program) || !Path.IsPathRooted(program) ||
-                !Paths.Same(Path.GetFileName(program), "codex.exe") || !File.Exists(program))
-                throw new ArgumentException("请通过 --codex 指定本机 codex.exe 的完整路径。");
+            if (!Paths.Same(program, "auto") && (string.IsNullOrWhiteSpace(program) || !Path.IsPathRooted(program)))
+                throw new ArgumentException("请用 --codex auto 选择 Windows 桌面版，或指定本机 codex.exe 的完整路径。");
             if (string.IsNullOrEmpty(project) || !Path.IsPathRooted(project) || string.IsNullOrEmpty(thread))
                 throw new ArgumentException("请指定 --project 的完整路径及 --thread 管理对话 ID。");
-            var link = new CodexLink { room_id = room.id, program = Paths.Full(program), project = Paths.Full(project),
+            var link = new CodexLink { room_id = room.id, program = Paths.Same(program, "auto") ? "auto" : Paths.Full(program), project = Paths.Full(project),
                 key = Guid.NewGuid().ToString("N"), thread = "", profile = "", title = "" };
             using (var rpc = new CodexConnection(link))
             {
                 var target = rpc.Describe(thread);
+                // Retain the original binding format, including for --codex auto.
+                link.program = rpc.Executable;
                 link.thread = target.Text("id");
                 link.profile = target.Text("profile");
                 link.title = target.Text("title");
@@ -80,15 +81,15 @@ namespace AgentRoom
         string queuedId, queuedThread, queuedClientId, queuedProfile;
         public bool QueueConfirmed { get { return queuedId != null; } }
         public bool TurnRunning { get; private set; }
+        public string Executable { get; private set; }
         public Func<bool> Cancelled { private get; set; }
 
         public CodexConnection(CodexLink link, CodexWorkspace project = null)
         {
             this.link = link;
             workspace = project ?? CodexWorkspace.Local(link, link.project);
-            if (!Directory.Exists(link.project) || !File.Exists(link.program) ||
-                !Paths.Same(Path.GetFileName(link.program), "codex.exe"))
-                throw new InvalidOperationException("Codex 路径或项目已移动，请重新关联。");
+            if (!Directory.Exists(link.project))
+                throw new CodexLaunchException("找不到 Codex 管理对话的项目目录，请检查目录位置和访问权限。");
             string program = link.program, args = "app-server --stdio";
             if (workspace.Control) throw new InvalidOperationException("请通过已绑定的 Codex 桌面端访问 Remote Control 对话。");
             if (workspace.Remote)
@@ -101,7 +102,7 @@ namespace AgentRoom
                 args = "-T -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=8 " +
                     "-o ClearAllForwardings=yes -o ForwardAgent=no " + workspace.Host + " codex app-server proxy";
             }
-            else if (!Directory.Exists(workspace.Root)) throw new InvalidOperationException("所选 Codex 项目已移动或不可用。");
+            else if (!Directory.Exists(workspace.Root)) throw new CodexLaunchException("所选 Codex 项目已移动或不可用。");
             var info = new ProcessStartInfo(program, args)
             {
                 WorkingDirectory = workspace.Remote ? link.project : workspace.Root, UseShellExecute = false, CreateNoWindow = true,
@@ -114,9 +115,10 @@ namespace AgentRoom
             info.EnvironmentVariables.Remove("ROOM_MANAGER_CLI");
             info.EnvironmentVariables.Remove("ROOM_PORT");
             info.EnvironmentVariables.Remove("ROOM_CHAT_SRC");
-            if (string.IsNullOrWhiteSpace(info.EnvironmentVariables["PATH"]))
-                info.EnvironmentVariables["PATH"] = Environment.SystemDirectory + ";" + Path.GetDirectoryName(link.program);
-            child = Process.Start(info);
+            if (workspace.Remote && string.IsNullOrWhiteSpace(info.EnvironmentVariables["PATH"]))
+                info.EnvironmentVariables["PATH"] = Environment.SystemDirectory + ";" + Path.GetDirectoryName(program);
+            child = workspace.Remote ? Process.Start(info) : CodexProgram.Start(link.program, info);
+            Executable = info.FileName;
             try
             {
                 child.BeginErrorReadLine();

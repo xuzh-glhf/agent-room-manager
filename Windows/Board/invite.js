@@ -8,7 +8,7 @@ function renderAdministration(snapshot) {
   $('admin-permissions').hidden = !admin.bound || !snapshot.admin_policy;
   const team = $('admin-team');
   team.replaceChildren();
-  function adminRow(client, profile, title, active) {
+  function adminRow(client, profile, title, active, error) {
     const row = el('div', 'admin-row');
     const info = el('div', 'admin-info');
     const handle = client === 'Codex' ? 'RoomAdmin' : 'AntigravityRoomAdmin';
@@ -16,12 +16,13 @@ function renderAdministration(snapshot) {
       roomAliases.button(handle));
     info.title = title || '';
     const status = el('span', 'badge admin-online' + (active ? ' connected' : ''), active ? '在线' : '离线');
-    status.setAttribute('aria-label', client + ' RoomAdmin ' + status.textContent);
+    if (!active && error) status.title = error;
+    status.setAttribute('aria-label', [client, 'RoomAdmin', status.textContent, status.title].filter(Boolean).join(' '));
     row.append(roomAliases.get(handle) ? avatar(handle) : avatar(profile, true), info, status);
     team.append(row);
   }
   if (admin.bound) {
-    adminRow('Codex', admin.profile, admin.title, admin.codex_online);
+    adminRow('Codex', admin.profile, admin.title, admin.codex_online, admin.codex_error);
     if (admin.delegate) {
       adminRow('Antigravity', admin.ag_profile, admin.ag_title, admin.ag_online);
     }

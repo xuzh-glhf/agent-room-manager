@@ -20,7 +20,7 @@
 
 ## 来源与发布范围
 
-[Windows 1.17.1 安装器、便携包与 SHA-256 校验值](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.17.1)
+[Windows 1.17.2 安装器、便携包与 SHA-256 校验值](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.17.2)
 
 [Agent Room for Windows](https://github.com/xuzh-glhf/agent-room-manager) 是 [RedAmancy918/agent-room-manager](https://github.com/RedAmancy918/agent-room-manager) 的独立 Windows fork，分叉基点为 [`415954e`](https://github.com/RedAmancy918/agent-room-manager/commit/415954e4743f19b36f00f0acd3d6a0d4ed937580)。感谢原作者的 macOS 多房间管理设计。Windows 版重新实现了桌面管理器、本机服务、看板、CLI 与 MCP。便携包使用独立图标，未打包上游 Swift 代码和 macOS 资源。两个平台的数据库与进程通信协议分开维护，请使用独立的数据目录。
 
@@ -114,11 +114,11 @@ if ($room.ping.web_port -gt 0) { "http://127.0.0.1:$($room.ping.web_port)/" }
 
 1. 确定两个客户端共同打开的受信任项目路径。让用户指定或授权创建专用 Codex 对话，设置模型和强度，确保会话已保存。可从对话链接复制 UUID，或在该会话的终端查看 `$env:CODEX_THREAD_ID`。不要默认把当前部署对话当成管理员。
 2. 要转交给 Antigravity 时，在同一项目指定独立的 Antigravity **桌面版**对话，默认选择 Gemini Carbon 和 Medium 强度。在这个对话的托管终端查看 `$env:ANTIGRAVITY_CONVERSATION_ID` 和 `$env:ANTIGRAVITY_PROJECT_ID`。只需要这两个标识。不要复制连接令牌、导出完整环境或用 CLI 另建同名对话冒充该窗口。
-3. 在前面的部署 PowerShell 中定位支持 `app-server` 的实际 `codex.exe`。若 `Get-Command` 只找到脚本或找不到程序，在 Codex 安装目录找到真实可执行文件并把完整路径赋给 `$codexExe`。替换以下项目路径和对话 ID。
+3. 首次绑定时，Windows 商店版使用 `--codex auto`。如果用户选择独立安装的 Codex CLI，请把 `$codexExe` 改成该安装中支持 `app-server` 的 `codex.exe` 完整路径。替换以下项目路径和对话 ID。
 
 ```powershell
 $projectDir = (Resolve-Path -LiteralPath 'C:\Project\example').Path
-$codexExe = (Get-Command codex.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+$codexExe = 'auto'
 $bindArgs = @('admin', 'bind', '--project', $projectDir, '--codex', $codexExe, '--thread', '<Codex 专用对话 UUID>')
 $teamArgs = @()
 
@@ -145,6 +145,14 @@ if ($useAntigravity) { & $cli --home $roomDir config admin-antigravity @teamArgs
 6. 用户在聊天中明确提及 `@RoomAdmin` 后，Codex 先判断。默认允许按要求更新任务和决策，单条消息可以取消勾选。在成员页核对本房间的管理权限。可在成员页或聊天室邀请成员，目标确认后才算已加入。新建 Antigravity 对话默认选择 **Auto**，已有对话保留原权限。
 
 `--default` 同时绑定当前房间并设置将来新房间的默认管理员。已有其他房间不会被改写。停止后续继承用 `& $cli admin defaults off`，解除当前房间绑定用 `& $cli --home $roomDir admin unbind`。不要把跨房间复用当成不同用户或不同安全域的隔离。
+
+#### Codex 桌面版更新后
+
+**已绑定 Windows 商店版的房间无需重新绑定。** 已有房间、默认管理组及继承它的新房间都能识别原来的版本目录。Agent Room 在建立本机连接时查询当前 Windows 用户注册的 `OpenAI.Codex` 安装包，使用包内的 `app\resources\codex.exe`。配置中保存的旧路径可以保留。管理员对话、成员、项目和权限不变。
+
+如果更新期间暂时离线，等 Windows 完成更新，查看「成员 → 房间管理」的在线状态。将鼠标停在 Codex 的离线标记上可查看已知的启动错误。待发送的邀请可点「重新核对」，核对后由用户发送。已提交的请求不会因路径变更自动重发。
+
+通过完整路径绑定的独立 CLI 继续使用原路径。路径失效时请先核对该安装，房间不会从工作目录或 `PATH` 里另找一个同名程序。只有切换安装方式或需要更换项目、管理对话时，才需要重新绑定。
 
 #### 切换 Antigravity 管理模型与升级监听器
 
@@ -341,7 +349,7 @@ Codex 通过 `account/rateLimits/read` 读取默认登录账号公开的用量�
 
 #### 首次安装
 
-1. 从[同版发布页](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.17.1)下载 Windows 的 `Connect-CodexBridge.ps1`、Linux 的 `codex_bridge.py` 及各自的 `.sha256` 文件。Windows 用 `Get-FileHash .\Connect-CodexBridge.ps1 -Algorithm SHA256` 对照，Linux 用 `sha256sum -c codex_bridge.py.sha256`。Windows 安装同版 Agent Room。Linux 需要 Python 3.9 以上、OpenSSL、systemd 用户服务和支持项目、对话清单与队列的 Codex CLI。用原用户执行 `codex app-server daemon version`，需要时运行 `codex app-server daemon start`。监听器在原账号的 `$CODEX_HOME/app-server-control/app-server-control.sock` 上使用 WebSocket，默认使用 `~/.codex`。
+1. 从[同版发布页](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.17.2)下载 Windows 的 `Connect-CodexBridge.ps1`、Linux 的 `codex_bridge.py` 及各自的 `.sha256` 文件。Windows 用 `Get-FileHash .\Connect-CodexBridge.ps1 -Algorithm SHA256` 对照，Linux 用 `sha256sum -c codex_bridge.py.sha256`。Windows 安装同版 Agent Room。Linux 需要 Python 3.9 以上、OpenSSL、systemd 用户服务和支持项目、对话清单与队列的 Codex CLI。用原用户执行 `codex app-server daemon version`，需要时运行 `codex app-server daemon start`。监听器在原账号的 `$CODEX_HOME/app-server-control/app-server-control.sock` 上使用 WebSocket，默认使用 `~/.codex`。
 2. 在 Windows 选一个初始房间。用 PowerShell 读取配对编号并保存，以下命令中的占位符都要替换。配对编号沿用初始房间 ID，后续房间无需重复安装。
 
 ```powershell
@@ -398,7 +406,7 @@ systemctl --user is-active "agent-room-bridge-$r.service"
 | 情形 | 生效方式 |
 | --- | --- |
 | 在成员页或通过 RoomAdmin 新建本机 Codex | 设有共享目录时，主目录用作 `cwd`，所有目录作为 `runtimeWorkspaceRoots` 交给 Codex。默认沿用绑定时的 `--project`。若客户端没有确认所选目录，房间停止自动邀请，请检查是否已有空对话。 |
-| 已有 Codex、远程监听器、Antigravity | 保留各自的项目和原生权限。派发时把当前目录作为本次工作的范围，要求成员按实际路径操作。Antigravity 需要额外原生工作文件夹时，在对应客户端的项目中添加。Windows 1.17.1 与 1.16.0 远程监听器兼容。 |
+| 已有 Codex、远程监听器、Antigravity | 保留各自的项目和原生权限。派发时把当前目录作为本次工作的范围，要求成员按实际路径操作。Antigravity 需要额外原生工作文件夹时，在对应客户端的项目中添加。Windows 1.17.2 与 1.16.0 远程监听器兼容。 |
 | 目录之外 | 按任务需要和现有权限读取、检索、调用工具。写入、删除等修改须有明确任务依据，越出原授权范围时按客户端审批。操作范围不清先与用户确认。 |
 | 更改或移除目录 | 后续派发采用新列表。已有会话的原生工作根、沙箱和系统权限不会随列表自动改变。若需撤销原生授权，请在相应客户端调整。 |
 
@@ -646,13 +654,13 @@ $homeDir = Join-Path $env:USERPROFILE '.agentpet\rooms\demo'
 先在同一受信任的项目中准备独立的 Codex 和 Antigravity 对话。记下两边的对话 ID 与 Antigravity 的项目 ID。进入房间目录，用实际项目路径、完整 ID 和客户端当前模型替换示例值。
 
 ```powershell
-$codex = (Get-Command codex.exe -CommandType Application).Source
+$codex = 'auto'  # 独立 CLI 请改填 codex.exe 的完整路径
 .\room.cmd admin bind --default --project "C:\Project\example" --codex $codex --thread "<Codex 对话 ID>" --ag-thread "<Antigravity 对话 ID>" --ag-project "<Antigravity 项目 ID>" --ag-profile gemini-4-carbon-medium
 .\room.cmd config admin-codex --team
 .\room.cmd config admin-antigravity --team
 ```
 
-将第二条命令输出的 TOML 合入管理项目的 `.codex\config.toml`，将第三条命令输出的服务合入 `.agents\mcp_config.json`。保留已有条目。两端服务均叫 `agent-room-admin`，仅提供本端的两个管理工具。按客户端提示加载项目 MCP。可参阅 [Codex MCP 文档](https://developers.openai.com/codex/mcp/) 和 [Antigravity MCP 文档](https://antigravity.google/docs/mcp/)。
+将 `config admin-codex` 输出的 TOML 合入管理项目的 `.codex\config.toml`，将 `config admin-antigravity` 输出的服务合入 `.agents\mcp_config.json`。保留已有条目。两端服务均叫 `agent-room-admin`，仅提供本端的两个管理工具。按客户端提示加载项目 MCP。可参阅 [Codex MCP 文档](https://developers.openai.com/codex/mcp/) 和 [Antigravity MCP 文档](https://antigravity.google/docs/mcp/)。
 
 在「成员 → 房间管理」查看连接状态。如果 Antigravity 显示「离线」，让已绑定的 Antigravity 管理对话用客户端的异步后台终端运行复制的 `ag listen --team` 命令，保留终端。它需要能访问本机服务。若命令进程会随本轮结束被回收，直接使用托管终端，避免另起临时子进程。在默认安装目录之外，可在连接命令末尾加 `--agentapi` 并指定客户端随附的 `language_server.exe` 完整路径。客户端要求授权时，请先核对命令和目标。短暂中断时会尝试重连。客户端重启或持续断开后，在指定对话中恢复监听。
 

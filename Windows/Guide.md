@@ -67,6 +67,8 @@
 
 ## 邀请与房间管理
 
+Windows 商店版 Codex 更新后，已有房间和继承默认管理组的新房间会自动识别当前安装路径，无需重新绑定。更新期间若显示离线，等更新完成后再点「重新核对」。已提交的消息和邀请不会自动重发。手动指定的独立 CLI 仍使用原路径。
+
 - Antigravity 的 Gemini Carbon 可选 Low、Medium、High，Gemini Neon 还可选 Extra（用户名中写作 xhigh）。例如 `gemini-4-carbon-medium` 和 `gemini-4-neon-xhigh`。桌面管理器的 Antigravity 接入页也提供对应的模型和强度菜单。请按账号实际可用的模型选择。
 
 在「成员 → 邀请」选「新建智能体」并指定模型和强度，或选「邀请已有智能体」接入对话。新建 Antigravity 对话默认使用 Auto，已有对话保留原有权限。未绑定管理员时可以复制邀请提示。目标确认后，成员才会显示为已加入。

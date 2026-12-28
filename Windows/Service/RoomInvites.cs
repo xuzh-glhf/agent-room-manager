@@ -81,7 +81,9 @@ namespace AgentRoom
                     if (external && includeSsh && onlyHost != "") scope += ":ssh";
                     catalogs.RemoveAll(c => Shared.Now - c.At >= 600000);
                     var recent = catalogs.LastOrDefault(c => c.Scope == scope);
-                    if (!refresh && recent != null && Shared.Now - recent.At < (external && bridge.HasMachines ? 5000 : 30000) &&
+                    // Do not serve a cached launch failure after an update completes.
+                    if (!refresh && recent != null && recent.Data.Text("error") == "" &&
+                        Shared.Now - recent.At < (external && bridge.HasMachines ? 5000 : 30000) &&
                         (!external || onlyHost == "" || recent.DirectoryRevision == CodexRemoteIndex.Revision)) return recent.Data;
                     generation = projectGeneration;
                     if (external && onlyHost != "" && includeSsh)
@@ -114,7 +116,8 @@ namespace AgentRoom
                         using (var rpc = new CodexConnection(pinned))
                         {
                             try { models = rpc.Catalog().Rows("models").ToList(); }
-                            catch (InvalidOperationException) { error = "暂时无法读取 Codex 模型列表。"; }
+                            catch (InvalidOperationException) { error = "Codex 已连接，但模型列表请求失败。请重新核对。"; }
+                            if (models.Count == 0 && error == "") error = "Codex 没有返回可用的模型和强度。请核对客户端的可选模型。";
                             if (!modelsOnly)
                                 foreach (var row in rpc.Threads(external, directory == null ? null : directory.State, listed))
                                     (row.Text("workspace") == "" ? threads : elsewhere).Add(row);
@@ -123,8 +126,10 @@ namespace AgentRoom
                                 directory.Refresh(rpc, pinned.thread);
                         }
                     }
-                    catch (Exception) { error = modelsOnly ? "暂时无法读取 Codex 模型列表，请核对登录状态。" :
-                        "暂时无法读取本机 Codex 对话，请核对登录和项目路径。"; }
+                    catch (CodexLaunchException ex) { error = ex.Message; }
+                    catch (TimeoutException) { error = "等待本机 Codex 响应超时，请稍后重新核对。"; }
+                    catch (Exception) { error = modelsOnly ? "读取模型列表时无法与本机 Codex 通信。请检查客户端是否已启动完成。" :
+                        "无法从本机 Codex 读取对话，请核对项目目录和客户端连接。"; }
                     // Never send a conversation title, draft or message to SSH.
                     // Read metadata only through already configured aliases. The
                     // project is verified again when queuing and resuming.
