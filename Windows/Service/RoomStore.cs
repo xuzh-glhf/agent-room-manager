@@ -41,6 +41,7 @@ namespace AgentRoom
                 InitializeActivity();
                 InitializeCardActions();
                 InitializeFileExchanges();
+                InitializeWorkDirectories();
                 InitializeRouting();
                 bridge = new CodexBridge(room, () => { lock (sync) if (!closed) revision++; },
                     db.Query("SELECT workspace FROM room_channels WHERE client='codex'").Select(row => row.Text("workspace")).ToList());
@@ -174,6 +175,7 @@ namespace AgentRoom
                         {
                             result["task_sync"] = TaskDeliveryStatus();
                             result["admin_policy"] = AdminPolicy();
+                            result["workspaces"] = WorkspaceSettings();
                             var aliasTargets = AliasTargets();
                             result["aliases"] = aliasTargets.Select(t => t.Public()).ToList();
                             result["alias_version"] = AliasVersion(aliasTargets);
@@ -186,6 +188,9 @@ namespace AgentRoom
                     case "member.alias":
                         if (!browser) throw new ArgumentException("成员别名只能由本机用户在看板中设置。");
                         return SaveAlias(request);
+                    case "workspaces.save":
+                        if (!browser) throw new ArgumentException("仅本机用户可从看板设置工作目录。");
+                        return SaveWorkDirectories(request);
                     case "admin.directory":
                         if (!browser) throw new ArgumentException("请从房间看板确认同步。");
                         result["request"] = RequestDirectorySync(request);

@@ -91,6 +91,8 @@ namespace AgentRoom
             if (card.Number("dispatch_active") != 0)
                 throw new InvalidOperationException("本卡已派发，请等待这次处理结束或取消后再派发。");
             var actor = TaskRecipient(request.Text("assignee"), request.Text("contact"));
+            if (request.ContainsKey("work_binding"))
+                RequireWorkBinding(actor, EffectiveWorkPaths(actor), request.Text("work_binding"));
             string reader = actor.Text("reader");
             string note = request.Text("instruction").Trim();
             if (note.Length > 1600 || note.Contains('\0')) throw new ArgumentException("本次补充要求最多 1600 字。");

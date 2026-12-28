@@ -15,7 +15,7 @@ namespace AgentRoom
     {
         static readonly string[] Allowed = { "board", "tail", "message", "search", "post", "task.add", "task.claim", "task.update", "task.dispatch", "task.sync", "task.context", "decision.add", "decision.review",
             "invite.catalog", "invite.add", "invite.verify", "request.cancel", "admin.upgrade", "admin.plan", "usage.read",
-            "admin.policy", "admin.directory", "member.alias" };
+            "admin.policy", "admin.directory", "member.alias", "workspaces.save", "workspaces.pick" };
         readonly string session = Shared.Secret();
         readonly Action<string> log;
         readonly SemaphoreSlim slots = new SemaphoreSlim(32);
@@ -54,7 +54,7 @@ namespace AgentRoom
             assets["/markdown-libs.js"] = Shared.Utf8.GetBytes(Shared.Resource("markdown-it.min.js") + "\n;\n" +
                 Shared.Resource("katex.min.js"));
             assets["/board.js"] = Shared.Utf8.GetBytes(Shared.Resource("files.js") + "\n" +
-                Shared.Resource("markdown.js") + "\n" + Shared.Resource("aliases.js") + "\n" + Shared.Resource("workflow.js") + "\n" + Shared.Resource("tasks.js") + "\n" + Shared.Resource("board.js") + "\n" + Shared.Resource("invite.js"));
+                Shared.Resource("markdown.js") + "\n" + Shared.Resource("aliases.js") + "\n" + Shared.Resource("workflow.js") + "\n" + Shared.Resource("tasks.js") + "\n" + Shared.Resource("workspaces.js") + "\n" + Shared.Resource("board.js") + "\n" + Shared.Resource("invite.js"));
             assets["/highlight.js"] = Shared.Utf8.GetBytes("self.Prism={manual:true,disableWorkerMessageHandler:true};\n" +
                 Shared.Resource("prism.min.js") + "\n;\n" + Shared.Resource("highlight.js"));
             assets["/board.css"] = Shared.Utf8.GetBytes(Shared.Resource("board.css") + "\n" + Shared.Resource("markdown.css"));
@@ -197,7 +197,8 @@ namespace AgentRoom
                 }
                 Map request = Map.Parse(new UTF8Encoding(false, true).GetString(bytes));
                 if (!Allowed.Contains(request.Text("op"))) { Error(output, 403, "看板不支持此操作。"); return; }
-                var result = store.Execute(request, true);
+                // The native picker is interactive. Never wait for it while holding the room database lock.
+                var result = request.Text("op") == "workspaces.pick" ? WorkspacePicker.Pick() : store.Execute(request, true);
                 result["ok"] = true;
                 Json(output, 200, result);
                 return;

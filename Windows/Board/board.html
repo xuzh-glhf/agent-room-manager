@@ -19,6 +19,9 @@
     <symbol id="check" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="m7 12 3 3 7-7"/></symbol>
     <symbol id="decision" viewBox="0 0 24 24"><path d="M6 21V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4z"/></symbol>
     <symbol id="people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M16 4a4 4 0 0 1 0 8M18 15q4 1 4 6"/></symbol>
+    <symbol id="folder" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v1M3 7v11a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9H3"/></symbol>
+    <symbol id="machine" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></symbol>
+    <symbol id="server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h1m-1 10h1"/></symbol>
     <symbol id="book" viewBox="0 0 24 24"><path d="M2 4q5-2 10 1 5-3 10-1v16q-5-2-10 1-5-3-10-1zM12 5v16"/></symbol>
     <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
     <symbol id="receipt-list" viewBox="0 0 24 24"><path d="M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1"/></symbol>
@@ -161,6 +164,11 @@
         </div>
       </div>
       <div class="member-column">
+        <section class="panel" id="workspace-panel" aria-labelledby="workspace-heading">
+          <div class="heading"><h2 id="workspace-heading">工作目录</h2><span class="workspace-scope">本房间</span></div>
+          <div id="workspace-machines"></div>
+          <p class="workspace-note">同机成员默认共用。可在成员名下单独设置。</p>
+        </section>
         <div class="panel">
           <div class="heading"><h2>邀请与管理记录</h2><span class="protocol">MCP</span></div>
           <div id="request-list" aria-live="polite"></div>
@@ -201,6 +209,42 @@
       </div>
     </form>
   </dialog>
+  <dialog id="workspace-dialog" aria-labelledby="workspace-title">
+    <form id="workspace-form">
+      <div class="heading"><h2 id="workspace-title">工作目录</h2>
+        <button id="workspace-close" type="button" class="link" aria-label="关闭工作目录"><svg aria-hidden="true"><use href="#receipt-close"/></svg></button>
+      </div>
+      <div class="workspace-who"><span id="workspace-symbol"></span><div><strong id="workspace-target"></strong>
+        <p id="workspace-audience"></p></div></div>
+      <div id="workspace-modes" role="group" aria-label="成员工作目录来源" hidden>
+        <button type="button" data-wmode="inherit">跟随机器</button>
+        <button type="button" data-wmode="custom">单独设置</button>
+        <button type="button" data-wmode="native">沿用原对话</button>
+      </div>
+      <div id="workspace-list"></div>
+      <div id="workspace-add">
+        <div class="heading"><label for="workspace-input">添加目录</label>
+          <button id="workspace-pick" type="button" class="link"><svg aria-hidden="true"><use href="#folder"/></svg>选择文件夹</button></div>
+        <div class="workspace-entry">
+          <textarea id="workspace-input" rows="2" spellcheck="false" autocapitalize="off" autocomplete="off" maxlength="8192" aria-describedby="workspace-hint workspace-error"></textarea>
+          <button id="workspace-append" type="button">添加</button>
+        </div>
+        <div id="workspace-hint" class="workspace-note"></div>
+      </div>
+      <div id="workspace-feedback" role="status"></div>
+      <div class="workspace-policy">
+        <p><strong>工作目录</strong>　默认从主目录开始。主目录和附加目录都可在客户端权限内读写和构建。</p>
+        <p><strong>其他目录</strong>　可按需读取和检索。修改须符合任务要求，遇到权限限制时按客户端规则审批。</p>
+        <p id="workspace-effect"></p>
+      </div>
+      <p id="workspace-error" role="alert"></p>
+      <div class="toolbar">
+        <button type="button" id="workspace-reset" class="link">恢复默认</button>
+        <button type="button" id="workspace-cancel">取消</button>
+        <button type="submit" id="workspace-save" class="primary">保存目录</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="rights-dialog" aria-labelledby="rights-title">
     <form id="rights-form">
       <h2 id="rights-title">RoomAdmin 管理权限</h2>
@@ -228,6 +272,7 @@
       <label><span id="edit-label"></span><textarea id="description" rows="5"></textarea></label>
       <div id="task-fields" hidden>
         <label>执行者<select id="task-recipient"></select></label>
+        <div class="workspace-preview" id="task-workspace" hidden></div>
         <label id="instruction-label" hidden>本次补充要求 <span class="optional">可选</span><textarea id="dispatch-instruction" maxlength="1600" rows="3"></textarea></label>
         <section id="decision-context">
           <h3>随任务同步的决策</h3>
@@ -299,6 +344,7 @@
           <textarea id="invite-note" rows="2" maxlength="240" placeholder="例如，核对资料来源并整理分歧。成员会在房间中概述分工。"></textarea>
         </label>
         <div id="invite-summary"></div>
+        <div class="workspace-preview" id="invite-workspace" hidden></div>
         <label id="replace-field" class="check-row" hidden><input type="checkbox" id="invite-replace">确认用所选对话替换同名成员的现有绑定</label>
         <p id="invite-tip"></p>
         <div class="invite-rules">

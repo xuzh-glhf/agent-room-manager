@@ -158,6 +158,14 @@ namespace AgentRoom
             }).ToList();
         }
 
+        // A display name can change, and two servers may have the same name.
+        // Keep the account's paired identity on the service side.
+        public IEnumerable<KeyValuePair<string, string>> WorkspaceMachines()
+        {
+            foreach (var peer in machines.Values)
+                yield return new KeyValuePair<string, string>(peer.Key, ServerName(peer));
+        }
+
         public static string Stamp(string workspace)
         {
             return AutomaticKey.Match(workspace).Groups[2].Value;

@@ -375,13 +375,16 @@ namespace AgentRoom
                 if (changes.Any(c => c.Flag("lookup"))) changes = ResolveLookup(job, changes);
                 Atomic(() => {
                     ValidateMembers(changes);
+                    if (changes.Any(c => c.Text("op") == "invite" && c.Text("client") == "codex" && c.Text("mode") == "new"))
+                        NewCodexDirectories(job);
                     foreach (var change in changes)
                     {
                         string profile = change.Text("profile"), title = MemberTitle(profile);
                         if (change.Text("op") == "dispatch")
                         {
                             BoardTask("task.dispatch", new Map { { "id", change["task_id"] }, { "version", change["version"] },
-                                { "assignee", profile }, { "contact", change["contact"] } }, new Map());
+                                { "assignee", profile }, { "contact", change["contact"] },
+                                { "work_binding", change.Text("work_binding") } }, new Map());
                             lines.Add("已向 " + title + " 派发任务 #" + change.Number("task_id") + "。");
                             continue;
                         }
@@ -391,6 +394,7 @@ namespace AgentRoom
                             long now = Shared.Now;
                             db.Query("UPDATE agents SET removed_at=? WHERE name=?", now, login);
                             db.Query("DELETE FROM room_channels WHERE reader=?", login);
+                            db.Query("DELETE FROM room_workdirs WHERE reader=?", login);
                             db.Query("DELETE FROM room_introductions WHERE reader=?", login);
                             db.Query("DELETE FROM room_responsibilities WHERE reader=?", login);
                             db.Query("DELETE FROM room_task_seen WHERE reader=?", login);

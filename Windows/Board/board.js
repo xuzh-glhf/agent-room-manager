@@ -993,6 +993,7 @@ async function change(op, args, confirmation) {
 }
 
 function renderMembers(snapshot) {
+  roomWorkspaces.render(snapshot.workspaces);
   const members = snapshot.agents.map(agent => {
     const node = el('div', 'mini');
     const info = el('div', 'member-state');
@@ -1005,6 +1006,7 @@ function renderMembers(snapshot) {
     const channel = snapshot.speakers?.find(s => s.name === agent.name);
     if (channel) identity.append(el('div', 'member-context',
       [channel.remote ? '远程' : '本机', channel.host, channel.project].filter(Boolean).join(' · ')));
+    if (channel) roomWorkspaces.member(identity, agent.name);
     if (channel?.desktop_remote) {
       const status = { connecting: '连接远程监听器中', tls: '远程证书握手失败', binding: '房间或会话配对不符',
         daemon: '远程 Codex 后台不可用', socket: 'Codex 控制套接字不可用', upgrade: 'Codex 后台握手失败',
@@ -1269,6 +1271,7 @@ $('compose').onsubmit = async event => {
       manage: admin && $('manage').checked, decide: admin && $('decide').checked, member_plan: memberDraft ? plan : undefined,
       confirm_change: !!plan && memberDraft?.confirm === true && $('manage-members').checked,
       plan_hint: admin && !plan && memberDraft ? memberDraft.hint || '用户未选择执行变更。' : '',
+      work_bindings: speakers.length ? Object.fromEntries(speakers.map(name => [name, roomWorkspaces.binding(name)])) : undefined,
       discussion, speakers });
     posted = true;
     button.replaceChildren(...previousContents);
@@ -1368,6 +1371,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) refr
 window.addEventListener('hashchange', () => switchView(location.hash.slice(1)));
 setupUploads();
 roomAliases.setup();
+roomWorkspaces.setup();
 setupInvitations();
 switchView(location.hash.slice(1));
 refresh();

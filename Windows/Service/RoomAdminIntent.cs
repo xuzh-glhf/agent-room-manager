@@ -264,6 +264,7 @@ namespace AgentRoom
             var actor = recipients[0];
             return new Map { { "op", "dispatch" }, { "mode", "dispatch" }, { "client", actor["client"] },
                 { "profile", names.Display(actor.Text("reader")) }, { "contact", TaskContact(actor) },
+                { "work_binding", WorkBinding(actor, EffectiveWorkPaths(actor)) },
                 { "task_id", id }, { "title", card.Text("title") }, { "version", card["version"] },
                 { "owner", names.Display(card.Text("owner")) }, { "repeat", card.Number("dispatch_id") > 0 } };
         }

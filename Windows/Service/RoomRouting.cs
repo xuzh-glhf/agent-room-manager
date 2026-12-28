@@ -47,6 +47,8 @@ namespace AgentRoom
             // used at send time, including for jobs predating this column.
             if (!db.Query("PRAGMA table_info(room_jobs)").Any(c => c.Text("name") == "invite_rules"))
                 db.Query("ALTER TABLE room_jobs ADD COLUMN invite_rules TEXT");
+            if (!db.Query("PRAGMA table_info(room_jobs)").Any(c => c.Text("name") == "workdir_version"))
+                db.Query("ALTER TABLE room_jobs ADD COLUMN workdir_version TEXT");
             // The source of an exchange is always the user's request. Its
             // active delivery, however, is a reply to one specific peer.
             if (!db.Query("PRAGMA table_info(room_jobs)").Any(c => c.Text("name") == "peer_message"))
@@ -233,10 +235,12 @@ namespace AgentRoom
             if (category != "alignment" && db.One("SELECT COUNT(*) AS n FROM room_jobs WHERE ended=0").Number("n") >= 10)
                 throw new InvalidOperationException("房间已有 10 项请求在等待，请稍后提交。");
             long now = Shared.Now;
-            db.Query(@"INSERT INTO room_jobs(category,source,client,mode,profile,target,note,manage,review,workspace,stage,detail,created_at,updated_at,invite_rules)
-                VALUES(?,?,?,?,?,?,?,?,?,?,'queued','等待 Codex RoomAdmin 判断',?,?,?)",
+            db.Query(@"INSERT INTO room_jobs(category,source,client,mode,profile,target,note,manage,review,workspace,stage,detail,created_at,updated_at,invite_rules,workdir_version)
+                VALUES(?,?,?,?,?,?,?,?,?,?,'queued','等待 Codex RoomAdmin 判断',?,?,?,?)",
                 category, source, client, mode, profile, target, note, grants, review, workspace, now, now,
-                category == "invite" ? InviteRules : null);
+                category == "invite" ? InviteRules : null,
+                category == "members" || category == "invite" && client == "codex" && mode == "new"
+                    ? WorkSetting("local").Text("version") : null);
             var result = db.One("SELECT " + PublicJob + " FROM room_jobs WHERE id=?", db.LastId);
             revision++;
             if (!draining)
@@ -479,6 +483,16 @@ namespace AgentRoom
             string correlation = Guid.NewGuid().ToString();
             string stage = reviewTicket == null ? "inviting" : "review_dispatch";
             var workspace = reviewTicket == null ? Workspace(pinned, job.Text("workspace")) : null;
+            string[] roots = null;
+            if (fresh)
+            {
+                lock (sync)
+                {
+                    if (!Active(job, pinned)) return null;
+                    roots = NewCodexDirectories(job);
+                    if (roots.Length != 0) workspace = CodexWorkspace.Local(pinned, roots[0]);
+                }
+            }
             Func<bool> current = () => {
                 lock (sync) return Active(job, pinned) && (reviewTicket == null || currentReview == job);
             };
@@ -491,7 +505,10 @@ namespace AgentRoom
                 if (!current()) return null;
                 if (fresh)
                 {
-                    thread = rpc.Create(member, "Agent Room · " + room.name + " · " + member.Title);
+                    thread = rpc.Create(member, "Agent Room · " + room.name + " · " + member.Title, roots);
+                    // Pin the actual new session to its native cwd. Later room
+                    // edits must never make this channel resolve a different thread.
+                    job["workspace"] = workspace.Key;
                     lock (sync) if (!Active(job, pinned)) return null;
                 }
                 DesktopLookup lookup = reviewTicket != null && job.Text("category") == "members" && job.Text("mode") == "lookup"

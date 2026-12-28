@@ -103,7 +103,8 @@ namespace AgentRoom
             if (task == null || task.Number("version") != change.Number("version") ||
                 task.Text("state") == "done" || task.Number("dispatch_active") != 0)
                 throw new InvalidOperationException("任务已变化、正在处理或已完成，请核对卡片。");
-            TaskRecipient(change.Text("profile"), change.Text("contact"));
+            var actor = TaskRecipient(change.Text("profile"), change.Text("contact"));
+            RequireWorkBinding(actor, EffectiveWorkPaths(actor), change.Text("work_binding"));
         }
     }
 }

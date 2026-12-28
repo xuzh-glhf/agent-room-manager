@@ -136,6 +136,7 @@ function edit(type, card = null, origin = null) {
   if (card && rows.some(row => row.name === card.owner)) recipient.value = card.owner;
   recipient.onchange = () => {
     const selected = recipient.value;
+    roomWorkspaces.task(task && selected);
     $('edit-submit').textContent = !task ? '确认决策' : dispatch ? '确认派发' : selected ? '保存并派发' : '保存';
     $('edit-submit').disabled = dispatch && !selected;
     $('task-notice').textContent = !rows.length ? '暂无已绑定成员，可先在成员页邀请。' : selected ?
@@ -168,7 +169,7 @@ function setupTasks() {
         const data = card ? { id: card.id, version: card.version, instruction: $('dispatch-instruction').value.trim() } :
           { title, desc: body, origin_id: origin?.id };
         Object.assign(data, roomWorkflow.selection());
-        if (actor) Object.assign(data, { assignee: actor.name, contact: actor.contact });
+        if (actor) Object.assign(data, { assignee: actor.name, contact: actor.contact, work_binding: roomWorkspaces.binding(actor.name) });
         await api(card ? 'task.dispatch' : 'task.add', data);
       } else {
         const record = { title, body, scope: $('decision-room').checked ? 'room' : 'related' };

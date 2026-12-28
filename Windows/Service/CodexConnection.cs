@@ -325,16 +325,28 @@ namespace AgentRoom
             return list;
         }
 
-        public string Create(MemberId member, string title)
+        public string Create(MemberId member, string title, string[] roots)
         {
-            if (workspace.Key != "") throw new InvalidOperationException("其他项目仅允许邀请已有对话。");
-            var result = Request("thread/start", new { cwd = link.project, model = member.Model,
-                ephemeral = false,
-                config = new { model_reasoning_effort = member.Effort } });
+            if (workspace.Remote || (roots.Length == 0 ? workspace.Key != "" : !workspace.Matches(roots[0])))
+                throw new InvalidOperationException("新会话只能使用本房间确认过的本机工作目录。");
+            var options = new Map { { "cwd", workspace.Root }, { "model", member.Model },
+                { "ephemeral", false }, { "config", new { model_reasoning_effort = member.Effort } } };
+            // Let Codex materialize :workspace_roots with the user's existing
+            // permission profile. Never replace sandbox or approval policy.
+            if (roots.Length != 0) options["runtimeWorkspaceRoots"] = roots;
+            var result = Request("thread/start", options);
             var thread = result.Child("thread");
             Guid id;
             if (!Guid.TryParseExact(thread.Text("id"), "D", out id) || result.Text("model") != member.Model)
                 throw new InvalidOperationException("未能按所选模型创建对话。");
+            if (roots.Length > 0)
+            {
+                object raw;
+                var applied = result.TryGetValue("runtimeWorkspaceRoots", out raw) ? raw as System.Collections.IList : null;
+                if (!workspace.Matches(thread.Text("cwd", result.Text("cwd"))) || applied == null ||
+                    !roots.All(root => applied.OfType<string>().Any(CodexWorkspace.Local(link, root).Matches)))
+                    throw new InvalidOperationException("Codex 未确认全部工作目录。新对话可能已创建，未发送邀请。请核对客户端版本和项目权限。");
+            }
             Request("thread/name/set", new { threadId = id.ToString(), name = title });
             return id.ToString();
         }

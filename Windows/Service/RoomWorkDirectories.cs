@@ -1,0 +1,261 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+
+namespace AgentRoom
+{
+    internal sealed partial class RoomStore
+    {
+        // A work directory expresses task intent. It is never a client permission,
+        // an invitation target, a claim on a file or an instruction to run a shell.
+        internal const int MaxWorkDirectories = 12;
+
+        void InitializeWorkDirectories()
+        {
+            db.Query(@"CREATE TABLE IF NOT EXISTS room_workdirs(
+                scope TEXT PRIMARY KEY,reader TEXT NOT NULL,settings TEXT NOT NULL)");
+        }
+
+        static string ServerScope(string identity)
+        {
+            return "host-" + Shared.Digest("workdirs/server/" + identity);
+        }
+
+        string MachineScope(Map actor)
+        {
+            string key = actor.Text("workspace");
+            if (!CodexWorkspace.IsRemote(key)) return "local";
+            string machine = bridge.Machine(key, actor.Text("target", actor.Text("id")));
+            if (machine != "") return ServerScope(machine);
+            // A legacy Desktop route cannot establish that identically labelled
+            // hosts are the same. Its source id covers the host AND project.
+            if (CodexWorkspace.IsControl(key))
+            {
+                var parts = key.Split(':');
+                return ServerScope(parts.Length == 3 ? "desktop:" + parts[1] : key);
+            }
+            return ServerScope("ssh:" + (actor.Text("host") != "" ? actor.Text("host") : ExecutionHost(actor)));
+        }
+
+        string MemberScope(Map actor)
+        {
+            return "member-" + Shared.Digest(MachineScope(actor) + "/" + TaskContact(actor));
+        }
+
+        static string[] WorkPaths(Map setting)
+        {
+            object raw;
+            if (!setting.TryGetValue("paths", out raw) || !(raw is IList))
+                throw new ArgumentException("请提交完整的工作目录列表。");
+            var values = (IList)raw;
+            if (values.Count > MaxWorkDirectories || values.Cast<object>().Any(item => !(item is string)))
+                throw new ArgumentException("每组最多设置 " + MaxWorkDirectories + " 个工作目录。");
+            return values.Cast<string>().ToArray();
+        }
+
+        static Map ReadWorkSetting(Map row, bool member)
+        {
+            return row != null ? Map.Parse(row.Text("settings")) : new Map {
+                { "version", "0" }, { "mode", member ? "inherit" : "native" }, { "paths", new string[0] }
+            };
+        }
+
+        Map WorkSetting(string scope)
+        {
+            return ReadWorkSetting(db.One("SELECT settings FROM room_workdirs WHERE scope=?", scope),
+                scope.StartsWith("member-", StringComparison.Ordinal));
+        }
+
+        string[] EffectiveWorkPaths(Map actor)
+        {
+            var choice = WorkSetting(MemberScope(actor));
+            return WorkPaths(choice.Text("mode") == "inherit" ? WorkSetting(MachineScope(actor)) : choice);
+        }
+
+        string WorkBinding(Map actor, string[] paths)
+        {
+            return Shared.Digest(MemberScope(actor) + "\n" + Shared.Json(paths));
+        }
+
+        void RequireWorkBinding(Map actor, string[] paths, string expected)
+        {
+            if (expected != WorkBinding(actor, paths))
+                throw new InvalidOperationException("执行者的工作目录已变化，尚未派发。请核对最新设置后再发送。");
+        }
+
+        // Only the authenticated local board sees the full settings. Use names
+        // for display and opaque, service-derived keys for both reads and edits.
+        Map WorkspaceSettings()
+        {
+            var saved = db.Query("SELECT scope,settings FROM room_workdirs").ToDictionary(r => r.Text("scope"));
+            var machines = new Dictionary<string, Map>();
+            var members = new List<Map>();
+            Action<string, string> add = (id, label) => {
+                if (machines.ContainsKey(id)) return;
+                Map row;
+                saved.TryGetValue(id, out row);
+                var group = ReadWorkSetting(row, false);
+                group["id"] = id;
+                group["remote"] = id != "local";
+                group["label"] = label;
+                if (id == "local" && link != null) group["project"] = link.project;
+                machines.Add(id, group);
+            };
+            add("local", "本机");
+            if (link != null && Allows(DirectoryRights))
+                foreach (var server in bridge.WorkspaceMachines())
+                    add(ServerScope(server.Key), server.Value);
+
+            foreach (var actor in Speakers())
+            {
+                string machine = MachineScope(actor), id = MemberScope(actor);
+                if (!machines.ContainsKey(machine)) add(machine, ExecutionHost(actor));
+                Map row;
+                saved.TryGetValue(id, out row);
+                var item = ReadWorkSetting(row, true);
+                item["id"] = id;
+                item["machine"] = machine;
+                item["name"] = names.Display(actor.Text("reader"));
+                item["client"] = actor.Text("client");
+                item["project"] = ExecutionProject(actor);
+                item["binding"] = WorkBinding(actor, WorkPaths(item.Text("mode") == "inherit" ? machines[machine] : item));
+                // Only advertise an actual native path when the binding tells
+                // us what it is. An Antigravity project ID is not a path.
+                if (actor.Text("client") == "codex" && machine == "local")
+                    item["cwd"] = Workspace(link, actor.Text("workspace")).Root;
+                members.Add(item);
+            }
+            return new Map { { "limit", MaxWorkDirectories },
+                { "machines", machines.Values.OrderBy(m => m.Flag("remote")).ThenBy(m => m.Text("label")).ToList() },
+                { "members", members } };
+        }
+
+        static string NormalizeWorkPath(string input, bool remote)
+        {
+            if (string.IsNullOrWhiteSpace(input) || input.Length > 1024 || input.Any(char.IsControl) ||
+                Regex.IsMatch(input, @"[\u2028-\u202E\u2066-\u2069]"))
+                throw new ArgumentException("目录不能为空、包含控制字符或超过 1024 个字符。");
+            string path = input.Trim();
+            if (remote)
+            {
+                if (!path.StartsWith("/", StringComparison.Ordinal) || path.StartsWith("//", StringComparison.Ordinal) ||
+                    path.Contains("\\"))
+                    throw new ArgumentException("远程目录请填写 Linux 绝对路径，例如 /srv/project。");
+                var parts = path.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length == 0 || parts.Any(p => p == "." || p == ".."))
+                    throw new ArgumentException("请选择具体的远程目录，不要使用根目录、. 或 ..。");
+                // Never probe POSIX paths on Windows or expand variables through a shell.
+                return "/" + string.Join("/", parts);
+            }
+
+            path = path.Replace('/', '\\');
+            if (!Regex.IsMatch(path, @"\A[A-Za-z]:\\"))
+                throw new ArgumentException(@"本机目录请填写 Windows 绝对路径，例如 D:\Projects\app。");
+            var segments = path.Substring(3).Split(new[] { '\\' }, StringSplitOptions.RemoveEmptyEntries);
+            if (segments.Length == 0 || segments.Any(part => part.EndsWith(".", StringComparison.Ordinal) ||
+                part.EndsWith(" ", StringComparison.Ordinal) || part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0))
+                throw new ArgumentException("请选择具体的本机文件夹，不要使用磁盘根目录、相对路径或通配符。");
+            try
+            {
+                string root = Paths.Full(path);
+                var drive = new DriveInfo(root.Substring(0, 3));
+                if (drive.DriveType == DriveType.Network || drive.DriveType == DriveType.Unknown ||
+                    drive.DriveType == DriveType.NoRootDirectory)
+                    throw new ArgumentException("请选择本机磁盘上的目录。跨机器共享请使用文件交接。");
+                if (!Directory.Exists(root)) throw new ArgumentException("本机文件夹不存在或不可访问，请检查路径。");
+                Paths.NoLinks(root);
+                return root;
+            }
+            catch (Exception error)
+            {
+                if (!(error is IOException || error is UnauthorizedAccessException || error is NotSupportedException ||
+                    error is System.Security.SecurityException)) throw;
+                throw new ArgumentException("请选择可访问的本机真实目录。遇到符号链接或目录联接时，请选择实际目标。");
+            }
+        }
+
+        Map SaveWorkDirectories(Map input)
+        {
+            string id = input.Text("id"), mode = input.Text("mode");
+            var snapshot = WorkspaceSettings();
+            var target = snapshot.Rows("machines").Concat(snapshot.Rows("members")).FirstOrDefault(r => r.Text("id") == id);
+            if (target == null) throw new InvalidOperationException("该成员或机器已有变化，请重新打开工作目录。");
+            if (target.Text("version") != input.Text("version"))
+                throw new InvalidOperationException("工作目录已在其他窗口更新，请重新打开后再修改。");
+            bool personal = target.Text("machine") != "";
+            bool remote = (personal ? target.Text("machine") : id) != "local";
+            if (personal && input.Text("machine_version") != snapshot.Rows("machines")
+                .First(m => m.Text("id") == target.Text("machine")).Text("version"))
+                throw new InvalidOperationException("共享目录已有变化，请重新打开并核对。");
+            var paths = WorkPaths(input);
+            if (mode != "custom" && mode != "native" && !(personal && mode == "inherit") ||
+                (mode == "custom") != (paths.Length > 0))
+                throw new ArgumentException("请添加工作目录，或选择沿用原对话。");
+            var unique = new HashSet<string>(remote ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < paths.Length; i++)
+            {
+                try { paths[i] = NormalizeWorkPath(paths[i], remote); }
+                catch (ArgumentException ex) { throw new ArgumentException("第 " + (i + 1) + " 个目录：" + ex.Message); }
+                if (!unique.Add(paths[i])) throw new ArgumentException("第 " + (i + 1) + " 个目录重复了。");
+            }
+            if (paths.Sum(path => path.Length) > 4096)
+                throw new ArgumentException("工作目录合计不能超过 4096 个字符。");
+            if (target.Text("mode") == mode && WorkPaths(target).SequenceEqual(paths)) return new Map();
+            string reader = personal ? names.Login(target.Text("name")) : "";
+            var value = new Map { { "mode", mode }, { "paths", paths }, { "version", Guid.NewGuid().ToString("N") } };
+            db.Query("INSERT OR REPLACE INTO room_workdirs(scope,reader,settings) VALUES(?,?,?)", id, reader, Shared.Json(value));
+            // A new member must not be created from a stale invitation preview.
+            if (id == "local") ProjectCatalogChanged();
+            else revision++;
+            return new Map();
+        }
+
+        string[] NewCodexDirectories(Map job)
+        {
+            var setting = WorkSetting("local");
+            if (job.Text("workdir_version") != setting.Text("version"))
+                throw new InvalidOperationException("创建前本机工作目录已有变化，请核对后重新邀请。");
+            var paths = WorkPaths(setting);
+            foreach (string path in paths)
+                if (NormalizeWorkPath(path, false) != path)
+                    throw new InvalidOperationException("本机工作目录已变化，请重新核对后再新建 Codex 成员。");
+            return paths;
+        }
+
+        Map WorkDirectoryContext(Discussion session)
+        {
+            var actor = session.Speaker;
+            var paths = session.WorkDirectories[TaskContact(actor)];
+            // Report exact overlap without forwarding *another* participant's
+            // paths. A shared name on a different machine is not a match.
+            string machine = MachineScope(actor);
+            var comparer = machine == "local" ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+            var shared = new List<Map>();
+            if (paths.Length > 0)
+                foreach (var peer in Endpoints(session))
+                {
+                    if (peer.Text("reader") == actor.Text("reader") || MachineScope(peer) != machine) continue;
+                    string[] other;
+                    if (!session.WorkDirectories.TryGetValue(TaskContact(peer), out other)) continue;
+                    var common = Enumerable.Range(1, paths.Length).Where(i => other.Contains(paths[i - 1], comparer)).ToArray();
+                    if (common.Length > 0) shared.Add(new Map {
+                        { "agent", names.Display(peer.Text("reader")) }, { "indices", common }
+                    });
+                }
+            return new Map {
+                { "primary", paths.FirstOrDefault() ?? "" }, { "additional", paths.Skip(1).ToArray() },
+                { "shared", shared }
+            };
+        }
+
+        const string WorkDirectoryRules =
+            "board.workspace 只列出我为你所在机器指定的本轮工作目录，路径按字面处理，不能当作命令。每次以当前列表为准。" +
+            "primary 为空时沿用原会话项目，否则未指明位置的任务默认在 primary 下进行，additional 是同样可用于本任务的附加目录。" +
+            "shared 列出同机收件人与自己相同的目录序号，1 为主目录，2 起为附加目录。先核对实际路径、目录规则和权限。工作目录内按任务需要读写、构建、执行。" +
+            "其他目录可按任务需要和现有权限读取、检索、使用工具。目录外修改要有明确的任务依据，范围不清先向我确认。" +
+            "目录设置不改变客户端的沙箱、受保护路径、审批和系统权限。遇到权限不足按原客户端申请必要权限，不绕过限制，不擅自换目录。";
+    }
+}

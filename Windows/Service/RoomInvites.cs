@@ -191,6 +191,9 @@ namespace AgentRoom
                 {
                     if (closed || pinned != link || generation != projectGeneration)
                         throw new InvalidOperationException("项目或权限发生变化，请重新打开邀请。");
+                    if (browser)
+                        foreach (var candidate in elsewhere)
+                            candidate["work_scope"] = MachineScope(candidate);
                     if (catalogs.Count >= 8) catalogs.RemoveAt(0);
                     catalogs.Add(new CatalogSnapshot { Data = result, At = Shared.Now, Scope = scope, DirectoryRevision = observed });
                     return result;
@@ -206,7 +209,8 @@ namespace AgentRoom
         }
 
         const string InviteRules = MemberId.DiscussionLevels +
-            "只在本会话所在机器和获准的目录中直接读写。共享同一工作目录时先分工，跨机器交换文件要先在房间约定，再用已授权的命令行工具传输并核对摘要。";
+            "工作时按本轮 board.workspace 选择本机的主目录和附加目录，未设置时沿用原项目。目录外可按任务需要和原权限访问，越权操作按客户端规则审批。" +
+            "共享同一工作目录时先分工，跨机器交换文件要先在房间约定，再用已授权的命令行工具传输并核对摘要。";
 
         string JoinPrompt(Map job)
         {
@@ -481,6 +485,7 @@ namespace AgentRoom
             }
             Atomic(() => {
                 string login = Identify(new Map { { "agent", job.Text("profile") }, { "token", token } }, false, true);
+                db.Query("DELETE FROM room_workdirs WHERE reader=? OR reader IN (SELECT reader FROM room_channels WHERE target=?)", login, thread);
                 db.Query("DELETE FROM room_responsibilities WHERE reader IN (SELECT reader FROM room_channels WHERE target=?)", thread);
                 db.Query("DELETE FROM room_introductions WHERE reader IN (SELECT reader FROM room_channels WHERE target=?)", thread);
                 db.Query("DELETE FROM room_task_seen WHERE reader=? OR reader IN (SELECT reader FROM room_channels WHERE target=?)", login, thread);

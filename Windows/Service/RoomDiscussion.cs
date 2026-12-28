@@ -87,6 +87,15 @@ namespace AgentRoom
             if (discuss) batches.Add(participants);
             if (batches.Count + activeDiscussions.Count + queuedDiscussions.Count > 32)
                 throw new InvalidOperationException("待处理的成员任务过多，请先完成或取消已有请求。");
+            // Pin at send time, not pickup time. Queued deliveries and later
+            // rounds of the same request must stay in the original project.
+            var directories = syncTasks ? null : participants.ToDictionary(TaskContact, EffectiveWorkPaths);
+            if (!syncTasks && req.ContainsKey("work_bindings"))
+            {
+                var bindings = req.Child("work_bindings");
+                foreach (var participant in participants)
+                    RequireWorkBinding(participant, directories[TaskContact(participant)], bindings.Text(names.Display(participant.Text("reader"))));
+            }
             var added = new List<Discussion>();
             try
             {
@@ -102,7 +111,8 @@ namespace AgentRoom
                         string.Join(",", groupMembers.Select(p => p.Text("reader"))),
                         single ? "在当前会话中排队，上一项结束后发送。" : "等待成员各自答复，再开始交流。", now, now);
                     var session = new Discussion { Id = (int)db.LastId, Mode = mode, Members = groupMembers, Optional = single && optional,
-                        Latest = latest, Topic = message.Number("id"), Parent = message.Number("reply_to"), Addressees = direct };
+                        Latest = latest, Topic = message.Number("id"), Parent = message.Number("reply_to"),
+                        Addressees = direct, WorkDirectories = directories };
                     if (single && message.Text("kind") == "task")
                     {
                         session.TaskId = BindTask(session, message, taskId);

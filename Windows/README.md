@@ -6,7 +6,7 @@
 
 **给接手的 Agent**　每次首次部署、升级、迁移或调整接入前，都先向用户问清以下三项，再按本次答复操作。可以直接把下面这段发给用户。已知选项可以列出来供确认。不能仅凭扫描结果、上次的部署或 README 示例替用户选择。
 
-> 这次要接入哪些 LLM（品牌、模型、版本、推理强度）？每个模型运行在哪个 Harness（客户端或智能体运行环境，例如 Codex、Antigravity 桌面版、Claude Code 或其他工具）？各自具体怎么接入（项目级或全局 stdio MCP、本地 CLI、已有对话还是新建智能体）？请一起说明项目目录、目标房间、是否需要 RoomAdmin、是否允许跨项目和远程主机邀请，以及是否允许发起会消耗额度的真实请求。只安装看板也可以。无需提供密码、API Key 或令牌。
+> 这次要接入哪些 LLM（品牌、模型、版本、推理强度）？每个模型运行在哪个 Harness（客户端或智能体运行环境，例如 Codex、Antigravity 桌面版、Claude Code 或其他工具）？各自具体怎么接入（项目级或全局 stdio MCP、本地 CLI、已有对话还是新建智能体）？请一起说明目标房间、每台机器的主工作目录和附加目录、是否有成员需要单独设置、是否需要 RoomAdmin、是否允许跨项目和远程主机邀请，以及是否允许发起会消耗额度的真实请求。只安装看板也可以。无需提供密码、API Key 或令牌。
 
 把答复按「**一个成员一行**」整理。若用户只说“接 Gemini”，先问是 Antigravity 桌面版、其他 Harness 还是只有模型 API。缺少的选项只补问一次能决定下一步的内容。用户明确只装看板时，跳过客户端配置、邀请和管理员绑定。
 
@@ -20,7 +20,7 @@
 
 ## 来源与发布范围
 
-[Windows 1.16.0 安装器、便携包与 SHA-256 校验值](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.16.0)
+[Windows 1.17.0 安装器、便携包与 SHA-256 校验值](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.17.0)
 
 [Agent Room for Windows](https://github.com/xuzh-glhf/agent-room-manager) 是 [RedAmancy918/agent-room-manager](https://github.com/RedAmancy918/agent-room-manager) 的独立 Windows fork，分叉基点为 [`415954e`](https://github.com/RedAmancy918/agent-room-manager/commit/415954e4743f19b36f00f0acd3d6a0d4ed937580)。感谢原作者的 macOS 多房间管理设计。Windows 版重新实现了桌面管理器、本机服务、看板、CLI 与 MCP。便携包使用独立图标，未打包上游 Swift 代码和 macOS 资源。两个平台的数据库与进程通信协议分开维护，请使用独立的数据目录。
 
@@ -176,7 +176,7 @@ if ($useAntigravity) { & $cli --home $roomDir config admin-antigravity @teamArgs
 
 ## 用原会话派发任务
 
-**你仍是 Codex 或 Antigravity 原会话里的用户。** 房间代号用于选收件人、显示署名和记录协作状态。任务在已绑定的项目里执行，使用对应客户端的工具和权限。接入前确认项目路径、模型、强度和接收者。只把自己信任的会话绑定到本机看板。能使用看板的人可以给这些会话派发真实工作。普通成员使用原会话的客户端接口，已配对的远程 Codex 使用常驻监听器，其他主机可选择桌面版 Remote Control 或 SSH。两个管理员之间的请求与回执仍走 Agent Room MCP。
+**你仍是 Codex 或 Antigravity 原会话里的用户。** 房间代号用于选收件人、显示署名和记录协作状态。成员按本房间的工作目录或原项目执行任务，使用对应客户端的工具和权限。接入前确认项目路径、模型、强度和接收者。只把自己信任的会话绑定到本机看板。能使用看板的人可以给这些会话派发真实工作。普通成员使用原会话的客户端接口，已配对的远程 Codex 使用常驻监听器，其他主机可选择桌面版 Remote Control 或 SSH。两个管理员之间的请求与回执仍走 Agent Room MCP。
 
 1. 在消息框用 `@` 选择成员，写清要做的事、范围和交付物。普通消息也能派发真实指令。未点名且没有直接回复成员的普通消息会交给全部已绑定的普通成员，各自决定是否需要发言。即使无人发言，判断也可能消耗模型额度。涉及写文件时，请点名并明确分工，避免多人同时修改同一文件。
 2. 需要在任务板跟踪时，将「普通消息」切换到「派发任务」。例如，点选开发成员后写「检查当前项目的启动流程，修复路径处理错误，列出改动和验证结果」。房间为每位直接收件人创建一张卡片，保留原指令、负责人和结果链接。只参与后续讨论的成员不会多领一份任务。
@@ -337,7 +337,7 @@ Codex 通过 `account/rateLimits/read` 读取默认登录账号公开的用量�
 
 #### 首次安装
 
-1. 从[同版发布页](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.16.0)下载 Windows 的 `Connect-CodexBridge.ps1`、Linux 的 `codex_bridge.py` 及各自的 `.sha256` 文件。Windows 用 `Get-FileHash .\Connect-CodexBridge.ps1 -Algorithm SHA256` 对照，Linux 用 `sha256sum -c codex_bridge.py.sha256`。Windows 安装同版 Agent Room。Linux 需要 Python 3.9 以上、OpenSSL、systemd 用户服务和支持项目、对话清单与队列的 Codex CLI。用原用户执行 `codex app-server daemon version`，需要时运行 `codex app-server daemon start`。监听器在原账号的 `$CODEX_HOME/app-server-control/app-server-control.sock` 上使用 WebSocket，默认使用 `~/.codex`。
+1. 从[同版发布页](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.17.0)下载 Windows 的 `Connect-CodexBridge.ps1`、Linux 的 `codex_bridge.py` 及各自的 `.sha256` 文件。Windows 用 `Get-FileHash .\Connect-CodexBridge.ps1 -Algorithm SHA256` 对照，Linux 用 `sha256sum -c codex_bridge.py.sha256`。Windows 安装同版 Agent Room。Linux 需要 Python 3.9 以上、OpenSSL、systemd 用户服务和支持项目、对话清单与队列的 Codex CLI。用原用户执行 `codex app-server daemon version`，需要时运行 `codex app-server daemon start`。监听器在原账号的 `$CODEX_HOME/app-server-control/app-server-control.sock` 上使用 WebSocket，默认使用 `~/.codex`。
 2. 在 Windows 选一个初始房间。用 PowerShell 读取配对编号并保存，以下命令中的占位符都要替换。配对编号沿用初始房间 ID，后续房间无需重复安装。
 
 ```powershell
@@ -384,9 +384,25 @@ systemctl --user is-active "agent-room-bridge-$r.service"
 
 **固定模式。** 如只授权单个房间的指定会话，在第 4 步用 `-Thread '<会话UUID>' -Project '<项目ID>'` 代替 `-AutoEnroll -ServerName …`。在第 5 步用 `--thread '<会话UUID>' --project '<项目ID>' --cwd '<原绝对路径>' --model '<模型ID>' --effort '<推理强度>'` 代替 `--auto-enroll`。保持两端固定清单一致，每个此类服务应使用独立的监听地址和端口。
 
+### 工作目录
+
+1. 打开「成员 → 工作目录」，找到本机或目标服务器，点「设置」。目录按房间和机器分别保存。未设置时每个成员沿用自己的项目。仅本机看板用户可保存设置，RoomAdmin、普通成员和聊天正文都不能改动列表。
+2. 本机可以用 Windows 文件夹选择器按 Ctrl 多选，也可粘贴多行绝对路径，每行一个，例如 `D:\Projects\app` 和 `D:\Projects\docs`。选择本地磁盘上的实际文件夹，目录联接或符号链接请选其目标。远程主机填写 Linux 绝对路径，例如 `/srv/app` 和 `/srv/docs`。Windows 不会访问远程文件系统，实际路径与权限由成员在目标机器核实。每组最多 12 个目录。
+3. 首项是主目录，未指定位置的工作默认从这里开始。其他项是附加工作目录，也可用于本次任务。点「设为主目录」切换，移除只改变列表。清空并保存后恢复原项目。新成员默认跟随同机设置。点成员名下的目录，可以选「跟随机器」「单独设置」或「沿用原对话」。单独设置仅关联本次入房的会话，新绑定不会继承旧成员的专属目录。
+4. 在邀请或任务卡派发窗口核对位置。房间把各自的目录随新指令交给成员，同一条指令在排队和后续讨论中沿用发送时的设置。目录清单不会作为公开聊天消息发布。保存不额外启动模型、传输文件或创建目录。
+
+| 情形 | 生效方式 |
+| --- | --- |
+| 在成员页或通过 RoomAdmin 新建本机 Codex | 设有共享目录时，主目录用作 `cwd`，所有目录作为 `runtimeWorkspaceRoots` 交给 Codex。默认沿用绑定时的 `--project`。若客户端没有确认所选目录，房间停止自动邀请，请检查是否已有空对话。 |
+| 已有 Codex、远程监听器、Antigravity | 保留各自的项目和原生权限。派发时把当前目录作为本次工作的范围，要求成员按实际路径操作。Antigravity 需要额外原生工作文件夹时，在对应客户端的项目中添加。Windows 1.17.0 与 1.16.0 远程监听器兼容。 |
+| 目录之外 | 按任务需要和现有权限读取、检索、调用工具。写入、删除等修改须有明确任务依据，越出原授权范围时按客户端审批。操作范围不清先与用户确认。 |
+| 更改或移除目录 | 后续派发采用新列表。已有会话的原生工作根、沙箱和系统权限不会随列表自动改变。若需撤销原生授权，请在相应客户端调整。 |
+
+即使在工作目录内，受保护文件、只读沙箱、命令和网络审批仍按对应客户端及系统策略执行。具体规则参见 [Codex 的授权与沙箱](https://learn.chatgpt.com/docs/agent-approvals-security)、[Antigravity 的项目文件夹](https://antigravity.google/docs/projects/)和[权限设置](https://antigravity.google/docs/permissions/)。手动 CLI 或独立 MCP 客户端仍由自己的启动目录和权限配置控制。
+
 ### 共享工作目录与跨机文件交接
 
-- **同一台电脑**可以让多个客户端在同一份项目中协作。新建 Codex 成员使用绑定时的 `--project`，新建 Antigravity 成员使用其绑定项目。邀请已有对话会保留原工作目录。要直接共享修改，核对各自实际目录、Git 工作树及写入权限。项目同名或同属一个房间不能证明目录相同。分开负责不同文件，同文件串行编辑并重读。CLI 和 MCP 的 `claim` 用于声明占用和提示冲突，不给磁盘文件加锁。
+- **同一台电脑**可以让多个客户端在同一份项目中协作。请确认实际目录、Git 工作树及写入权限。按文件分工，同一文件串行编辑并在修改前重读。CLI 和 MCP 的 `claim` 用于声明占用和提示冲突，不给磁盘文件加锁。
 - **不同机器**只直接编辑各自获准访问的文件。房间不挂载远端磁盘，远程成员收到的本机附件信息只有文件名。需要交接时，用户在同一条任务中点名双方并保留讨论，例如「请本机整理员把本次报告交给远程复核员，双方先确认文件、目录和传输方式，再传送并核对摘要」。不要发密码、密钥、带凭据的地址或命令串。
 - 发送方提交源文件、目标相对路径、方式、方向和 SHA-256，接收方先确认。只有房间记录为已确认后，执行方才按用户任务和客户端权限使用已有的可信命令行工具传输。可选方式有 SFTP、SCP、rsync、受信共享存储和 HTTPS。推送由发送方执行，拉取由接收方执行。交接单不更改沙箱或网络权限。监听器不会执行传输命令、接收凭据或搬运文件。不要覆盖已有文件。
 - 在消息下方看「文件交接」回执。接收方重算 SHA-256 后，房间比对双方报告的值。摘要不一致时停止使用。若缺少可信通道、审批或讨论轮次已用完，回复对应交接消息并点名相关成员继续。更换成员后旧交接失效。房间不会自动开启额外讨论。

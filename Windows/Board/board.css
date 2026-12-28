@@ -387,6 +387,69 @@ button.card-feedback:hover { text-decoration: underline }
 #alias-error:not(:empty) { color: #a83940; font-size: 13px; margin: 8px 0 }
 #alias-clear { margin-right: auto; font-size: 13px; padding-inline: 0 }
 #alias-form .toolbar { margin-top: 18px; flex-wrap: wrap; gap: 8px }
+
+/* A machine's room defaults and an existing conversation's own project
+   are shown separately, including when just one of them is configured. */
+.workspace-scope, .workspace-label small { color: var(--muted); font-size: 12px; font-weight: 400 }
+.workspace-machine, .workspace-who, .workspace-preview { display: flex; align-items: center; gap: 11px; min-width: 0 }
+.workspace-machine { border-top: 1px solid var(--line); padding: 13px 0 }
+.workspace-device, #workspace-symbol {
+  flex: none; width: 34px; height: 34px; display: grid; place-items: center;
+  background: var(--tint); color: var(--brand); border-radius: 10px;
+}
+.workspace-info { flex: 1; min-width: 0; overflow-wrap: anywhere }
+.workspace-machine .link { flex: none }
+.workspace-label { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 10px; font-size: 13px }
+.workspace-path { display: block; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; unicode-bidi: isolate; font-size: 13px }
+.workspace-machine .workspace-path { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.workspace-note, #workspace-audience, .workspace-preview small { color: var(--muted); font-size: 12px }
+.workspace-member { max-width: 100%; justify-content: flex-start; justify-self: start; gap: 5px; font-size: 12px; padding: 2px 4px; min-width: 0 }
+.workspace-member svg { flex: none; width: 15px; height: 15px }
+#agents .workspace-member span { text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.workspace-preview { padding: 10px 12px; margin: 10px 0; align-items: flex-start; background: #f6f7fc; border-radius: 9px; font-size: 13px }
+.workspace-preview > svg { color: var(--brand); flex: none; margin-top: 1px }
+.workspace-preview summary { cursor: pointer; overflow-wrap: anywhere }
+.workspace-preview details .workspace-path { padding-left: 14px; color: var(--muted) }
+.workspace-preview small { display: block; margin-top: 3px }
+#workspace-dialog { width: min(620px,94vw); max-height: 92dvh; padding: clamp(15px,3vw,24px); overflow-y: auto }
+#workspace-close { color: var(--muted); padding: 5px }
+.workspace-who { margin: 16px 0; padding: 12px; border-radius: 12px; background: #f6f7fc; overflow-wrap: anywhere }
+#workspace-symbol { background: white; border: 1px solid var(--line) }
+#workspace-modes { display: flex; gap: 4px; padding: 4px; border-radius: 11px; background: #f1f2f8; margin-bottom: 14px }
+#workspace-modes button { background: transparent; border: 0; flex: 1; padding: 6px 2px; color: var(--muted); font-size: 13px }
+#workspace-modes [aria-pressed=true] { color: var(--brand); background: white; box-shadow: 0 1px 4px #28277512 }
+#workspace-list { overflow-y: auto; max-height: clamp(130px,27vh,278px); border-block: 1px solid var(--line) }
+.workspace-original { color: var(--muted); padding: 12px 0; font-size: 13px }
+.workspace-original .workspace-path { padding-top: 3px; color: var(--ink) }
+.workspace-path-row { display: flex; align-items: center; gap: 8px; padding: 10px 0 }
+.workspace-path-row + .workspace-path-row { border-top: 1px solid var(--line) }
+.workspace-path-row small { flex: none; width: 62px; padding: 3px 2px; text-align: center; font-size: 12px;
+  color: var(--muted); background: #f3f4f9; border-radius: 7px }
+.workspace-path-row small.main-root { color: #137259; background: #e6f5ef; font-weight: 600 }
+.workspace-path-row .workspace-path { flex: 1; min-width: 70px }
+.workspace-path-row .link { font-size: 12px; flex: none }
+.workspace-remove { color: var(--muted) }
+.workspace-remove:hover { color: #a83940; background: #fff1f1 }
+#workspace-add { padding-top: 13px }
+#workspace-add label { margin: 0 }
+#workspace-pick svg { width: 16px; height: 16px }
+.workspace-entry { display: flex; gap: 8px; align-items: center; margin: 6px 0 }
+#workspace-input { flex: 1; min-width: 0; margin: 0; padding: 8px 10px; font-size: 13px }
+#workspace-feedback:not(:empty), #workspace-error:not(:empty) { margin: 9px 0; font-size: 13px; color: #27654f; overflow-wrap: anywhere }
+#workspace-error:not(:empty) { color: #a83940 }
+.workspace-policy { padding: 12px; border-radius: 10px; background: #f6f7fc; color: #555e77; font-size: 12.5px; margin-block: 15px }
+.workspace-policy strong { color: var(--ink) }
+.workspace-policy p + p { margin-top: 5px }
+#workspace-effect { padding-top: 7px; border-top: 1px solid var(--line) }
+#workspace-form .toolbar { flex-wrap: wrap; gap: 8px }
+#workspace-reset { margin-right: auto; padding-inline: 0 }
+@media(max-width: 520px) {
+  .workspace-path-row { display: grid; grid-template-columns: minmax(0,1fr) auto auto; gap: 5px }
+  .workspace-path-row .workspace-path { grid-row: 2; grid-column: 1/-1 }
+  .workspace-path-row .workspace-remove { grid-column: 3 }
+  #workspace-form .toolbar button { padding-inline: 9px }
+  #workspace-form #workspace-reset { padding-inline: 0 }
+}
 .admin-info > strong { font-size: 12px; color: var(--muted); font-weight: 500 }
 .admin-row .badge, #invite-summary small { margin-left: auto }
 .admin-help, #invite-tip, .job p, #invite-loading {

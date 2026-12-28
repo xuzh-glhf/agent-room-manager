@@ -314,6 +314,7 @@ function setupInvitations() {
     if (ag && !catalog.manual && state.snapshot.admin.delegate && !state.snapshot.admin.ag_online)
       tip += '当前待连接，请在 15 分钟内连接。';
     $('invite-tip').textContent = tip;
+    roomWorkspaces.invitation(catalog.manual, ag, existing, chosen);
     submit.disabled = !!issue || pending || (loadingProjects && existing && !ag);
     submit.textContent = catalog.manual ? '生成邀请提示' : pending ? '提交中…' : chosen?.bridge ? '通过监听器邀请' :
       chosen?.control ? '通过 Codex 邀请' : '提交邀请';
