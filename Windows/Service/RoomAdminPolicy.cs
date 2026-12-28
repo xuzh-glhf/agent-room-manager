@@ -8,10 +8,10 @@ namespace AgentRoom
     {
         // These rights apply only to actions in one room. They neither change
         // client sandbox settings nor give an admin an unrestricted shell.
-        const int InviteMembers = 4, OtherProjects = 8, RemoveMembers = 16, DispatchTasks = 32, RemoteProjects = 64;
-        const int DefaultPolicy = ManageTasks | RecordDecisions | InviteMembers | OtherProjects | RemoveMembers | DispatchTasks | RemoteProjects;
+        const int InviteMembers = 4, OtherProjects = 8, RemoveMembers = 16, DispatchTasks = 32, RemoteProjects = 64, ManageSettings = 128;
+        const int DefaultPolicy = ManageTasks | RecordDecisions | InviteMembers | OtherProjects | RemoveMembers | DispatchTasks | RemoteProjects | ManageSettings;
         static readonly Dictionary<string, int> PolicyKeys = new Dictionary<string, int> {
-            { "tasks", ManageTasks }, { "decisions", RecordDecisions }, { "invite", InviteMembers },
+            { "settings", ManageSettings }, { "tasks", ManageTasks }, { "decisions", RecordDecisions }, { "invite", InviteMembers },
             { "projects", OtherProjects }, { "remote", RemoteProjects }, { "remove", RemoveMembers }, { "dispatch", DispatchTasks }
         };
         int policy, policyVersion;
@@ -20,6 +20,13 @@ namespace AgentRoom
         {
             db.Query("CREATE TABLE IF NOT EXISTS room_admin_policy(id INTEGER PRIMARY KEY,grants INTEGER NOT NULL,version INTEGER NOT NULL)");
             db.Query("INSERT OR IGNORE INTO room_admin_policy(id,grants,version) VALUES(1,?,1)", DefaultPolicy);
+            if (db.One("SELECT name FROM sqlite_master WHERE type='table' AND name='room_settings'") == null)
+            {
+                // Only migrate unmodified full grants. Preserve custom restrictions.
+                db.Query("UPDATE room_admin_policy SET grants=grants | ? WHERE version=1 AND grants=?", ManageSettings, DefaultPolicy & ~ManageSettings);
+                db.Query("CREATE TABLE room_settings(id INTEGER PRIMARY KEY,discussion INTEGER NOT NULL,onboarding INTEGER NOT NULL,version INTEGER NOT NULL)");
+            }
+            db.Query("INSERT OR IGNORE INTO room_settings(id,discussion,onboarding,version) VALUES(1,1,1,1)");
             var row = db.One("SELECT grants,version FROM room_admin_policy WHERE id=1");
             policy = row.Number("grants");
             policyVersion = row.Number("version");
@@ -77,6 +84,7 @@ namespace AgentRoom
             {
                 case "dispatch": return DispatchTasks;
                 case "remove": return RemoveMembers;
+                case "alias": return InviteMembers;
                 case "invite": return InviteMembers | (change.Text("workspace") == "" ? 0 : OtherProjects) |
                     (CodexWorkspace.IsRemote(change.Text("workspace")) ? RemoteProjects : 0) |
                     (change.Flag("replace") ? RemoveMembers : 0);
@@ -88,7 +96,7 @@ namespace AgentRoom
         {
             if (Allows(RequiredRights(change))) return;
             string action = change.Text("op") == "dispatch" ? "派发任务" : change.Text("op") == "remove" ? "移除成员" :
-                !Allows(InviteMembers) ? "邀请成员" : change.Text("workspace") != "" && !Allows(OtherProjects) ?
+                change.Text("op") == "alias" ? "修改成员别名" : !Allows(InviteMembers) ? "邀请成员" : change.Text("workspace") != "" && !Allows(OtherProjects) ?
                 "跨项目邀请" : CodexWorkspace.IsRemote(change.Text("workspace")) && !Allows(RemoteProjects) ?
                 "远程邀请" : "替换已有绑定";
             throw new InvalidOperationException("本房间未允许 RoomAdmin " + action + "。可在「成员 → 管理权限」调整。");
@@ -99,7 +107,7 @@ namespace AgentRoom
         void CheckDispatch(Map change)
         {
             int id = change.Number("task_id");
-            var task = db.One(TaskColumns + "WHERE t.id=?", id);
+            var task = db.One(TaskColumns + "WHERE t.id=? AND v.personal_key=''", id);
             if (task == null || task.Number("version") != change.Number("version") ||
                 task.Text("state") == "done" || task.Number("dispatch_active") != 0)
                 throw new InvalidOperationException("任务已变化、正在处理或已完成，请核对卡片。");

@@ -35,18 +35,19 @@ namespace AgentRoom
             db.Query("CREATE INDEX IF NOT EXISTS decision_by_record ON room_decision_delivery(decision_id,seen_at)");
         }
 
-        const string DecisionColumns = @"SELECT d.*,m.version,m.status,m.scope,m.source,m.topic,m.task_id,
+        const string DecisionColumns = @"SELECT d.*,m.version,m.status,m.scope,m.source,m.topic,m.task_id,m.group_name,
+                CASE WHEN m.personal_key='' THEN 'shared' ELSE 'personal' END AS visibility,
             m.review_source,m.changed_at,(SELECT max(e.edited_at) FROM room_decision_edits e
                 WHERE e.decision_id=d.id) AS edited_at
             FROM decisions d JOIN room_decision_meta m ON m.decision_id=d.id ";
 
-        List<Map> Decisions()
+        List<Map> Decisions(string access = "")
         {
-            var records = db.Query(DecisionColumns + "ORDER BY (m.status='archived'),m.changed_at DESC,d.id DESC LIMIT 200");
+            var records = db.Query(DecisionColumns + @"WHERE (?1='*' OR m.personal_key='' OR m.personal_key=?1)
+                ORDER BY (m.status='archived'),m.changed_at DESC,d.id DESC LIMIT 500", access);
             if (records.Count == 0) return records;
             var votes = db.Query(@"SELECT decision_id,reader,position,source FROM room_decision_votes
-                WHERE decision_id IN (SELECT decision_id FROM room_decision_meta
-                ORDER BY (status='archived'),changed_at DESC,decision_id DESC LIMIT 200) ORDER BY source")
+                WHERE decision_id IN (" + string.Join(",", records.Select(d => d.Number("id"))) + ") ORDER BY source")
                 .ToLookup(v => v.Number("decision_id"));
             var sent = db.Query(@"SELECT decision_id,version,reader,topic,task_id,seen_at,reason FROM room_decision_delivery
                 ORDER BY seen_at DESC,job_id DESC LIMIT 400").ToLookup(v => v.Number("decision_id"));
@@ -70,17 +71,62 @@ namespace AgentRoom
         }
 
         Map AddDecision(string agent, string title, string body, long now, int source = 0, int topic = 0,
-            int task = 0, string scope = "related")
+            int task = 0, string scope = "related", string personal = "", string groupName = "")
         {
             bool approved = agent == "web" || agent == CodexLink.Admin;
+            if (groupName == "" && task > 0)
+            {
+                var related = db.One("SELECT group_name FROM room_task_meta WHERE task_id=? AND personal_key=''", task);
+                if (related != null) groupName = related.Text("group_name");
+            }
             db.Query("INSERT INTO decisions(agent,title,body,created_at) VALUES(?,?,?,?)", agent, title, body, now);
             int id = (int)db.LastId;
-            db.Query(@"INSERT INTO room_decision_meta(decision_id,status,scope,source,topic,task_id,changed_at)
-                VALUES(?,?,?,nullif(?,0),nullif(?,0),nullif(?,0),?)", id, approved ? "confirmed" : "proposed",
-                approved ? scope : "related", source, topic, task, now);
-            if (!approved)
+            db.Query(@"INSERT INTO room_decision_meta(decision_id,status,scope,source,topic,task_id,changed_at,personal_key,group_name)
+                VALUES(?,?,?,nullif(?,0),nullif(?,0),nullif(?,0),?,?,?)", id, personal != "" ? "personal" : approved ? "confirmed" : "proposed",
+                approved && personal == "" ? scope : "related", source, topic, task, now, personal, groupName);
+            if (!approved && personal == "")
                 db.Query("INSERT INTO room_decision_votes(decision_id,reader,position,source) VALUES(?,?,'support',?)",
                     id, agent, source);
+            return db.One(DecisionColumns + "WHERE d.id=?", id);
+        }
+
+        // Agents can revise their notes and their own unadopted proposals.
+        // A change of wording clears votes on the previous wording.
+        Map ReviseDecision(Map request, string reader, int source = 0)
+        {
+            int id = request.Number("id");
+            var card = db.One(DecisionColumns + @"WHERE d.id=? AND d.agent=? AND m.status IN ('personal','proposed')
+                AND (m.personal_key='' OR m.personal_key=?)", id, reader, BoardKey(reader));
+            if (card == null || card.Number("version") != request.Number("version"))
+                throw new InvalidOperationException("只能修改自己最新版本的个人记录或尚未采纳的提案。");
+            bool archive = request.Flag("archive");
+            if (archive)
+            {
+                db.Query("UPDATE room_decision_meta SET status='archived',version=version+1,changed_at=? WHERE decision_id=?", Shared.Now, id);
+                return db.One(DecisionColumns + "WHERE d.id=?", id);
+            }
+            string title = request.ContainsKey("title") ? Required(request, "title", 160) : card.Text("title");
+            string body = Required(request, "body", 8000);
+            if (title == card.Text("title") && body == card.Text("body")) return card;
+            db.Query("INSERT INTO room_decision_edits(decision_id,title,body,source,edited_at) VALUES(?,?,?,?,?)",
+                id, card["title"], card["body"], source, Shared.Now);
+            db.Query("UPDATE decisions SET title=?,body=? WHERE id=?", title, body, id);
+            db.Query("DELETE FROM room_decision_votes WHERE decision_id=?", id);
+            if (card.Text("visibility") == "shared")
+                db.Query("INSERT INTO room_decision_votes(decision_id,reader,position,source) VALUES(?,?,'support',?)", id, reader, source);
+            db.Query("UPDATE room_decision_meta SET version=version+1,changed_at=? WHERE decision_id=?", Shared.Now, id);
+            return db.One(DecisionColumns + "WHERE d.id=?", id);
+        }
+
+        Map MemberVote(Map request, string reader)
+        {
+            int id = request.Number("id");
+            string position = request.Text("position");
+            var target = db.One(DecisionColumns + "WHERE d.id=? AND m.personal_key='' AND m.status IN ('proposed','consensus')", id);
+            if (target == null || target.Number("version") != request.Number("version") ||
+                (position != "support" && position != "oppose"))
+                throw new InvalidOperationException("请核对共享提案的最新版本和立场。");
+            ConsiderDecision(id, reader, position, 0);
             return db.One(DecisionColumns + "WHERE d.id=?", id);
         }
 
@@ -94,7 +140,7 @@ namespace AgentRoom
             if (status == "archived")
                 db.Query(@"UPDATE room_decision_meta SET status='archived',version=version+1,changed_at=?
                     WHERE decision_id=?", Shared.Now, id);
-            else if (status == "confirmed")
+            else if (status == "confirmed" && item.Text("visibility") == "shared")
                 ConfirmDecision(item, Required(request, "title", 160), Required(request, "body", 8000),
                     DecisionScope(request), 0);
             else throw new ArgumentException("只能确认或归档决策。");
@@ -144,32 +190,15 @@ namespace AgentRoom
             // continues the discussion as a new message. No unrelated drafts.
             return db.Query(@"SELECT d.id,d.title,substr(d.body,1,600) AS body,m.status,m.source,m.version
                 FROM room_decision_meta m JOIN decisions d ON d.id=m.decision_id
-                WHERE m.status IN ('proposed','consensus') AND (m.topic=?1 OR m.source=?2 OR
+                WHERE m.personal_key='' AND m.status IN ('proposed','consensus') AND (m.topic=?1 OR m.source=?2 OR
+                    (?3>0 AND m.task_id=?3) OR m.topic IN (SELECT question FROM room_exchanges WHERE job_id=?4) OR
+                    m.topic=(SELECT reply_to FROM messages WHERE id=?1 AND id IN (SELECT question FROM room_exchanges)) OR
+                    m.source IN (SELECT source FROM room_peer_sources WHERE message_id=?1) OR
                     m.topic=?2 OR (?2>0 AND EXISTS(SELECT 1 FROM room_decision_votes v WHERE v.decision_id=d.id AND v.source=?2)))
-                ORDER BY m.changed_at DESC,d.id DESC LIMIT 6", session.Topic, session.Parent);
+                ORDER BY m.changed_at DESC,d.id DESC LIMIT 6", session.Topic, session.Parent, session.ContextTask, session.Id);
         }
 
-        // If a discussion participant uses a plain, explicitly labelled
-        // conclusion, retain it for review only. Never infer a vote from
-        // free text, a quotation, a question, a code block or a user prompt.
-        static Map LabelledConclusion(string text)
-        {
-            bool fenced = false;
-            foreach (var raw in text.Split('\n'))
-            {
-                string line = raw.Trim();
-                if (line.StartsWith("~~~") || line.StartsWith("\x60\x60\x60")) { fenced = !fenced; continue; }
-                if (fenced || raw.StartsWith("    ") || raw.StartsWith("\t") || line.Length > 620) continue;
-                var match = Regex.Match(line, @"^(?:[-*]\s+)?(?:\*\*)?(本轮共识|讨论共识|达成共识|最终决策|决策)(?:\*\*)?\s*[：:]\s*(?:\*\*)?(.{4,600})$");
-                if (!match.Success) continue;
-                string body = match.Groups[2].Value.Trim().Trim('*').Trim();
-                if (Regex.IsMatch(body, @"^([无未暂待否]|尚未|仅供|例如|假设|建议|如果)|[?？]|尚未达成|没有达成|并未达成|没有共识|\[\[room:")) continue;
-                return new Map { { "title", Short(body.Split('。', '，', '；')[0], 60) }, { "body", body } };
-            }
-            return null;
-        }
-
-        void RecordConclusions(Discussion session, Map report, int source, string text)
+        void RecordConclusions(Discussion session, Map report, int source)
         {
             string actor = session.Speaker.Text("reader");
             var candidates = session.Candidates ?? new List<Map>();
@@ -177,33 +206,37 @@ namespace AgentRoom
             foreach (var vote in report.Rows("votes").Take(6))
             {
                 int id = vote.Number("id");
-                if (!candidates.Any(c => c.Number("id") == id) || !voted.Add(id)) continue;
+                var shown = candidates.FirstOrDefault(c => c.Number("id") == id);
+                if (shown == null || !voted.Add(id)) continue;
+                var current = db.One("SELECT title,body FROM decisions WHERE id=?", id);
+                if (current == null || current.Text("title") != shown.Text("title") || current.Text("body") != shown.Text("body"))
+                {
+                    MemoryReceipt(session, source, id, "vote", "rejected", "提案已改写，请先核对最新内容。");
+                    continue;
+                }
                 ConsiderDecision(id, actor, vote.Text("position"), source);
             }
-            bool labelled = !session.Direct && !report.ContainsKey("decisions") && !report.ContainsKey("votes");
-            if (labelled)
-            {
-                var note = LabelledConclusion(text);
-                if (note != null) report["decisions"] = new[] { note };
-            }
             if (!report.ContainsKey("decisions")) return;
-            var known = db.Query(DecisionColumns + "WHERE m.topic=? OR m.source=? ORDER BY d.id DESC LIMIT 64",
-                session.Topic, session.Parent);
+            var known = db.Query(DecisionColumns + @"WHERE (m.personal_key='' OR m.personal_key=?) AND
+                (m.topic=? OR m.source=?) ORDER BY d.id DESC LIMIT 64", BoardKey(actor), session.Topic, session.Parent);
             foreach (var proposal in report.Rows("decisions").Take(3))
             {
                 string title = BoardText(proposal, "title", 120), body = BoardText(proposal, "body", 600);
                 if (title == "" || title == "适用范围" && body == "结论和依据" ||
-                    body == "" || body.EndsWith("？") || body.EndsWith("?")) continue;
+                    body == "") continue;
                 string key = DecisionKey(body);
                 if (key == "") continue;
-                var duplicate = known.Concat(candidates).FirstOrDefault(d => DecisionKey(d.Text("body")) == key);
-                if (duplicate != null)
+                string visibility = proposal.Text("visibility", "shared");
+                if (known.Concat(candidates).Any(d => d.Text("visibility", "shared") == visibility && DecisionKey(d.Text("body")) == key)) continue;
+                try
                 {
-                    int id = duplicate.Number("id");
-                    if (!labelled && voted.Add(id)) ConsiderDecision(id, actor, "support", source);
-                    continue;
+                    var card = AddDecision(actor, title, body, Shared.Now, source, session.Topic, SharedTask(proposal, session),
+                        "related", PersonalKey(proposal, actor), BoardGroup(proposal));
+                    known.Add(card);
+                    MemoryReceipt(session, source, card.Number("id"), "decision", "applied",
+                        visibility == "personal" ? "已记入个人决策" : "已提出共享决策");
                 }
-                known.Add(AddDecision(actor, title, body, Shared.Now, source, session.Topic, session.TaskId));
+                catch (ArgumentException error) { MemoryReceipt(session, source, 0, "decision", "rejected", error.Message); }
             }
         }
     }

@@ -78,6 +78,7 @@
         <button class="primary" id="latest" hidden>查看新消息 ↓</button>
         <form id="compose">
           <div id="post-error" role="alert" hidden></div>
+          <div id="admin-review" aria-live="polite" hidden></div>
           <div id="live-activity" role="status" aria-live="polite" hidden></div>
           <div id="reply-draft" aria-label="回复目标" hidden></div>
           <div id="pending-files" aria-label="待发送附件" hidden></div>
@@ -88,25 +89,22 @@
           </div>
           <textarea id="body" rows="2" maxlength="8000" required aria-label="消息内容" aria-controls="mention-list"
                     aria-describedby="chat-shortcuts" aria-autocomplete="list" aria-haspopup="listbox" placeholder="输入消息，支持 Markdown，键入 @ 选择执行者"></textarea>
-          <div id="quota-mode" hidden><span>直接查询客户端额度，不发给模型。</span><button type="button" id="quota-normal" class="link">改为派给智能体</button></div>
           <div id="admin-options" hidden>
-            <span>本次交给 RoomAdmin 处理，会使用模型额度。</span>
+            <span>发送后由 RoomAdmin 理解并处理，会使用模型额度。</span>
             <div class="admin-permissions">
+              <label><input type="checkbox" id="admin-readonly">只提问</label>
+              <label><input type="checkbox" id="manage-settings" checked>房间设置</label>
+              <label title="允许本条消息按房间权限邀请、改别名或派发。移除和替换等操作仍需确认。"><input type="checkbox" id="manage-members" checked>管理成员与派发</label>
               <label><input type="checkbox" id="decide" checked>更新决策</label>
               <label><input type="checkbox" id="manage" checked>更新任务</label>
-            </div>
-            <div id="member-plan" hidden>
-              <label id="allow-members" hidden><input type="checkbox" id="manage-members" checked><span id="plan-action">按清单执行</span></label>
-              <span id="member-preview" role="status"></span>
             </div>
           </div>
           <div id="discussion-options" hidden>
             <div class="discussion-line">
-              <label for="discussion-level">讨论强度</label>
+              <label for="discussion-level">成员协作</label>
               <select id="discussion-level" aria-describedby="discussion-tip">
-                <option value="none">不讨论</option>
-                <option value="light" selected>少量讨论（1–2 轮）</option>
-                <option value="deep">大量讨论（3–10 轮）</option>
+                <option value="allow" selected>允许讨论</option>
+                <option value="none">不允许讨论</option>
               </select>
             </div>
             <small id="discussion-tip" role="status"></small>
@@ -141,15 +139,19 @@
     </section>
     <section id="tasks" class="page" hidden>
       <div class="heading"><h2>任务板</h2><div class="toolbar">
-        <button id="sync-tasks" disabled>立即同步</button><button class="primary" id="new-task">＋ 新建任务</button>
+        <button id="sync-tasks" disabled>立即同步</button><button id="tasks-full-sync">完整同步</button><button class="primary" id="new-task">＋ 新建任务</button>
       </div></div>
       <div id="task-sync-status"></div>
+      <div id="task-history-status" class="board-history-status" hidden></div>
+      <div id="task-groups" class="board-groups" role="group" aria-label="任务分组"></div>
       <div id="task-list"></div>
     </section>
     <section id="decisions" class="page" hidden>
-      <div class="heading"><h2>决策记录</h2><button class="primary" id="new-decision">＋ 记录决策</button></div>
+      <div class="heading"><h2>决策记录</h2><div class="toolbar"><button id="decisions-full-sync">完整同步</button><button class="primary" id="new-decision">＋ 记录决策</button></div></div>
+      <div id="decision-history-status" class="board-history-status" hidden></div>
       <p class="workflow-help">候选只供核对。至少两位成员支持且无人反对时，标为成员共识。派发时共识供参考，已确认的决策作为执行依据。</p>
       <div id="decision-filters" role="group" aria-label="筛选决策"></div>
+      <div id="decision-groups" class="board-groups" role="group" aria-label="决策分组"></div>
       <div id="decision-list"></div>
     </section>
     <section id="agents" class="page" hidden>
@@ -159,7 +161,7 @@
           <div id="members"></div>
         </div>
         <div class="panel">
-          <div class="heading"><h2>房间管理</h2><div class="admin-actions"><button class="link" id="admin-permissions" hidden>管理权限</button><button class="link" id="ask-admin" hidden>提及 @RoomAdmin</button></div></div>
+          <div class="heading"><h2>房间管理</h2><div class="admin-actions"><button class="link" id="preferences-open">房间设置</button><button class="link" id="admin-permissions" hidden>管理权限</button><button class="link" id="ask-admin" hidden>提及 @RoomAdmin</button></div></div>
           <div id="admin-team"></div>
         </div>
       </div>
@@ -245,6 +247,20 @@
       </div>
     </form>
   </dialog>
+  <dialog id="preferences-dialog" aria-labelledby="preferences-title">
+    <form id="preferences-form">
+      <h2 id="preferences-title">房间设置</h2>
+      <label class="check-row"><input type="checkbox" id="preferences-discussion"><span>
+        <strong>允许讨论</strong><small>成员可以在工作中联系同伴，或主动发起讨论。按需调用其他模型，会使用额度。你也可以在发送时单独关闭。</small>
+      </span></label>
+      <label class="check-row"><input type="checkbox" id="preferences-onboarding"><span>
+        <strong>入房时对齐状态</strong><small>新成员问候后，简短交流当前进展和职责。邀请时要求稍后分工会跳过这一步。</small>
+      </span></label>
+      <p class="dialog-help">关闭讨论后，用户的消息仍然正常投递。已在执行的回合会保留。</p>
+      <p id="preferences-error" role="alert"></p>
+      <div class="toolbar"><button id="preferences-cancel" type="button">取消</button><button class="primary" type="submit">保存设置</button></div>
+    </form>
+  </dialog>
   <dialog id="rights-dialog" aria-labelledby="rights-title">
     <form id="rights-form">
       <h2 id="rights-title">RoomAdmin 管理权限</h2>
@@ -253,6 +269,30 @@
       <p class="dialog-help">关闭权限会阻止尚未执行的操作。已发给客户端的请求无法撤回，已入房的对话继续保留。</p>
       <p id="rights-error" role="alert"></p>
       <div class="toolbar"><button id="rights-cancel" type="button">取消</button><button class="primary" type="submit">保存权限</button></div>
+    </form>
+  </dialog>
+  <dialog id="full-sync-dialog" aria-labelledby="full-title">
+    <div class="heading"><h2 id="full-title">任务与决策 · 完整同步</h2><button id="full-close">关闭</button></div>
+    <p id="full-inventory" class="dialog-help"></p>
+    <div id="full-jobs" aria-live="polite"></div>
+    <section id="full-review" hidden>
+      <h3 id="full-review-title">待复核的差异</h3>
+      <div id="full-changes"></div>
+    </section>
+    <form id="full-sync-form">
+      <h3>选择收件人</h3>
+      <p class="dialog-help">发送全部可见卡片，包括已完成任务和已归档决策。个人卡只发给本人。分批调用模型，不派发任务。</p>
+      <div id="full-choices"></div>
+      <label class="check-row"><input type="checkbox" id="full-audit" checked><span>同时核对差异<small>成员可根据本房间的已知进展提出修订或补卡建议，由你逐条采纳。</small></span></label>
+      <details id="full-evidence"><summary>补充历史原文（可选）</summary>
+        <label>消息编号<input id="full-refs" autocomplete="off" maxlength="54" placeholder="例如 12, 35，最多 3 条"></label>
+        <p class="dialog-help">只将选中的原文发给所选成员。不读取引用链和附件内容。</p>
+        <button id="full-check" type="button">核对原文与批次</button>
+        <div id="full-originals"></div>
+      </details>
+      <p id="full-warning" role="alert"></p>
+      <div class="toolbar"><button id="full-archive" type="button">仅在本机归档</button><button class="primary" id="full-submit" type="submit" disabled>开始完整同步</button></div>
+      <p class="dialog-help">同步前自动归档。仅归档不调用模型。归档保存在房间目录的 archives 下，删除房间前请另存。</p>
     </form>
   </dialog>
   <dialog id="task-sync-dialog" aria-labelledby="sync-title">
@@ -264,14 +304,27 @@
       <div class="toolbar"><button id="sync-cancel" type="button">取消</button><button id="sync-submit" class="primary" type="submit">发送摘要</button></div>
     </form>
   </dialog>
+  <datalist id="group-suggestions"></datalist>
+  <dialog id="group-editor" aria-labelledby="group-heading">
+    <form id="group-form">
+      <h2 id="group-heading">主题分组</h2>
+      <label>分组名称<input id="group-name" maxlength="40" list="group-suggestions" autocomplete="off" placeholder="选择已有主题或输入新名称"></label>
+      <p class="dialog-help">留空移回未分组。同主题的共享决策在派发任务时优先同步。个人记录保持原有范围。</p>
+      <p id="group-error" role="alert"></p>
+      <div class="toolbar"><button id="group-cancel" type="button">取消</button><button type="submit" class="primary">保存分组</button></div>
+    </form>
+  </dialog>
   <dialog id="editor" aria-labelledby="edit-title">
     <form id="edit-form">
       <h2 id="edit-title"></h2>
       <p id="task-origin" class="dialog-help" hidden></p>
       <label>标题<input id="title" required maxlength="160" autocomplete="off"></label>
+      <label id="decision-task-label" hidden>关联共享任务<select id="decision-task"></select></label>
+      <label id="edit-group-label">主题分组<input id="edit-group" list="group-suggestions" maxlength="40" autocomplete="off" placeholder="选填，可选择已有主题或创建新主题"></label>
       <label><span id="edit-label"></span><textarea id="description" rows="5"></textarea></label>
       <div id="task-fields" hidden>
         <label>执行者<select id="task-recipient"></select></label>
+        <label id="task-chat-label" hidden>成员协作<select id="task-chat"><option value="allow" selected>允许讨论</option><option value="none">不允许讨论</option></select></label>
         <div class="workspace-preview" id="task-workspace" hidden></div>
         <label id="instruction-label" hidden>本次补充要求 <span class="optional">可选</span><textarea id="dispatch-instruction" maxlength="1600" rows="3"></textarea></label>
         <section id="decision-context">
@@ -353,7 +406,7 @@
           <p>自动邀请时，RoomAdmin 会发起一次交接。成员查看未完任务、近期决策和公开消息摘要，老成员补充进度，新成员接收交接，大家各自确认下一步职责。不会传整段历史。手动复制邀请时不自动交接。</p>
           <p>可以主动讨论、追问或点名接话。@所有人 包括用户和普通智能体，@所有智能体 只提及普通智能体。管理员另用 @RoomAdmin。</p>
           <p>未点名的普通消息会送到所有已绑定的普通成员，由它们自行决定是否回复。点名、群体提及、回复成员或派发任务时，收件人需要答复。判断和回复都会消耗额度。</p>
-          <p>多人消息默认「少量讨论」（1–2 轮）。「大量讨论」交流 3–10 轮，成员自行决定是否继续。「不讨论」只直接回复。回复一位成员再点名另一位时，后者会收到用户指令和引用原文。</p>
+          <p>默认允许讨论。成员能在工作中直接向同伴提问、引用编号交接原文、主动发起讨论和接收答复。关闭讨论后仍可直接答复用户。</p>
           <p>用 @RoomAdmin 可以指定模型和强度新建成员，或按项目名和对话标题邀请已有成员。已配对服务器上的对话通过监听器自动登记。管理权限在成员页调整。派发时同步相关任务和决策，任务由用户验收。</p>
           <p>同机协作先确认工作目录并分好文件。跨机器交接时，请同时点名双方并保留讨论。发送方提出文件、路径和方式，接收方确认后再传输，完成后核对摘要。可回复交接消息继续。</p>
         </div>

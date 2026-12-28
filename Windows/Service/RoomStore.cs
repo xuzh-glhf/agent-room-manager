@@ -27,6 +27,7 @@ namespace AgentRoom
             db = new Database(room);
             try
             {
+                var backup = BeforeBoardUpgrade();
                 if (!db.Query("PRAGMA table_info(agents)").Any(c => c.Text("name") == "removed_at"))
                     db.Query("ALTER TABLE agents ADD COLUMN removed_at INTEGER");
                 foreach (string target in names.Targets)
@@ -43,6 +44,7 @@ namespace AgentRoom
                 InitializeFileExchanges();
                 InitializeWorkDirectories();
                 InitializeRouting();
+                InitializeHistory(backup);
                 bridge = new CodexBridge(room, () => { lock (sync) if (!closed) revision++; },
                     db.Query("SELECT workspace FROM room_channels WHERE client='codex'").Select(row => row.Text("workspace")).ToList());
             }
@@ -131,9 +133,6 @@ namespace AgentRoom
                 if (request.Flag("directory")) return InvitationDirectory();
                 return InvitationCatalog(request.Flag("external"), request.Flag("refresh"), null, true, request.Flag("ssh"));
             }
-            if (op == "admin.plan" && browser) return PreviewMemberPlan(request);
-            if (op == "post" && browser && !request.ContainsKey("member_plan"))
-                PrepareAdminRequest(request);
             if (op == "ag.take" && !browser && request.Flag("wait")) delegateReady.WaitOne(4200);
             lock (sync)
             {
@@ -170,21 +169,39 @@ namespace AgentRoom
                                 ORDER BY id DESC LIMIT 80) ORDER BY id", after) : Tail(80, 0);
                         if (after > 0) result["after"] = after;
                         result["activity"] = Activity();
-                        result["tasks"] = Tasks();
+                        result["tasks"] = Tasks(browser ? "*" : "");
                         if (browser)
                         {
                             result["task_sync"] = TaskDeliveryStatus();
+                            result["board_history"] = HistorySummary();
                             result["admin_policy"] = AdminPolicy();
+                            result["settings"] = Preferences();
+                            result["admin_reviews"] = PendingAdminReviews();
                             result["workspaces"] = WorkspaceSettings();
                             var aliasTargets = AliasTargets();
                             result["aliases"] = aliasTargets.Select(t => t.Public()).ToList();
                             result["alias_version"] = AliasVersion(aliasTargets);
                         }
-                        result["decisions"] = Decisions();
+                        result["decisions"] = Decisions(browser ? "*" : "");
                         result["agents"] = Agents();
                         result["claims"] = Claims();
                         AddRoutingStatus(result);
                         break;
+                    case "board.archive":
+                    case "board.preview":
+                    case "board.sync":
+                    case "board.review":
+                        if (!browser) throw new ArgumentException("请由用户从任务或决策看板操作。");
+                        if (op == "board.archive") return ArchiveNow();
+                        if (op == "board.review") return ReviewSuggestion(request);
+                        return op == "board.preview" ? FullPreview(request) : StartFullSync(request);
+                    case "room.settings":
+                        if (!browser) throw new ArgumentException("请在房间设置中操作。");
+                        result["settings"] = ChangePreferences(request, request.Number("version"));
+                        break;
+                    case "admin.confirm":
+                        if (!browser) throw new ArgumentException("请在房间中核对操作。");
+                        return ConfirmAdminReview(request);
                     case "member.alias":
                         if (!browser) throw new ArgumentException("成员别名只能由本机用户在看板中设置。");
                         return SaveAlias(request);
@@ -241,16 +258,22 @@ namespace AgentRoom
                     case "claim.list": result["claims"] = Claims(); break;
                     case "message":
                         if (request.Number("id") <= 0) throw new ArgumentException("需要消息编号。");
+                        if (!browser && request.ContainsKey("agent"))
+                            LimitMemberLookup(Identify(request, false), request.Number("id"));
                         result["messages"] = db.Query("SELECT * FROM messages WHERE id=?", request.Number("id"));
                         break;
                     case "task.context":
                         if (!browser) throw new ArgumentException("请从任务板预览派发内容。");
                         result["decisions"] = PreviewDecisions(request);
                         break;
-                    case "decision.list": result["decisions"] = Decisions(); break;
-                    case "task.list": result["tasks"] = Tasks(); break;
+                    case "task.list":
+                    case "decision.list":
+                        string access = request.ContainsKey("agent") ? BoardKey(Identify(request, false)) : "";
+                        if (op == "task.list") result["tasks"] = Tasks(access);
+                        else result["decisions"] = Decisions(access);
+                        break;
                     case "tail":
-                        result["messages"] = Tail(Limit(request, 20), request.Number("before"));
+                        result["messages"] = Tail(browser ? Limit(request, 20) : Math.Min(12, Limit(request, 6)), request.Number("before"));
                         break;
                     case "search":
                         string keyword = Required(request, "query", 200);
@@ -266,7 +289,7 @@ namespace AgentRoom
                             OR id IN (SELECT message_id FROM room_attachments WHERE instr(lower(filename),lower(?2))>0)
                             OR (instr(body,'@') > 0 AND EXISTS (SELECT 1 FROM matches WHERE
                                 instr(lower(body),'@' || lower(login)) > 0 OR instr(lower(body),'@' || lower(handle)) > 0))
-                            ORDER BY id DESC LIMIT ?3) ORDER BY id", term, keyword, Limit(request, 80), browser ? AliasSearch(term) : "");
+                            ORDER BY id DESC LIMIT ?3) ORDER BY id", term, keyword, browser ? Limit(request, 80) : Math.Min(12, Limit(request, 6)), browser ? AliasSearch(term) : "");
                         break;
                     default:
                         // All authenticated mutations and cursor updates are serialized together.
@@ -280,6 +303,11 @@ namespace AgentRoom
                                 BoardTask(op, request, result);
                                 revision++;
                             }
+                            else if (op == "card.group")
+                            {
+                                result["item"] = GroupCard(request, agent);
+                                revision++;
+                            }
                             else if (op == "decision.review")
                             {
                                 if (!browser) throw new ArgumentException("决策确认与归档仅限看板用户。");
@@ -287,6 +315,11 @@ namespace AgentRoom
                                 revision++;
                             }
                             else if (op == "read") Read(request, agent, result);
+                            else if (op == "ask" || op == "discuss" || op == "answers" || op == "peers")
+                            {
+                                if (browser) throw new ArgumentException("请使用成员本人的客户端。");
+                                MemberTool(op, agent, request, result);
+                            }
                             else if (op == "discussion.read" || op == "discussion.reply")
                             {
                                 if (browser) throw new ArgumentException("仅限受邀讨论成员。");
@@ -324,8 +357,10 @@ namespace AgentRoom
                 if (result.ContainsKey("messages"))
                 {
                     var messages = (List<Map>)result["messages"];
+                    if (!browser && (op == "tail" || op == "search")) LimitHistory(messages, true);
+                    AttachSources(messages);
                     WithAttachments(messages);
-                    AttachCardFeedback(messages);
+                    if (browser) AttachCardFeedback(messages);
                     if (browser)
                     {
                         ReplyPreviews(messages);
@@ -361,13 +396,12 @@ namespace AgentRoom
 
         bool DirectedTo(Map message, string agent)
         {
+            if (message.Text("roster") != "") return message.Text("roster").Split(',').Any(reader => Paths.Same(reader, agent));
             if (message.Text("agent") == "web")
             {
                 // Only the explicit roster counts for a task. Additional
                 // mentions in a task description, assignment or admin request
                 // are not recipients of the current instruction.
-                var roster = message.Text("roster");
-                if (roster != "") return roster.Split(',').Any(reader => Paths.Same(reader, agent));
                 if (MemberId.Mention.Matches(message.Text("body")).Cast<Match>()
                     .Any(m => Paths.Same(m.Groups[1].Value, CodexLink.Admin))) return false;
             }
@@ -381,7 +415,7 @@ namespace AgentRoom
             int cursor = db.One("SELECT cursor FROM agents WHERE name = ?", agent).Number("cursor");
             int since = req.Number("since", cursor);
             if (since < 0) throw new ArgumentException("since 不能小于 0。");
-            int limit = Limit(req, 100);
+            int limit = Math.Min(20, Limit(req, 8));
             List<Map> messages;
             if (req.Flag("mentions"))
             {
@@ -401,6 +435,7 @@ namespace AgentRoom
                 foreach (var message in messages) { message.Remove("reply_author"); message.Remove("roster"); }
             }
             else messages = db.Query("SELECT * FROM messages WHERE id > ? ORDER BY id LIMIT ?", since, limit);
+            LimitHistory(messages, false);
             if (messages.Count > 0)
             {
                 ManualTaskUpdates(agent, result, req.Flag("peek"));
@@ -432,7 +467,7 @@ namespace AgentRoom
             result["cursor"] = cursor;
         }
 
-        Map Update(string op, Map req, string agent, bool hasFiles = false, bool nativeReply = false)
+        Map Update(string op, Map req, string agent, bool hasFiles = false, bool nativeReply = false, bool peerQuestion = false)
         {
             long now = Shared.Now;
             int id = req.Number("id");
@@ -469,7 +504,7 @@ namespace AgentRoom
                         db.Query(@"UPDATE room_introductions SET message_id=?,alignment_id=0
                             WHERE reader=? AND message_id IS NULL", message.Number("id"), agent);
                     }
-                    if (parent > 0 && agent != "web" && kind != "status" &&
+                    if (!peerQuestion && parent > 0 && agent != "web" && kind != "status" &&
                         !Paths.Same(db.One("SELECT agent FROM messages WHERE id=?", parent).Text("agent"), agent))
                         MarkAnswered(parent, agent, message.Number("id"));
                     if (kind == "decision") AddDecision(agent, "来自消息 #" + message["id"], body, now,
@@ -477,7 +512,13 @@ namespace AgentRoom
                     return message;
                 case "decision.add":
                     return AddDecision(agent, Required(req, "title", 160), Required(req, "body", 8000), now,
-                        0, 0, 0, agent == "web" ? DecisionScope(req) : "related");
+                        0, 0, SharedTask(req), agent == "web" ? DecisionScope(req) : "related", PersonalKey(req, agent), BoardGroup(req));
+                case "decision.revise":
+                    return ReviseDecision(req, agent);
+                case "decision.vote":
+                    return MemberVote(req, agent);
+                case "task.contribute":
+                    return Contribute(req, agent);
                 case "task.progress":
                     return MemberProgress(req, agent);
                 case "task.add":
@@ -485,10 +526,15 @@ namespace AgentRoom
                     if (description.Length > 4000 || description.Contains('\0')) throw new ArgumentException("任务说明过长或含无效字符。");
                     db.Query("INSERT INTO tasks(title,description,creator,created_at,updated_at) VALUES(?,?,?,?,?)",
                         Required(req, "title", 160), description, agent, now, now);
-                    return db.One("SELECT * FROM tasks WHERE id = ?", db.LastId);
+                    int created = (int)db.LastId;
+                    SetTaskBoard(created, req, agent);
+                    return db.One(TaskColumns + "WHERE t.id=?", created);
                 case "task.claim":
                 case "task.update":
-                    Map task = db.One("SELECT * FROM tasks WHERE id = ?", id);
+                    RequireTaskAccess(id, agent);
+                    Map task = db.One(TaskColumns + "WHERE t.id=?", id);
+                    if (agent != "web" && agent != CodexLink.Admin && !req.ContainsKey("version"))
+                        throw new InvalidOperationException("请先读取任务卡并带上最新 version。");
                     if (task == null) throw new ArgumentException("任务不存在。");
                     if (req.ContainsKey("version") && req.Number("version") !=
                         db.One("SELECT version FROM room_task_meta WHERE task_id=?", id).Number("version"))
@@ -505,6 +551,8 @@ namespace AgentRoom
                     {
                         string state = req.Text("state");
                         if (!States.Contains(state)) throw new ArgumentException("任务状态可选 todo、doing、blocked、done。");
+                        if (agent != "web" && agent != CodexLink.Admin && owner.Length == 0)
+                            throw new InvalidOperationException("请先认领，或通过协作记录补充进度。");
                         if (owner.Length > 0 && owner != agent &&
                             agent != "web" && agent != CodexLink.Admin)
                             throw new InvalidOperationException("任务由 " + (owner == "web" ? "用户" : names.Display(owner)) + " 负责。");
@@ -519,7 +567,7 @@ namespace AgentRoom
                     }
                     ProgressEntry(id, 0, agent, op == "task.claim" ? "doing" : req.Text("state"),
                         op == "task.claim" ? "已认领" : req.Text("state") == "done" ? "标记完成" : "更新了任务状态");
-                    return db.One("SELECT * FROM tasks WHERE id = ?", id);
+                    return db.One(TaskColumns + "WHERE t.id=?", id);
                 case "claim":
                     string pattern = Required(req, "pattern", 512).Replace('\\', '/');
                     foreach (Map active in Claims())

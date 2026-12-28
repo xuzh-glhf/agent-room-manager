@@ -21,9 +21,11 @@ namespace AgentRoom
             return actor;
         }
 
-        const string TaskSummary = @"SELECT t.id,t.title,t.owner,t.state,v.version,
+        const string TaskSummary = @"SELECT t.id,t.title,t.owner,t.state,v.version,v.group_name,
+                CASE WHEN v.personal_key='' THEN 'shared' ELSE 'personal' END AS visibility,
+                coalesce((SELECT max(p.id) FROM room_task_progress p WHERE p.task_id=t.id AND p.state='contribution'),0) AS comment_id,
             d.source AS message_id,d.result AS result_id,
-            (SELECT substr(p.note,1,160) FROM room_task_progress p WHERE p.task_id=t.id
+            (SELECT substr(p.note,1,160) FROM room_task_progress p WHERE p.task_id=t.id AND p.state<>'contribution'
                 ORDER BY p.id DESC LIMIT 1) AS progress FROM tasks t JOIN room_task_meta v ON v.task_id=t.id
             LEFT JOIN room_dispatches d ON d.task_id=t.id ";
 
@@ -34,6 +36,7 @@ namespace AgentRoom
                 string owner = item.Text("owner");
                 item["owner"] = owner == "web" ? "用户" : names.Display(owner);
                 item["title"] = Short(item.Text("title"), 96);
+                if (item.Number("comment_id") > 0) item["contributions"] = ContributionNotes(item.Number("id"), 4);
                 item["status"] = item.Text("state") == "done" ? "已完成" :
                     item.Text("state") == "blocked" ? "受阻" :
                     item.Text("state") == "doing" ? item.Number("result_id") > 0 ? "待验收" : "进行中" :
@@ -48,9 +51,11 @@ namespace AgentRoom
         {
             return TaskSummaries(db.Query(TaskSummary + @"
                 LEFT JOIN room_task_seen s ON s.task_id=t.id AND s.reader=?1 AND s.channel=?2
-                WHERE t.id=?3 OR (v.version>coalesce(s.version,0) AND (t.state<>'done' OR s.version IS NOT NULL))
+                WHERE (v.personal_key='' OR v.personal_key=?4) AND
+                (t.id=?3 OR ((v.version>coalesce(s.version,0) OR EXISTS(SELECT 1 FROM room_task_progress cp WHERE cp.task_id=t.id AND cp.state='contribution' AND cp.id>coalesce(s.comment_id,0)))
+                    AND (t.state<>'done' OR s.version IS NOT NULL)))
                 ORDER BY (t.id=?3) DESC,coalesce(t.owner=?1,0) DESC,t.updated_at DESC,t.id DESC LIMIT 12",
-                reader, channel, current));
+                reader, channel, current, BoardKey(reader)));
         }
 
         // Only acknowledge the exact versions sent. Edits made between
@@ -60,10 +65,10 @@ namespace AgentRoom
             bool changed = false;
             foreach (var item in updates)
             {
-                db.Query(@"INSERT OR REPLACE INTO room_task_seen(reader,channel,task_id,version,seen_at)
-                    SELECT ?1,?2,?3,?4,?5 WHERE NOT EXISTS (SELECT 1 FROM room_task_seen
-                    WHERE reader=?1 AND channel=?2 AND task_id=?3 AND version>=?4)",
-                    reader, channel, item["id"], item["version"], Shared.Now);
+                db.Query(@"INSERT OR REPLACE INTO room_task_seen(reader,channel,task_id,version,seen_at,comment_id)
+                    SELECT ?1,?2,?3,?4,?5,?6 WHERE NOT EXISTS (SELECT 1 FROM room_task_seen
+                    WHERE reader=?1 AND channel=?2 AND task_id=?3 AND (version>?4 OR version=?4 AND comment_id>=?6))",
+                    reader, channel, item["id"], item["version"], Shared.Now, item.Number("comment_id"));
                 changed = true;
             }
             if (changed) revision++;
@@ -80,13 +85,13 @@ namespace AgentRoom
 
         bool TaskChannelBusy(Map actor)
         {
-            return activeDiscussions.Values.Concat(queuedDiscussions)
+            return Deliveries()
                 .Any(s => s.Members.Any(m => Paths.Same(m.Text("target"), actor.Text("target"))));
         }
 
         static string TaskSnapshotKey(string channel, List<Map> updates)
         {
-            return Shared.Digest(channel + "|" + string.Join(",", updates.Select(t => t.Text("id") + "." + t.Text("version"))));
+            return Shared.Digest(channel + "|" + string.Join(",", updates.Select(t => t.Text("id") + "." + t.Text("version") + "." + t.Text("comment_id"))));
         }
 
         List<Map> TaskDeliveryStatus()
@@ -144,6 +149,11 @@ namespace AgentRoom
             if (job == null) return;
             string reader = session.Speaker.Text("reader");
             MemberActivity(reader, "idle");
+            if (session.FullSync != null)
+            {
+                CompleteFullSync(session, job, body, result);
+                return;
+            }
             if (!body.Trim('\x60').Trim().Equals("[[room:ack]]", StringComparison.OrdinalIgnoreCase))
             {
                 Finish(job, "failed", "成员没有返回同步确认，未将任务标为已同步。");
@@ -152,8 +162,7 @@ namespace AgentRoom
             ReceivedTasks(reader, TaskContact(session.Speaker), session.TaskUpdates);
             MarkRead(session.Topic, reader);
             if (result != null) result["synchronized"] = true;
-            session.Record(0);
-            NextSpeaker(session);
+            CompleteDelivery(session, "已确认收到任务板更新，未派发任务。");
         }
     }
 }

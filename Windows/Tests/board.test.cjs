@@ -71,7 +71,7 @@ function fixture(manual = false) {
     },
   };
   // The production bundle is a single script, as served by Board.cs.
-  const bundle = ['files.js', 'markdown.js', 'aliases.js', 'workflow.js', 'tasks.js', 'workspaces.js', 'board.js', 'invite.js']
+  const bundle = ['files.js', 'markdown.js', 'aliases.js', 'workflow.js', 'tasks.js', 'board-sync.js', 'workspaces.js', 'board.js', 'invite.js']
     .map(source).join('\n');
   const context = vm.createContext(globals);
   new vm.Script(bundle.replace('switchView(location.hash.slice(1));\nrefresh();', '') +
@@ -146,38 +146,31 @@ test('RoomAdmin is selectable, write permission is optional and resets on remova
   assert.equal(n.manage.checked, true);
 });
 
-test('ordinary quota questions stay local, work requests retain their target', () => {
+test('editing a free-form admin request or quota question does not interpret or send it', () => {
   const { nodes: n, context, calls } = fixture();
   vm.runInContext("state.snapshot.speakers=[{name:'gemini-4-carbon-high',client:'antigravity'}]", context);
-  for (const [body, client] of [
-    ['你们好，你们现在的剩余额度还有多少', 'all'],
-    ['@所有智能体 你们的剩余额度还有多少', 'all'],
-    ['我的账号余额', 'all'],
-    ['@gemini-4-carbon-high 还剩多少额度？', 'antigravity'],
-    ['Codex 当前用量', 'codex'],
-    ['帮我修复查额度功能', ''],
-    ['查一下余额，然后更新决策', ''],
+  for (const body of [
+    '我的账号余额',
+    '@所有智能体 还剩多少额度？',
+    '@RoomAdmin 拉一个 Gemini Neon high 进来，别称氖猫思考，分工等我发工作目标再定',
+    '@RoomAdmin 只是举个例子，不要拉人',
   ]) {
     n.body.value = body;
-    assert.equal(vm.runInContext('quotaIntent()', context), client);
+    n.body.oninput({});
+    assert.equal(n.body.value, body);
+    assert.equal(n['admin-options'].hidden, !body.startsWith('@RoomAdmin'));
   }
-  n.body.value = '我的账号余额';
-  n['quota-normal'].onclick();
-  assert.equal(vm.runInContext('quotaIntent()', context), '');
-  n.kind.value = 'task';
-  n.body.value = '额度';
-  assert.equal(vm.runInContext('quotaIntent()', context), '');
   assert.equal(calls.length, 0);
 });
 
-test('reply to another agent defaults to a light discussion unless turned off', () => {
+test('only the named agent gets a quoted assignment, with peer questions on by default', () => {
   const { nodes: n, context } = fixture();
   vm.runInContext("state.snapshot.speakers=[{name:'a-high',client:'codex'}," +
     "{name:'b-medium',client:'antigravity'}];replyTarget={agent:'a-high',id:8};", context);
   n.body.value = '@b-medium 按这条消息排查';
   n.body.oninput({});
-  assert.equal(n['discussion-level'].value, 'light');
-  assert.equal(vm.runInContext('speakerSelection.join(",")', context), 'a-high,b-medium');
+  assert.equal(n['discussion-level'].value, 'allow');
+  assert.equal(vm.runInContext('speakerSelection.join(",")', context), 'b-medium');
   n['discussion-level'].value = 'none';
   n['discussion-level'].onchange();
   assert.equal(vm.runInContext('speakerSelection.join(",")', context), 'b-medium');

@@ -20,9 +20,21 @@ namespace AgentRoom
             public readonly List<Map> Updates = new List<Map>();
         }
 
+        // A later invitation (even in the same batch) must not wake an
+        // agent the user asked to leave unassigned. Its next real user
+        // delivery, not another greeting, ends that initial waiting period.
+        HashSet<string> DeferredNewcomers()
+        {
+            return new HashSet<string>(db.Query(@"SELECT i.reader FROM room_introductions i
+                JOIN room_jobs j ON j.id=i.job_id WHERE j.defer_assignment=1 AND NOT EXISTS(
+                    SELECT 1 FROM room_receipts r JOIN messages m ON m.id=r.message_id
+                    WHERE r.reader=i.reader AND r.message_id>COALESCE(i.message_id,j.source) AND m.agent='web')")
+                .Select(row => row.Text("reader")), StringComparer.OrdinalIgnoreCase);
+        }
+
         void QueueAlignment(Map completed)
         {
-            if (closed || link == null || !link.HasAdmin) return;
+            if (closed || link == null || !link.HasAdmin || !Preferences().Flag("onboarding")) return;
             int source = completed.Number("source");
             if (source > 0 && db.One(@"SELECT id FROM room_jobs WHERE category='invite' AND source=? AND ended=0 LIMIT 1",
                 source) != null) return;
@@ -50,10 +62,10 @@ namespace AgentRoom
         Map AlignmentFacts()
         {
             var tasks = TaskSummaries(db.Query(TaskSummary +
-                "WHERE t.state<>'done' ORDER BY t.updated_at DESC,t.id DESC LIMIT 8"));
+                "WHERE v.personal_key='' AND t.state<>'done' ORDER BY t.updated_at DESC,t.id DESC LIMIT 8"));
             var decisions = db.Query(@"SELECT d.id,substr(d.title,1,100) AS title,substr(d.body,1,200) AS excerpt,m.status,m.version
                 FROM decisions d JOIN room_decision_meta m ON m.decision_id=d.id
-                WHERE m.status IN ('confirmed','consensus') ORDER BY m.changed_at DESC,d.id DESC LIMIT 5");
+                WHERE m.personal_key='' AND m.status IN ('confirmed','consensus') ORDER BY m.changed_at DESC,d.id DESC LIMIT 5");
             // Do not relay targeted instructions, private invitation notes,
             // nested quotes, files, logs or entire conversation transcripts.
             var recent = new List<Map>();
@@ -75,7 +87,8 @@ namespace AgentRoom
         string PrepareAlignment(Map job, Map data)
         {
             int id = job.Number("id");
-            var members = Speakers();
+            var waiting = DeferredNewcomers();
+            var members = Speakers().Where(m => !waiting.Contains(m.Text("reader"))).ToList();
             var newIds = new HashSet<string>(db.Query("SELECT reader FROM room_introductions WHERE alignment_id=?", id)
                 .Select(r => r.Text("reader")), StringComparer.OrdinalIgnoreCase);
             if (!members.Any(m => newIds.Contains(m.Text("reader"))))
@@ -142,8 +155,10 @@ namespace AgentRoom
             var added = new List<Discussion>();
             const int wait = 30000;
             Atomic(() => {
+                string addresses = members.Count == Speakers().Count ? "@所有智能体" :
+                    string.Join(" ", members.Select(m => "@" + names.Display(m.Text("reader"))));
                 var kickoff = Update("post", new Map { { "kind", "msg" }, { "reply_to", job["source"] },
-                    { "body", "@所有智能体 " + Short(reply, 600) } }, CodexLink.Admin);
+                    { "body", addresses + " " + Short(reply, 600) } }, CodexLink.Admin);
                 int topic = kickoff.Number("id");
                 long now = Shared.Now;
                 brief.WaitUntil = now + wait;
@@ -157,8 +172,7 @@ namespace AgentRoom
                         topic, member["client"], mode, names.Display(reader), reader,
                         joining ? "等待交接，随后确认下一步分工。" : "等待补充当前进展。", now, now);
                     added.Add(new Discussion { Id = (int)db.LastId, Mode = mode, Topic = topic,
-                        Members = new List<Map> { member }, Brief = brief,
-                        Latest = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) });
+                        Members = new List<Map> { member }, Brief = brief });
                 }
                 Finish(job, "done", "已发起状态对齐，等待成员确认分工。");
             });
@@ -245,9 +259,8 @@ namespace AgentRoom
                 session.Brief.Updates.Add(new Map { { "id", item["id"] }, { "name", names.Display(reader) },
                     { "update", update }, { "responsibility", focus } });
             if (result != null) result["item"] = item;
-            session.Record(item.Number("id"));
             MemberActivity(reader, "idle");
-            NextSpeaker(session);
+            CompleteDelivery(session, "已完成状态对齐并确认分工。");
             revision++;
         }
     }

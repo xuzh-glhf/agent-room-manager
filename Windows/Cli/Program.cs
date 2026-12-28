@@ -15,6 +15,10 @@ namespace AgentRoom
   room.exe --home PATH recycle --confirm-id ROOM_ID   核对房间 ID 后将整个目录移入回收站
   room.exe status | probe                   查看状态，probe 不启动服务
   room.exe post --as NAME TEXT [--reply-to ID] [--kind msg|status|proposal|question|decision|artifact|greeting]
+  room.exe peers --as NAME
+  room.exe ask MEMBER TEXT --as NAME [--refs ID,ID] [--reply-to ID] [--task-id ID] [--review]
+  room.exe discuss TEXT --as NAME [--to MEMBER,MEMBER] [--refs ID,ID] [--reply-to ID] [--task-id ID] [--review]
+  room.exe answers ID --as NAME
   room.exe message ID                       只查看指定消息
   room.exe read --as NAME [--since ID] [--peek] [--limit N] [--mentions] [--thinking]
   room.exe wait --as NAME [--timeout SECONDS] [--mentions] [--thinking]
@@ -23,11 +27,14 @@ namespace AgentRoom
   room.exe discussion reply TICKET TEXT --as NAME
   room.exe tail [N] | search TEXT
   room.exe attachment FILE_ID               查看本房间附件的绝对路径与元数据
-  room.exe task add TITLE [--desc TEXT] --as NAME
-  room.exe task claim ID --as NAME
-  room.exe task update ID --state todo|doing|blocked|done --as NAME
+  room.exe task add TITLE [--desc TEXT] [--visibility personal|shared] [--group TEXT] --as NAME
+  room.exe task claim ID --version VERSION --as NAME
+  room.exe task update ID --version VERSION --state todo|doing|blocked|done --as NAME
   room.exe task progress ID --version VERSION --state doing|blocked --note TEXT --as NAME
-  room.exe decision add TITLE TEXT --as NAME    提交待确认的决策候选
+  room.exe task contribute ID --version VERSION --note TEXT --as NAME
+  room.exe decision add TITLE TEXT [--visibility personal|shared] [--group TEXT] --as NAME
+  room.exe decision vote ID --version VERSION --position support|oppose --as NAME
+  room.exe decision revise ID BODY --version VERSION --as NAME
   room.exe claim PATTERN --as NAME | claim release ID --as NAME
   room.exe task list | decision list | agent list | claim list
   room.exe config codex|antigravity|mcp [--as NAME]    显示接入配置，不启动服务
@@ -163,6 +170,17 @@ NAME 格式为 模型与版本-强度，例如 gpt-6.3-astra-ultra。
                 case "status": args.Require(1); break;
                 case "message": args.Require(2); request["id"] = args.Id(1); break;
                 case "attachment": args.Require(2); request["file"] = args.Word(1); break;
+                case "peers": args.Require(1); break;
+                case "answers": args.Require(2); request["id"] = args.Id(1); break;
+                case "ask":
+                case "discuss":
+                    args.Require(action == "ask" ? 3 : 2);
+                    request["body"] = args.Word(action == "ask" ? 2 : 1);
+                    if (action == "ask") request["to"] = args.Word(1);
+                    else if (args.Has("to")) request["to"] = args.Get("to").Split(',');
+                    if (args.Has("refs")) request["refs"] = args.Get("refs").Split(',').Select(value => int.Parse(value)).ToArray();
+                    if (args.Has("reply-to")) request["reply_to"] = args.Int("reply-to");
+                    break;
                 case "post":
                     args.Require(2); request["body"] = args.Word(1);
                     if (args.Has("reply-to")) request["reply_to"] = args.Int("reply-to");
@@ -208,6 +226,12 @@ NAME 格式为 模型与版本-强度，例如 gpt-6.3-astra-ultra。
                             args.Require(3); request["title"] = args.Word(2); request["desc"] = args.Get("desc"); break;
                         case "decision.add":
                             args.Require(4); request["title"] = args.Word(2); request["body"] = args.Word(3); break;
+                        case "task.contribute":
+                            args.Require(3); request["id"] = args.Id(2); request["note"] = args.Get("note"); break;
+                        case "decision.vote":
+                            args.Require(3); request["id"] = args.Id(2); request["position"] = args.Get("position"); break;
+                        case "decision.revise":
+                            args.Require(4); request["id"] = args.Id(2); request["body"] = args.Word(3); break;
                         case "task.progress":
                             args.Require(3); request["id"] = args.Id(2); request["version"] = args.Int("version");
                             request["state"] = args.Get("state"); request["note"] = args.Get("note"); break;
@@ -222,6 +246,11 @@ NAME 格式为 模型与版本-强度，例如 gpt-6.3-astra-ultra。
                     break;
                 default: throw new ArgumentException("未知命令，请使用 --help。");
             }
+            if (args.Has("version")) request["version"] = args.Int("version");
+            if (args.Has("task-id")) request["task_id"] = args.Int("task-id");
+            if (args.Has("review")) request["review"] = true;
+            if (args.Has("group")) request["group_name"] = args.Get("group");
+            if (args.Has("visibility")) request["visibility"] = args.Get("visibility");
             if (args.Has("limit")) request["limit"] = args.Int("limit");
             return Client.Invoke(request, args.Get("as"));
         }
@@ -293,14 +322,14 @@ NAME 格式为 模型与版本-强度，例如 gpt-6.3-astra-ultra。
                 var key = arg.Substring(2);
                 switch (key)
                 {
-                    case "json": case "peek": case "mentions": case "thinking": case "no-start": case "default": case "team":
+                    case "review": case "json": case "peek": case "mentions": case "thinking": case "no-start": case "default": case "team":
                         options[key] = true; break;
                     case "as": case "home": case "kind": case "timeout": case "since": case "limit":
                     case "desc": case "state": case "note": case "version": case "dir": case "port": case "chat-src":
                     case "project": case "codex": case "thread": case "ag-thread": case "ag-project":
                     case "ag-profile": case "ag-title": case "ag-existing": case "existing-profile": case "existing-title":
                     case "agentapi": case "admin": case "actions": case "confirm-id": case "reply-to":
-                    case "greeting": case "context": case "responsibility":
+                    case "task-id": case "visibility": case "group": case "position": case "refs": case "to": case "greeting": case "context": case "responsibility":
                         if (++i >= args.Length) throw new ArgumentException("缺少参数：" + arg);
                         options[key] = args[i]; break;
                     default: throw new ArgumentException("未知选项：" + arg);

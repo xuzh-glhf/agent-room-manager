@@ -28,21 +28,22 @@ namespace AgentRoom
                 version INTEGER NOT NULL,seen_at INTEGER NOT NULL,PRIMARY KEY(reader,channel,task_id))");
         }
 
-        const string TaskColumns = @"SELECT t.*,v.version,v.origin_id,v.decision_mode,d.source AS message_id,d.result AS result_id,
+        const string TaskColumns = @"SELECT t.*,v.version,v.origin_id,v.decision_mode,v.group_name,
+                CASE WHEN v.personal_key='' THEN 'shared' ELSE 'personal' END AS visibility,d.source AS message_id,d.result AS result_id,
             d.job_id AS dispatch_id,j.stage AS dispatch_stage,CASE WHEN j.ended=0 THEN 1 ELSE 0 END AS dispatch_active,
             CASE WHEN d.result IS NULL AND j.stage IN ('failed','cancelled') THEN j.detail END AS dispatch_error
             FROM tasks t JOIN room_task_meta v ON v.task_id=t.id
             LEFT JOIN room_dispatches d ON d.task_id=t.id LEFT JOIN room_jobs j ON j.id=d.job_id ";
 
-        List<Map> Tasks()
+        List<Map> Tasks(string access = "")
         {
-            var cards = db.Query(TaskColumns + "ORDER BY (t.state='done'),t.updated_at DESC,t.id DESC LIMIT 200");
+            var cards = db.Query(TaskColumns + @"WHERE (?1='*' OR v.personal_key='' OR v.personal_key=?1)
+                ORDER BY (t.state='done'),t.updated_at DESC,t.id DESC LIMIT 500", access);
             if (cards.Count == 0) return cards;
             TaskDetails(cards);
             var attempts = db.Query(@"SELECT h.task_id,h.source AS message_id,h.result AS result_id,h.reader,j.stage
                 FROM room_task_history h LEFT JOIN room_jobs j ON j.id=h.job_id
-                WHERE h.task_id IN (SELECT id FROM tasks ORDER BY (state='done'),updated_at DESC,id DESC LIMIT 200)
-                ORDER BY h.job_id DESC").ToLookup(r => r.Number("task_id"));
+                WHERE h.task_id IN (" + string.Join(",", cards.Select(c => c.Number("id"))) + ") ORDER BY h.job_id DESC").ToLookup(r => r.Number("task_id"));
             foreach (var card in cards)
             {
                 var history = attempts[card.Number("id")].ToList();
@@ -79,6 +80,8 @@ namespace AgentRoom
             else id = request.Number("id");
             var card = db.One(TaskColumns + "WHERE t.id=?", id);
             if (card == null) throw new ArgumentException("没有找到这张任务卡。");
+            if (card.Text("visibility") == "personal" && (!create || request.Text("assignee") != ""))
+                throw new InvalidOperationException("个人卡不会广播或派发。需交接时请另建共享任务，只写可共享的内容。");
             LinkDecisions(request, id);
             if (create && request.Text("assignee") == "")
             {
@@ -113,6 +116,7 @@ namespace AgentRoom
             if (card.Text("description") != "") body += "\n\n" + card.Text("description");
             if (note != "") body += "\n\n本次要求\n" + note;
             var post = new Map { { "kind", "task" }, { "body", body }, { "speakers", new[] { names.Display(reader) } } };
+            if (request.ContainsKey("discussion")) post["discussion"] = request["discussion"];
             if (reference > 0) post["reply_to"] = reference;
             var message = Update("post", post, "web");
             StartDiscussion(message, post, result, new List<Map> { actor }, id);

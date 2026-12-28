@@ -50,7 +50,8 @@ namespace AgentRoom
         public static Map Invoke(Map input, string agent)
         {
             string op = input.Text("op");
-            bool identify = op != "tail" && op != "search" && op != "status" && op != "attachment" && op != "message" && !op.EndsWith(".list");
+            bool identify = op != "tail" && op != "search" && op != "status" && op != "attachment" && op != "message" && !op.EndsWith(".list") ||
+                (op == "task.list" || op == "decision.list" || op == "message") && !string.IsNullOrEmpty(agent);
             if (identify) agent = MemberId.Parse(agent).Name;
             var room = Catalog.Load(Paths.Current);
             Map status = Lifecycle.Probe(room) ?? Start(room);
@@ -62,7 +63,7 @@ namespace AgentRoom
                 input["token"] = Token(room, new MemberNames(room).Login(agent));
                 // A session can opt in to reporting its own status while it
                 // processes room work. The worker checks the accepted invite.
-                if (input.Flag("thinking") || (op == "presence" && input.Text("activity") == "thinking"))
+                if (op == "ask" || op == "discuss" || op == "peers" || op == "answers" || input.Flag("thinking") || (op == "presence" && input.Text("activity") == "thinking"))
                 {
                     Guid current;
                     if (Guid.TryParseExact(Shared.Env("ANTIGRAVITY_CONVERSATION_ID", Shared.Env("CODEX_THREAD_ID")), "D", out current))

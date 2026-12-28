@@ -113,7 +113,7 @@ namespace AgentRoom
                 "方法可用 scp、sftp、rsync、shared 或 https，只用双方已有的可信通道。board.transfers 是双方当前约定，以其中的 id 和 state 为准。" +
                 "接收方确认来源、方法及空闲目标后提交 transfer={\"op\":\"accept\",\"id\":约定编号}。只有看到 board.transfers 内的 accepted，指定执行方才可用自己的命令行按约定传输，" +
                 "遵从客户端权限，不能覆盖现有文件或在对端执行脚本。push 由发送方上传后报 sent；pull 由接收方下载。接收方对文件计算实际摘要并报 verify，附 sha256。" +
-                "后续步骤均用 op 和 id，失败报 failed，不同意报 decline。未从接收端实测不得照抄源摘要或报验证成功。需要继续时在允许的讨论轮次内用 [[room:more @成员]]，轮次用尽说明停在哪一步。";
+                "后续步骤均用 op 和 id，失败报 failed，不同意报 decline。未从接收端实测不得照抄源摘要或报验证成功。如需协调可向对方发 ask，仅讨论交接信息。未完成时说明停在哪一步。";
         }
 
         static bool RelativeArtifact(string value)

@@ -24,7 +24,6 @@ async function reconnectBoard() {
   }
   if (next === session) throw new Error('无法恢复连接，请从管理器重新打开看板。');
   session = next;
-  if (memberDraft) { clearTimeout(memberDraft.timer); memberDraft = null; }
   hideQuota();
   if ($('invitation').open) notify('连接已恢复。请重新打开邀请，核对最新对话。');
   if (state.view === 'guide') loadGuide();
@@ -145,144 +144,48 @@ function mentionable() {
   return agents;
 }
 
-let memberDraft = null;
-function previewNewMembers(preview, result) {
-  const groups = new Map();
-  for (const member of result.new_members) {
-    if (!groups.has(member.duty)) groups.set(member.duty, []);
-    groups.get(member.duty).push(member.title + (member.auto ? '（Auto）' : ''));
-  }
-  const origin = result.original ? ' · 沿用你的消息 #' + result.original : '';
-  const list = el('span', 'new-invites');
-  list.append(el('strong', '', '新建并邀请 ' + result.new_members.length + ' 位成员' + origin));
-  for (const [duty, names] of groups) {
-    const row = el('span', 'new-invite-group');
-    row.append(el('span', 'new-invite-names', names.join('、')));
-    if (duty) row.append(el('span', '', duty));
-    list.append(row);
-  }
-  if (result.common_duty) list.append(el('span', '', result.common_duty));
-  list.append(el('span', 'invite-onboarding', '入房后问候并对齐分工，项目任务另行派发。'));
-  preview.replaceChildren(list);
-}
-
-function resolveMembers(entry) {
-  if (entry.promise) return entry.promise;
-  clearTimeout(entry.timer);
-  entry.promise = api('admin.plan', { body: roomAliases.route(entry.body), reply_to: entry.parent, refresh: entry.refresh,
-    choice: entry.choice?.id, workspace: entry.choice?.workspace, client: entry.choice?.client })
-    .catch(error => ({ hint: error.message, error: true }))
-    .then(result => {
-      if (memberDraft !== entry) return null;
-      entry.plan = result.plan || '';
-      entry.confirm = !!result.confirm;
-      entry.choices = result.choices || [];
-      entry.hint = result.hint || '';
-      entry.blocked = result.blocked || (result.error && /邀请|拉(?!取)|招募|新建.*(?:成员|智能体|模型)|\binvite\b/i.test(entry.body));
-      $('allow-members').hidden = !entry.plan;
-      $('manage-members').checked = !entry.confirm;
-      $('plan-action').textContent = entry.confirm ? '确认执行变更' : result.new_members?.length ? '发送时邀请' : '按清单执行';
-      $('member-plan').classList.toggle('issue', !entry.plan || entry.confirm);
-      const preview = $('member-preview');
-      preview.replaceChildren(el('span', '', result.summary || entry.hint || '未匹配到管理操作。'));
-      if (result.new_members?.length) {
-        previewNewMembers(preview, result);
-      } else if (entry.choices.length) {
-        const list = el('div', 'candidate-list');
-        for (const choice of entry.choices) list.append(action(choice.label, () => {
-          if (entry !== memberDraft) return;
-          const next = memberDraft = { body: entry.body, parent: entry.parent, choice, created: Date.now() };
-          preview.textContent = '正在核对选中的对话…';
-          resolveMembers(next);
-        }, 'candidate'));
-        preview.append(list);
-      } else if (entry.blocked) {
-        const retry = action('重新核对', () => {
-          if (entry !== memberDraft) return;
-          const next = memberDraft = { body: entry.body, parent: entry.parent, choice: entry.choice, refresh: true, created: Date.now() };
-          preview.textContent = '正在重新核对…';
-          resolveMembers(next);
-        });
-        preview.append(retry, action('改为仅提问', () => {
-          if (entry !== memberDraft) return;
-          entry.blocked = false;
-          entry.hint = '用户选择仅提问，不发起邀请。';
-          preview.replaceChildren(el('span', '', '本次仅向管理员提问，不发起邀请。'), retry);
-          draft.focus();
-        }));
-      } else if (!entry.plan) preview.append(el('span', '', ' 发送后只向管理员提问。'));
-      return entry.plan;
-    });
-  return entry.promise;
-}
-
-function previewMembers(active) {
-  const body = draft.value.trim();
-  const parent = replyTarget?.id || 0;
-  const resolved = roomAliases.route(body);
-  const subject = resolved.replace(/(?:新建|创建|添加|新增|删除|移除)\s*(?:一个|一项|一条)?\s*(?:任务|决策)/g, '');
-  const continuation = /(?:^|[@＠]roomadmin\s*)[，,：:\s]*(?:确认|确定|没错|就是|是的|对(?:[，,。！!\s]|$)|(?:本机|本地|远程|另一个|那个)?(?:项目|工作区|对话)|链接|编号|id\b|选择|选第|用第|没有\s*id|我没.{0,3}id|是[「“"])/i.test(resolved);
-  if (!active || (!continuation && !/移除|移出|踢|删除|请出|移走|邀请|新建|创建|招募|添加|新增|拉(?!取)|叫|喊|请来|请进|进群|进来|加入|入群|接入|加上|派给|派发|分配给|交给|指派|转交给|让.+(?:执行|处理|接手)|[找加](?=\s*(?:一个|一名|一位|个|位|[a-z0-9]))|\b(?:remove|kick|invite|add|bring|assign|dispatch)\b/i.test(subject))) {
-    if (memberDraft) clearTimeout(memberDraft.timer);
-    memberDraft = null;
-    $('member-plan').hidden = true;
-    $('manage-members').checked = true;
-    return;
-  }
-  if (memberDraft?.body === body && memberDraft.parent === parent && Date.now() - memberDraft.created < 540000) return;
-  if (memberDraft) clearTimeout(memberDraft.timer);
-  $('member-plan').hidden = false;
-  $('member-plan').classList.toggle('issue', false);
-  $('allow-members').hidden = true;
-  $('member-preview').textContent = '正在核对管理权限和目标…';
-  const entry = memberDraft = { body, parent, created: Date.now() };
-  entry.timer = setTimeout(() => resolveMembers(entry), 450);
-}
-
-async function membershipForSend(body) {
-  const entry = memberDraft;
-  if (!entry) return '';
-  const key = await resolveMembers(entry);
-  if (entry !== memberDraft || entry.body !== body || entry.parent !== (replyTarget?.id || 0))
-    throw new Error('请核对最新的管理操作清单。');
-  if (entry.blocked) throw new Error('邀请未提交。' + entry.hint);
-  if (entry.choices?.length) throw new Error('请点选一个匹配的对话后再发送。');
-  if (entry.confirm && !$('manage-members').checked) throw new Error('请核对并勾选确认，再发送这项变更。');
-  return $('manage-members').checked ? key : '';
+// Drafts stay local. Only an already submitted request may produce choices.
+// The browser sends an opaque, single-use choice, never a model, target or command.
+function renderAdminReview(snapshot) {
+  const panel = $('admin-review');
+  const reviews = snapshot.admin_reviews || [];
+  panel.hidden = !reviews.length;
+  panel.replaceChildren(...reviews.map(review => {
+    const card = el('section', 'review-card');
+    const header = el('div', 'review-title');
+    header.append(el('strong', '', 'RoomAdmin · 消息 #' + review.source),
+      el('span', '', review.options.length > 1 ? '选择要执行的一项' : '等待你确认'));
+    const send = async (token) => {
+      const controls = Array.from(card.querySelectorAll('button'));
+      controls.forEach(button => { button.disabled = true; });
+      try {
+        if (token) await api('admin.confirm', { id: review.id, token });
+        else await api('request.cancel', { id: review.id });
+        notify(token ? '已提交确认，结果会显示在聊天中。' : '已取消本次操作。');
+      } catch (error) {
+        notify(error.message);
+        controls.forEach(button => { button.disabled = false; });
+      }
+      await refresh(true);
+    };
+    header.append(action('取消', () => send(null)));
+    card.append(header);
+    for (const choice of review.options) {
+      const line = el('div', 'review-choice');
+      const execute = action(review.options.length > 1 ? '选择并执行' : '确认执行',
+        () => send(choice.token), 'primary');
+      execute.setAttribute('aria-label', execute.textContent + ' ' + choice.summary);
+      line.append(el('span', '', choice.summary), execute);
+      card.append(line);
+    }
+    return card;
+  }));
 }
 
 // Local account data is never posted to the room, persisted in its
 // history, or mixed into a model prompt. Only short, explicit usage
 // questions get the shortcut, and the user can always choose normal delivery.
-let usageVersion = 0, normalDraft = '';
-function quotaIntent() {
-  const raw = roomAliases.route(draft.value.trim());
-  if (!raw || raw.length > 90 || draft.value.trim() === normalDraft || pendingFiles.length ||
-      !['msg', 'question'].includes($('kind').value)) return '';
-  const text = raw.replace(/[@＠](?:所有人|全员|所有智能体|[a-z0-9_.-]+)/gi, '').replace(/[\s，,。！？?!、：:]/g, '').toLowerCase();
-  const command = /^\/(?:quota|usage|status)$/.test(text);
-  if (!command) {
-    if (!/(?:余额|额度|配额|用量|限额|积分|quota|usage)/.test(text)) return '';
-    // Match only whole usage questions. Unknown words (such as “实现” or
-    // “修复”) keep the entire instruction on its original delivery route.
-    const left = text
-      .replace(/你们好|你好|大家好|我问的是|帮我|看一下|查一下|查询|查看|查查|看看|能不能|可以|请问|告诉我|请|各自|分别|你们|我们|我|你|大家/g, '')
-      .replace(/antigravity|gemini|codex|gpt|本机|登录|模型|账户|账号|套餐|本周|今天|本月|当前|现在|目前|可用|剩余|剩下|余额|额度|配额|用量|限额|积分|quota|usage/g, '')
-      .replace(/什么时候重置|重置时间|怎么样|还能用|还剩下|多少次|多少|情况|如何|还|剩|有|是|的|和|呢|吗|了/g, '');
-    if (left) return '';
-  }
-  const targets = (state.snapshot?.speakers || []).filter(s => raw.toLowerCase().includes('@' + s.name.toLowerCase()) ||
-    raw.toLowerCase().includes('＠' + s.name.toLowerCase()));
-  if (!targets.length && replyTarget) {
-    const actor = state.snapshot?.speakers?.find(s => s.name === replyTarget.agent);
-    if (actor) targets.push(actor);
-  }
-  const providers = new Set(targets.map(s => s.client));
-  if (/(codex|gpt)/i.test(text)) providers.add('codex');
-  if (/(gemini|antigravity)/i.test(text)) providers.add('antigravity');
-  if (/[@＠](?:所有人|全员|所有智能体|all|agents)/i.test(raw)) return 'all';
-  return providers.size === 1 ? [...providers][0] : 'all';
-}
+let usageVersion = 0;
 
 function hideQuota() {
   ++usageVersion;
@@ -318,53 +221,43 @@ async function showQuota(client) {
 
 $('quota-open').onclick = () => showQuota('all');
 $('quota-close').onclick = hideQuota;
-$('quota-normal').onclick = () => {
-  normalDraft = draft.value.trim();
-  updateAdminOptions();
-  draft.focus();
-};
 $('kind').addEventListener('change', updateAdminOptions);
-draft.addEventListener('input', () => { if (normalDraft !== draft.value.trim()) normalDraft = ''; });
-
 let currentPolicy = null;
+function draftAddresses() {
+  return Array.from(roomAliases.route(draft.value).matchAll(/(?<![a-z0-9_.-])[@＠](所有智能体|所有人|全员|[a-z0-9_-]+(?:\.[a-z0-9_-]+)*)/gi), m => m[1].toLowerCase());
+}
+
 function updateAdminOptions() {
-  // An automatically inserted admin mention should not hijack a quote
-  // forwarded to an ordinary member. Keep any mentions the user typed.
-  if (replyPrefix && roomAliases.route(replyPrefix) === '@RoomAdmin ' && draft.value.startsWith(replyPrefix) &&
-      !/任务\s*[#＃]?\s*\d+|派给|派发|分配给|指派|移除|踢出|邀请|拉入|接入|更新决策/i.test(draft.value) &&
-      Array.from(roomAliases.route(draft.value.slice(replyPrefix.length)).matchAll(/(?<![a-z0-9_.-])[@＠](所有人|全员|所有智能体|[a-z0-9_-]+(?:\.[a-z0-9_-]+)*)/gi))
-        .some(m => mentionable().some(a => a.name !== 'RoomAdmin' && a.name.toLowerCase() === m[1].toLowerCase()))) {
-    const pos = draft.selectionStart - replyPrefix.length, end = draft.selectionEnd - replyPrefix.length;
-    draft.value = draft.value.slice(replyPrefix.length);
-    draft.setSelectionRange(Math.max(0, pos), Math.max(0, end));
-    replyPrefix = '';
-  }
-  const query = quotaIntent();
-  $('quota-mode').hidden = !query;
-  const active = !query && !!state.snapshot?.admin?.bound && /(?<![a-z0-9_.-])[@＠]roomadmin(?![a-z0-9_-]|\.[a-z0-9_-])/i.test(roomAliases.route(draft.value));
+  const addresses = draftAddresses();
+  const replying = !addresses.length && ['RoomAdmin', 'AntigravityRoomAdmin'].includes(replyTarget?.agent);
+  const active = !!state.snapshot?.admin?.bound && (replying || addresses.includes('roomadmin'));
+  const wasHidden = $('admin-options').hidden;
   $('admin-options').hidden = !active;
   const policy = state.snapshot?.admin_policy;
-  if (currentPolicy !== policy?.version) {
-    currentPolicy = policy?.version;
-    if (memberDraft) clearTimeout(memberDraft.timer);
-    memberDraft = null;
-    $('manage').checked = policy?.tasks !== false;
-    $('decide').checked = policy?.decisions !== false;
+  const changed = currentPolicy !== policy?.version;
+  currentPolicy = policy?.version;
+  const readOnly = $('admin-readonly');
+  if (!active || wasHidden) readOnly.checked = false;
+  for (const [key, enabled] of [
+    ['manage', policy?.tasks], ['decide', policy?.decisions], ['manage-settings', policy?.settings],
+    ['manage-members', !policy || policy.invite || policy.remove || policy.dispatch]
+  ]) {
+    const input = $(key);
+    input.disabled = readOnly.checked || enabled === false;
+    if (!active || wasHidden || changed || input.disabled) input.checked = !input.disabled;
   }
-  for (const [key, enabled] of [['manage', policy?.tasks], ['decide', policy?.decisions]]) {
-    $(key).disabled = enabled === false;
-    if (!active || !enabled) $(key).checked = enabled !== false;
-  }
-  previewMembers(active);
   updateDiscussion(active);
-  if (query) $('discussion-options').hidden = true;
 }
+$('admin-readonly').onchange = () => {
+  currentPolicy = null;
+  updateAdminOptions();
+};
 
 let speakerSelection = [];
 let unknownAddress = '';
 // The choice belongs to the current draft. Editing a mention can briefly
 // leave only one recipient. Keep the choice until the draft is sent or cleared.
-const defaultDiscussion = 'light';
+const defaultDiscussion = 'allow';
 let draftDiscussion = defaultDiscussion;
 function discussionLevel() {
   const level = $('discussion-level');
@@ -373,7 +266,7 @@ function discussionLevel() {
 
 function updateDiscussion(admin) {
   const routed = roomAliases.route(draft.value);
-  const mentions = Array.from(routed.matchAll(/(?<![a-z0-9_.-])[@＠](所有智能体|所有人|全员|[a-z0-9_-]+(?:\.[a-z0-9_-]+)*)/gi), m => m[1].toLowerCase());
+  const mentions = draftAddresses();
   // Unknown non-ASCII names used to look like unaddressed broadcasts.
   unknownAddress = !mentions.length && /^\s*[@＠](?![a-z0-9_-]|我(?:\s|[，。]|$)|用户(?:\s|[，。]|$))[\p{L}\p{Nd}]/iu.test(routed)
     ? '没有找到这个别名，请从 @ 列表选择成员。' : '';
@@ -383,10 +276,6 @@ function updateDiscussion(admin) {
   const matches = s => group || mentions.includes(s.name.toLowerCase());
   const available = state.snapshot?.speakers || [];
   const selected = admin || unknownAddress ? [] : available.filter(matches);
-  const parent = !admin && replyTarget && available.find(s => s.name === replyTarget.agent);
-  const crossReply = !!parent && selected.some(s => s !== parent) && mentions.length > 0;
-  const addParent = crossReply && !selected.includes(parent);
-  const participants = addParent ? [parent, ...selected] : selected;
   const busy = state.snapshot?.requests?.some(job => !job.ended && job.category === 'discussion' &&
     selected.some(s => s.name === job.profile));
   const options = $('discussion-options');
@@ -394,13 +283,12 @@ function updateDiscussion(admin) {
   const empty = !draft.value.trim() && !pendingFiles.length;
   options.hidden = admin || empty;
   if (empty && !replyTarget) draftDiscussion = defaultDiscussion;
-  level.disabled = participants.length < 2;
+  level.disabled = admin || !selected.length || state.snapshot?.settings?.discussion === false;
   level.value = level.disabled ? 'none' : draftDiscussion;
   const roster = selected.map(s => s.name);
-  const intensity = discussionLevel();
-  const discuss = intensity !== 'none';
-  const active = discuss ? participants : selected;
-  speakerSelection = active.map(s => s.name);
+  const discuss = discussionLevel() === 'allow';
+  const active = selected;
+  speakerSelection = roster;
   const disconnected = active.some(s => s.client === 'antigravity') && !state.snapshot?.admin?.ag_online;
   const detail = $('discussion-tip');
   if (unknownAddress) detail.textContent = unknownAddress;
@@ -412,9 +300,8 @@ function updateDiscussion(admin) {
       (optional ? ' 会自行判断是否需要回复，判断也会消耗额度' :
         task ? ' 将分别接单并登记到任务板' : roster.length === 1 ? ' 会在原会话处理' : ' 会同时收到指令，各自回复') +
       (replyTarget ? '，附上 #' + replyTarget.id + ' 原文' : '') +
-      (discuss ? (addParent ? '。随后与 ' + activityName(parent.name) : optional ? '。至少两位回复后，可继续' : '。随后由成员') +
-        (intensity === 'light' ? ' 核对分歧' : ' 深入讨论') + '，自行决定何时收尾。' :
-        roster.length > 1 ? '，不互相接话。' : '。') +
+      (discuss && available.length > 1 ? '。可按需提问或发起讨论，会使用模型额度。' :
+       state.snapshot?.settings?.discussion === false ? '。房间已关闭成员讨论。' : '。') +
       (unbound.length ? '另有 ' + unbound.length + ' 位未绑定，无法自动回复。' : '') +
       (disconnected ? 'Antigravity 成员需等监听器恢复。' : '');
     if (active.some(s => s.bridge && !s.bridge_online)) detail.textContent += '远程 Codex 成员正在等待监听器重连。';
@@ -423,8 +310,7 @@ function updateDiscussion(admin) {
     if (optional && !discuss) detail.textContent += '需要明确答复时请 @ 成员或选择「派发任务」。';
     else if (!discuss && roster.length > 1) detail.textContent += '需要分工时请写明各自的任务。';
   }
-  const budget = roster.length + (intensity === 'light' ? 2 : intensity === 'deep' ? 10 : 0) * active.length;
-  detail.title = detail.textContent + (budget ? '本条最多调用模型 ' + budget + ' 次。' : '');
+  detail.title = detail.textContent;
 }
 $('discussion-level').onchange = () => {
   draftDiscussion = $('discussion-level').value;
@@ -835,7 +721,6 @@ function receiptPanel(id, sent) {
 }
 
 let replyTarget = null;
-let replyPrefix = '';
 
 function quoteLabel(message) {
   const { title, effort } = memberLabel(message.agent);
@@ -876,9 +761,7 @@ function replyQuote(message) {
 }
 
 function clearReply() {
-  if (replyPrefix && draft.value.startsWith(replyPrefix)) draft.value = draft.value.slice(replyPrefix.length);
   replyTarget = null;
-  replyPrefix = '';
   $('reply-draft').hidden = true;
   $('reply-draft').replaceChildren();
 }
@@ -889,12 +772,6 @@ function selectReply(message) {
   clearReply();
   if (message) {
     replyTarget = message;
-    const prefix = '@' + (roomAliases.get('RoomAdmin') || 'RoomAdmin') + ' ';
-    if (['RoomAdmin', 'AntigravityRoomAdmin'].includes(message.agent) &&
-        !draft.value.toLowerCase().startsWith(prefix.toLowerCase()) && draft.value.length + prefix.length <= draft.maxLength) {
-      replyPrefix = prefix;
-      draft.value = prefix + draft.value;
-    }
     const cancel = action('×', () => selectReply(null), 'link cancel-reply');
     cancel.title = '取消回复 (Esc)';
     cancel.setAttribute('aria-label', '取消回复');
@@ -938,6 +815,12 @@ function messageNode(message) {
   content.append(meta);
   if (message.reply) content.append(replyQuote(message.reply));
   if (message.body) content.append(RoomMarkdown.render(message.body));
+  if (message.refs?.length) {
+    const sources = el('div', 'source-links');
+    sources.append(el('span', '', '交接原文'));
+    for (const id of message.refs) sources.append(action('#' + id, () => showOriginal(id), 'link'));
+    content.append(sources);
+  }
   if (message.attachments?.length) {
     const files = el('div', 'message-files');
     files.append(...message.attachments.map(file => fileChip(file)));
@@ -1168,8 +1051,6 @@ function render(snapshot, force) {
   const renamed = roomAliases.update(snapshot);
   if (renamed) {
     renderedMessages = new WeakMap();
-    if (memberDraft) clearTimeout(memberDraft.timer);
-    memberDraft = null;
     if (replyTarget) $('reply-draft').querySelector('.reply-quote')?.replaceWith(replyQuote(replyTarget));
   }
   state.freshReceipts.clear();
@@ -1178,6 +1059,8 @@ function render(snapshot, force) {
   $('room-name').textContent = snapshot.ping.name;
   $('address').textContent = location.host;
   renderActivity(snapshot);
+  if (!previous || JSON.stringify(previous.admin_reviews) !== JSON.stringify(snapshot.admin_reviews))
+    renderAdminReview(snapshot);
   $('msg-count').textContent = snapshot.stats.messages;
   $('task-count').textContent = snapshot.stats.active_tasks || '';
   if (!previous || force || renamed || snapshot.stats.messages !== previous.stats.messages) {
@@ -1193,9 +1076,10 @@ function render(snapshot, force) {
     else refreshMessageIndicators();
   }
   renderSummary(snapshot);
+  boardSync.status(snapshot.board_history);
   const taskChanged = !previous || renamed || force || JSON.stringify(previous.tasks) !== JSON.stringify(snapshot.tasks);
   const decisionsChanged = !previous || renamed || force || JSON.stringify(previous.decisions) !== JSON.stringify(snapshot.decisions);
-  if (taskChanged) renderTasks(snapshot.tasks);
+  if (taskChanged || decisionsChanged) renderTasks(snapshot.tasks);
   if (!previous || renamed || force || JSON.stringify(previous.task_sync) !== JSON.stringify(snapshot.task_sync)) renderTaskSync(snapshot);
   if (decisionsChanged) roomWorkflow.render(snapshot.decisions);
   if (taskChanged || decisionsChanged) $('conversation').querySelectorAll('.message').forEach(node =>
@@ -1281,47 +1165,36 @@ $('compose').onsubmit = async event => {
   let posted = false;
   try {
     updateAdminOptions();
-    const local = quotaIntent();
-    if (local) {
-      draft.value = '';
-      clearReply();
-      updateAdminOptions();
-      showQuota(local);
-      draft.focus();
-      return;
-    }
-    normalDraft = '';
     const admin = !$('admin-options').hidden;
     const discussion = discussionLevel();
     if (unknownAddress) throw new Error(unknownAddress);
     const speakers = speakerSelection.slice();
     if ($('kind').value === 'task' && (admin || !speakers.length))
       throw new Error('请为任务选择已关联的普通成员，管理员请求可用普通消息。');
-    const aliasVersion = roomAliases.version;
-    const plan = admin ? await membershipForSend(text.trim()) : '';
-    if (aliasVersion !== roomAliases.version) throw new Error('成员或别名已经变化，请核对收件人后再发送。');
-    if (draft.value !== text) throw new Error('消息已修改，请确认后重新发送。');
     const routed = roomAliases.route(text.trim());
     if (routed.length > draft.maxLength) throw new Error('消息展开成员提及后超出长度限制，请缩短后发送。');
     button.replaceChildren(receiptIcon('sending'), receiptLabels.sending);
     button.setAttribute('aria-busy', 'true');
-    const result = await sendPost({ body: routed, alias_version: routed !== text.trim() ? state.snapshot.alias_version : undefined, kind: $('kind').value, reply_to: replyTarget?.id,
-      manage: admin && $('manage').checked, decide: admin && $('decide').checked, member_plan: memberDraft ? plan : undefined,
-      confirm_change: !!plan && memberDraft?.confirm === true && $('manage-members').checked,
-      plan_hint: admin && !plan && memberDraft ? memberDraft.hint || '用户未选择执行变更。' : '',
+    const result = await sendPost({ body: routed, alias_version: admin || routed !== text.trim() ? state.snapshot.alias_version : undefined, kind: $('kind').value, reply_to: replyTarget?.id,
+      manage: admin && $('manage').checked, decide: admin && $('decide').checked,
+      manage_members: admin && $('manage-members').checked,
+      manage_settings: admin && $('manage-settings').checked, read_only: admin && $('admin-readonly').checked,
+      admin_version: admin ? state.snapshot?.admin_policy?.version : undefined,
       work_bindings: speakers.length ? Object.fromEntries(speakers.map(name => [name, roomWorkspaces.binding(name)])) : undefined,
       discussion, speakers });
     posted = true;
     button.replaceChildren(...previousContents);
     button.removeAttribute('aria-busy');
+    $('admin-readonly').checked = false;
+    currentPolicy = null;
     $('manage').checked = state.snapshot?.admin_policy?.tasks !== false;
     $('decide').checked = state.snapshot?.admin_policy?.decisions !== false;
     draftDiscussion = defaultDiscussion;
     if (result.queued_count) notify(result.queued_count + ' 位成员正在排队，空闲后自动发送。');
     else if ($('kind').value === 'task') notify('已派发到原会话，可在任务板跟踪。');
-    else if (result.request?.category === 'members') notify('清单已提交给 RoomAdmin，处理结果会回复到这条消息。');
+    else if (admin && result.request) notify('已交给 RoomAdmin，处理结果会回复到这条消息。');
     else if (result.optional_reply) notify('成员会自行判断是否需要回复。');
-    else if (discussion !== 'none') notify('成员先各自回答，再自行讨论。');
+    else if (discussion === 'allow') notify('已交给 ' + speakers.length + ' 位成员，可按需协作。');
     else if (speakers.length) notify('已请求 ' + speakers.length + ' 位成员直接回复。');
     else if (result.request) notify('已提交给 RoomAdmin，可在成员页查看进度');
     else notify('消息已保存。没有绑定到本次消息的对话，未唤醒智能体。');
@@ -1335,7 +1208,6 @@ $('compose').onsubmit = async event => {
     $('body').focus();
     await refresh(true);
   } catch (error) {
-    if (memberDraft && !memberDraft.choices?.length && !memberDraft.confirm) { clearTimeout(memberDraft.timer); memberDraft = null; updateAdminOptions(); }
     if (posted) notify('消息已保存，刷新看板后查看回执，请勿重复发送。');
     else showPostError(error);
   }

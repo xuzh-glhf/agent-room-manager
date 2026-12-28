@@ -1,9 +1,151 @@
+// One grouping choice spans both boards. Collapsed groups are a viewer
+// preference only. A direct link always reveals its target.
+const boardGroups = (() => {
+  const modes = { default: '总览', topic: '按主题', member: '按成员', state: '按状态', scope: '按范围' };
+  const folded = new Set();
+  let mode = 'default', editing = null;
+  function refreshBoards() {
+    if (!state.snapshot) return;
+    renderTasks(state.snapshot.tasks);
+    roomWorkflow.render(state.snapshot.decisions);
+  }
+  function controls(type, rows) {
+    const container = $(type + '-groups');
+    const buttons = el('div', 'group-choices');
+    for (const [value, title] of Object.entries(modes)) {
+      const button = action(title, () => {
+        mode = value;
+        refreshBoards();
+        container.querySelector('[aria-pressed=true]')?.focus({ preventScroll: true });
+      }, 'group-choice');
+      button.setAttribute('aria-pressed', String(value === mode));
+      buttons.append(button);
+    }
+    container.replaceChildren(buttons, summary(type, rows));
+  }
+  function summary(type, rows) {
+    const task = type === 'task';
+    const complete = rows.filter(r => task ? r.state === 'done' : r.status === 'confirmed').length;
+    const waiting = rows.filter(r => task ? r.state === 'blocked' : r.status === 'proposed').length;
+    const total = rows.length;
+    const text = task ? complete + '/' + total + ' 已完成' :
+      total + ' 条 · 已确认 ' + complete;
+    const bar = el('div', 'group-stats');
+    if (task && total) {
+      const meter = el('progress');
+      meter.max = total;
+      meter.value = complete;
+      meter.setAttribute('aria-label', '任务完成进度');
+      bar.append(meter);
+    }
+    bar.append(el('span', '', text));
+    if (waiting) bar.append(el('span', 'attention', (task ? '受阻 ' : '待确认 ') + waiting));
+    const submitted = task && rows.filter(r => r.state === 'doing' && r.result_id).length;
+    if (submitted) bar.append(el('span', 'review-count', '待验收 ' + submitted));
+    if (task) {
+      const reviewing = rows.filter(r => r.exchanges?.some(q => q.purpose === 'review' && q.replies.some(a => a.pending))).length;
+      if (reviewing) bar.append(el('span', 'review-count', '复核中 ' + reviewing));
+    } else {
+      const consensus = rows.filter(r => r.status === 'consensus').length;
+      if (consensus) bar.append(el('span', 'review-count', '成员共识 ' + consensus));
+    }
+    return bar;
+  }
+  function by(type, record) {
+    if (mode === 'state') return record.state || record.status;
+    if (mode === 'scope') return record.visibility || 'shared';
+    if (mode === 'member') return type === 'task' ? record.owner || '' : record.agent;
+    return record.group_name || '';
+  }
+  function title(key, labels) {
+    if (mode === 'state') return labels[key] || key;
+    if (mode === 'scope') return key === 'personal' ? '个人记录' : '共享看板';
+    if (mode === 'member') return key ? activityName(key) : '未分配';
+    return key || '未分组';
+  }
+  function render(type, items, labels, node) {
+    controls(type, items);
+    const container = $(type + '-list');
+    container.classList.toggle('grouped-board', mode !== 'default' && !!items.length);
+    if (mode === 'default' || !items.length) return false;
+    const buckets = new Map();
+    for (const item of items) {
+      const id = by(type, item);
+      if (!buckets.has(id)) buckets.set(id, []);
+      buckets.get(id).push(item);
+    }
+    const keys = Array.from(buckets.keys()).sort((a, b) => mode === 'state' ?
+      Object.keys(labels).indexOf(a) - Object.keys(labels).indexOf(b) :
+      !b ? -1 : !a ? 1 : title(a, labels).localeCompare(title(b, labels), 'zh-CN', { numeric: true }));
+    container.replaceChildren(...keys.map(key => {
+      const details = el('details', 'group-section');
+      const saved = [type, mode, key].join('|');
+      details.open = !folded.has(saved);
+      details.ontoggle = () => {
+        if (details.isConnected) details.open ? folded.delete(saved) : folded.add(saved);
+      };
+      const heading = el('summary');
+      const rows = buckets.get(key);
+      heading.append(el('strong', '', title(key, labels)), summary(type, rows));
+      const grid = el('div', 'group-cards ' + type + '-cards');
+      grid.append(...rows.map(node));
+      details.append(heading, grid);
+      return details;
+    }));
+    return true;
+  }
+  function names() {
+    const names = new Set([...(state.snapshot?.tasks || []), ...(state.snapshot?.decisions || [])]
+      .map(row => row.group_name).filter(Boolean));
+    $('group-suggestions').replaceChildren(...Array.from(names).sort().map(name => new Option(name, name)));
+  }
+  function badge(type, item) {
+    const button = action(item.group_name || '设置分组', () => {
+      editing = { type, id: item.id, version: item.version };
+      names();
+      $('group-name').value = item.group_name || '';
+      $('group-heading').textContent = (type === 'task' ? '任务' : '决策') + ' #' + item.id + ' 的主题分组';
+      $('group-error').textContent = '';
+      $('group-editor').showModal();
+      $('group-name').focus();
+    }, 'group-badge');
+    button.title = item.group_name ? '调整主题分组 · ' + item.group_name : '选择或新建主题分组';
+    if (type === 'task' && item.dispatch_active) {
+      button.disabled = true;
+      button.title = '执行中的任务待本次交付后调整分组';
+    }
+    return button;
+  }
+  function setup() {
+    $('group-cancel').onclick = () => $('group-editor').close();
+    $('group-form').onsubmit = async event => {
+      event.preventDefault();
+      const button = event.currentTarget.querySelector('[type=submit]');
+      if (button.disabled) return;
+      button.disabled = true;
+      try {
+        await api('card.group', { ...editing, group_name: $('group-name').value.trim() });
+        $('group-editor').close();
+        notify('已更新主题分组');
+        await refresh(true);
+      } catch (error) { $('group-error').textContent = error.message; }
+      finally { button.disabled = false; }
+    };
+  }
+  function reveal(node) {
+    const section = node?.closest('.group-section');
+    if (section) section.open = true;
+  }
+  return { render, badge, setup, reveal, names };
+})();
+
 // Cards, dispatches and delivery cursors use the same room snapshot. Capture
 // versions when the user opens a dialog so a poll cannot retarget a submission.
 function showTask(id) {
   switchView('tasks');
   const card = id && $('task-' + id);
   if (!card) { notify('当前列表里没有这张任务卡'); return; }
+  boardGroups.reveal(card);
   card.focus({ preventScroll: true });
   card.scrollIntoView({ block: 'center' });
 }
@@ -14,6 +156,9 @@ function taskNode(task) {
   card.tabIndex = -1;
   const meta = el('div', 'meta');
   meta.append(el('span', '', '#' + task.id), el('span', '', '创建人'), member(task.creator));
+  if (task.visibility === 'personal') meta.append(el('span', 'workflow-tag personal', '个人'));
+  meta.append(boardGroups.badge('task', task));
+  if ($('task-list').classList.contains('grouped-board')) meta.append(el('span', 'task-state ' + task.state, states[task.state]));
   card.append(meta, el('h3', '', task.title));
   if (task.description) card.append(RoomMarkdown.render(task.description));
   const links = el('div', 'task-links');
@@ -25,7 +170,7 @@ function taskNode(task) {
     if (task.result_id) {
       links.append(action('查看结果 #' + task.result_id, () => jump(task.result_id)));
       if (task.state === 'doing') links.append(el('span', 'badge', '待验收'));
-    } else if (task.dispatch_active) links.append(el('span', 'badge', task.dispatch_stage === 'talk_queued' ? '排队中' :
+    } else if (task.dispatch_active) links.append(el('span', 'badge', task.dispatch_stage === 'peer_wait' ? '等待同伴' : task.dispatch_stage === 'talk_queued' ? '排队中' :
       task.activity === 'approval' ? '待审核' : task.activity === 'input' ? '等你输入' :
       task.dispatch_stage === 'talk_read' ? '处理中' : '等待接收'));
   }
@@ -68,7 +213,7 @@ function taskNode(task) {
   };
   controls.append(select);
   card.append(controls);
-  if (!task.dispatch_active && task.state !== 'done') {
+  if (task.visibility !== 'personal' && !task.dispatch_active && task.state !== 'done') {
     const buttons = el('div', 'task-actions');
     buttons.append(action(task.dispatch_id ? '再次派发' : '派发任务', () => edit('task', task), 'dispatch-button'));
     if (task.result_id) buttons.append(action('验收完成',
@@ -79,6 +224,7 @@ function taskNode(task) {
 }
 
 function renderTasks(tasks) {
+  if (boardGroups.render('task', tasks, states, taskNode)) return;
   const columns = Object.entries(states).map(([key, title]) => {
     const section = el('section', 'column');
     const items = tasks.filter(task => task.state === key);
@@ -108,7 +254,7 @@ function renderTaskSync(snapshot) {
   $('sync-tasks').title = $('sync-tasks').disabled ? '有任务更新且成员空闲时可用' : '选择成员并核对摘要';
 }
 
-function edit(type, card = null, origin = null) {
+function edit(type, card = null, origin = null, relatedTask = null) {
   const task = type === 'task';
   const rows = state.snapshot?.task_sync || [];
   state.editing = { type, card, origin, rows };
@@ -121,7 +267,28 @@ function edit(type, card = null, origin = null) {
   $('description').maxLength = task ? 4000 : 8000;
   $('title').readOnly = $('description').readOnly = dispatch;
   $('title').value = card?.title || '';
-  $('description').value = card?.description || '';
+  boardGroups.names();
+  $('edit-group-label').hidden = !!card;
+  const group = $('edit-group');
+  group.value = card?.group_name || relatedTask?.group_name || '';
+  const related = $('decision-task');
+  $('decision-task-label').hidden = task || !!card;
+  if (!task && !card) {
+    const available = state.snapshot.tasks.filter(t => t.visibility !== 'personal');
+    related.replaceChildren(new Option('独立记录', ''),
+      ...available.map(t => new Option('#' + t.id + ' · ' + t.title, t.id)));
+    let inherited = group.value;
+    related.value = relatedTask?.id || '';
+    related.onchange = () => {
+      const next = available.find(t => t.id === Number(related.value))?.group_name || '';
+      if (group.value === inherited) group.value = next;
+      inherited = next;
+    };
+  }
+  $('task-chat-label').hidden = !task;
+  $('task-chat').value = state.snapshot?.settings?.discussion === false ? 'none' : 'allow';
+  $('task-chat').disabled = state.snapshot?.settings?.discussion === false;
+  $('description').value = (task ? card?.description : card?.body) || '';
   if (origin?.agent === 'web') $('title').value = Array.from((origin.body || '').trim().split('\n')[0]).slice(0, 90).join('');
   $('task-origin').hidden = !(origin || card?.origin_id);
   $('task-origin').textContent = origin ? '将引用消息 #' + origin.id + ' 的原文。请在下面写明你要派发的任务。' :
@@ -136,6 +303,7 @@ function edit(type, card = null, origin = null) {
   if (card && rows.some(row => row.name === card.owner)) recipient.value = card.owner;
   recipient.onchange = () => {
     const selected = recipient.value;
+    $('task-chat-label').hidden = !task || !selected;
     roomWorkspaces.task(task && selected);
     $('edit-submit').textContent = !task ? '确认决策' : dispatch ? '确认派发' : selected ? '保存并派发' : '保存';
     $('edit-submit').disabled = dispatch && !selected;
@@ -152,6 +320,8 @@ function edit(type, card = null, origin = null) {
 }
 
 function setupTasks() {
+  boardSync.setup();
+  boardGroups.setup();
   $('new-task').onclick = () => edit('task');
   $('new-decision').onclick = () => edit('decision');
   $('cancel').onclick = () => $('editor').close();
@@ -164,15 +334,17 @@ function setupTasks() {
     button.disabled = true;
     const { type, card, origin, rows } = state.editing;
     try {
+      const group_name = $('edit-group').value.trim();
       const actor = type === 'task' && rows.find(r => r.name === $('task-recipient').value);
       if (type === 'task') {
         const data = card ? { id: card.id, version: card.version, instruction: $('dispatch-instruction').value.trim() } :
-          { title, desc: body, origin_id: origin?.id };
+          { title, group_name, desc: body, origin_id: origin?.id };
         Object.assign(data, roomWorkflow.selection());
-        if (actor) Object.assign(data, { assignee: actor.name, contact: actor.contact, work_binding: roomWorkspaces.binding(actor.name) });
+        if (actor) Object.assign(data, { discussion: $('task-chat').value, assignee: actor.name, contact: actor.contact, work_binding: roomWorkspaces.binding(actor.name) });
         await api(card ? 'task.dispatch' : 'task.add', data);
       } else {
-        const record = { title, body, scope: $('decision-room').checked ? 'room' : 'related' };
+        const record = { title, body, group_name, scope: $('decision-room').checked ? 'room' : 'related' };
+        if (!card && $('decision-task').value) record.task_id = Number($('decision-task').value);
         if (card) Object.assign(record, { id: card.id, version: card.version, status: 'confirmed' });
         await api(card ? 'decision.review' : 'decision.add', record);
       }

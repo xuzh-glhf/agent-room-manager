@@ -257,8 +257,6 @@ a.file-name:hover, a.file-name:focus-visible { text-decoration: underline; color
 .quota-row { border: 1px solid var(--line); padding: 9px 12px; border-radius: 10px; background: white; font-size: 13px }
 .quota-row small { color: var(--muted) }
 .quota-row p { margin: 4px 0 0; white-space: pre-line; font-variant-numeric: tabular-nums; line-height: 1.65; overflow-wrap: anywhere }
-#quota-mode { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; font-size: 12px; color: #265d54; padding: 8px 11px; margin-bottom: 9px; background: #edf8f5; border-radius: 8px }
-#quota-mode button { font-size: 12px }
 @media(max-width:500px) { #compose .toolbar { flex-wrap: wrap } #compose .toolbar select { max-width: 96px } #quota-panel { padding: 10px 12px } }
 .toolbar { display: flex; align-items: center; gap: 12px; justify-content: flex-end }
 .toolbar select, .task select { color: var(--muted); padding: 6px; font-size: 13px }
@@ -317,6 +315,9 @@ aside { display: grid; gap: 16px }
 .workflow-tag.archived { background: #f2f3f8; color: var(--muted) }
 .workflow-links { font-size: 12px; line-height: 1.5; color: var(--muted); margin-top: 9px; overflow-wrap: anywhere }
 .workflow-links .link { font-size: inherit }
+.exchange-item { border-inline-start: 2px solid #d2d9f7; padding-left: 10px; margin-top: 10px; line-height: 1.55 }
+.exchange-item p { margin: 3px 0; overflow-wrap: anywhere }
+.exchange-item .workflow-links { margin: 0; gap: 3px 9px }
 .position { font-size: 12px; padding-inline: 9px; border-radius: 6px }
 .position.oppose { background: #fff1e8; color: #914329 }
 .review-actions { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 14px }
@@ -346,6 +347,25 @@ button.card-feedback:hover { text-decoration: underline }
 #decision-choices .check-row { color: var(--ink); font-weight: 400; padding: 7px 0 }
 #decision-context .decision-line summary { color: var(--ink); font-weight: 500 }
 #editor { width: min(540px, 92vw) }
+#full-sync-dialog { width: min(610px, 94vw); padding: clamp(15px, 3vw, 25px); overflow-wrap: anywhere }
+#tasks > .heading, #decisions > .heading, #tasks > .heading .toolbar, #decisions > .heading .toolbar,
+#full-sync-dialog .toolbar { flex-wrap: wrap; gap: 8px }
+#decision-task { display: block; width: 100%; margin-top: 6px; font-weight: 400 }
+#full-inventory, .sync-change p { white-space: pre-wrap }
+#full-sync-dialog h3 { font-size: 15px; margin: 18px 0 6px }
+.board-history-status { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: 12px; align-items: center; margin-block: 8px }
+.board-history-status .link { font-size: inherit }
+#full-choices, #full-review { border-block: 1px solid var(--line); margin-block: 10px }
+#full-review { padding-bottom: 10px }
+#full-review h3 { margin-top: 10px }
+#full-evidence { margin: 6px 0 16px }
+#full-warning, .sync-alert { color: #a63635; font-size: 13px }
+#full-warning:not(:empty) { margin-bottom: 10px }
+.sync-change { margin-top: 5px; padding: 10px 12px; background: #f5f7fc; border-radius: 10px }
+.sync-change small { color: var(--muted); display: block; margin-top: 6px }
+#full-sync-dialog summary { font-size: 13px; color: var(--brand); cursor: pointer; font-weight: 550 }
+.sync-change p { margin: 6px 0; line-height: 1.6; font-size: 13px }
+.sync-change .sync-proposed { background: #e5f4ec; color: #205747; padding: 8px 10px; border-radius: 7px }
 #agents { display: grid; grid-template-columns: minmax(0,1.3fr) minmax(0,1fr); gap: 18px; align-items: start }
 .member-column { display: grid; gap: 18px; min-width: 0; grid-template-columns: minmax(0,1fr) }
 #agents .panel { padding: 19px 22px }
@@ -463,17 +483,16 @@ button.card-feedback:hover { text-decoration: underline }
 #admin-options label { display: flex; align-items: center; cursor: pointer; font-weight: 600 }
 .admin-permissions { display: flex; gap: 6px 14px; flex-wrap: wrap }
 #admin-options input { accent-color: var(--brand); margin: 0 6px 0 0 }
-#member-plan { flex-basis: 100%; border-top: 1px solid #dfe1fa; margin-top: 3px; padding-top: 6px; display: flex; align-items: flex-start; gap: 6px 14px }
-#allow-members { flex: none; line-height: 1.7 }
-#member-preview { line-height: 1.7; overflow-wrap: anywhere; max-height: 66px; overflow-y: auto }
-#member-preview:has(.new-invites) { flex: 1 1 290px; min-width: 0; max-height: min(24vh, 164px) }
-.new-invites { display: grid; gap: 4px; width: 100% }
-.new-invite-group { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding-left: 9px; border-left: 2px solid #b3b7ed }
-.new-invite-names { color: var(--ink); font-weight: 600 }
-.invite-onboarding { color: var(--muted) }
-#member-preview > .link { margin-left: 10px; font-size: inherit }
-#member-plan.issue { color: #953e1b }
-.conversation:has(#member-plan:not([hidden])):has(#admin-options:not([hidden])) { min-height: 595px }
+#admin-review { max-height: min(30vh, 270px); overflow-y: auto; margin-bottom: 10px; font-size: 13px }
+.review-card { padding: 10px 14px; border: 1px solid #dadcf8; border-radius: 10px; background: #f7f8ff }
+.review-card + .review-card { margin-top: 8px }
+.review-title, .review-choice { display: flex; align-items: center; gap: 6px 14px }
+.review-title { flex-wrap: wrap; color: var(--muted) }
+.review-title strong { color: var(--brand) }
+.review-title button, .review-choice button { margin-left: auto; flex-shrink: 0 }
+.review-choice { padding-top: 7px; line-height: 1.6; overflow-wrap: anywhere; white-space: pre-wrap }
+.review-choice + .review-choice { margin-top: 7px; border-top: 1px solid #e1e4f6 }
+.review-choice button { padding: 6px 12px; font-size: 13px }
 .protocol, .badge { font-size: 12px; font-weight: 550; padding: 3px 9px; border-radius: 7px; flex-shrink: 0 }
 .protocol { color: var(--muted); background: #f4f5f9; font: 12px/1.5 Consolas, monospace }
 .badge { color: var(--brand); background: var(--tint) }
@@ -639,10 +658,7 @@ dialog input, dialog textarea { display: block; margin-top: 6px; width: 100%; re
 .sync-member { background: #e8eafe; color: #4045bd; border-radius: 7px; padding: 4px 9px; overflow-wrap: anywhere }
 .sync-member.current { color: #077559; background: #e3f4ef }
 .admin-actions { display: flex; gap: 4px 10px; flex-wrap: wrap }
-#member-preview:has(.candidate-list) { max-height: 152px; width: 100% }
-.candidate-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 }
-.candidate { font-size: 12px; color: var(--brand); padding: 5px 8px; text-align: left; overflow-wrap: anywhere; min-width: 0 }
-#editor, #task-sync-dialog, #rights-dialog { width: min(540px, 94vw) }
+#editor, #task-sync-dialog, #preferences-dialog, #rights-dialog { width: min(540px, 94vw) }
 #invitation { width: min(570px, 94vw) }
 .dialog-help, .catalog-info { color: var(--muted); margin: 9px 0 14px; font-size: 13px; overflow-wrap: anywhere }
 .catalog-info { display: flex; gap: 8px; justify-content: space-between; align-items: center; font-size: 12px }
@@ -666,10 +682,56 @@ dialog label.check-row { display: flex; align-items: flex-start; gap: 10px; marg
 .check-row small { display: block; font-size: 12px; line-height: 1.6; margin-top: 2px; color: var(--muted); font-weight: 400 }
 .check-row:has(:disabled) { opacity: .65; cursor: default }
 #invitation #replace-field { padding: 10px; border-radius: 8px; background: #fff1e8; color: #913c1f }
-#sync-error:not(:empty), #rights-error:not(:empty) { color: #a83940; margin: 10px 0; font-size: 13px }
+#sync-error:not(:empty), #preferences-error, #rights-error:not(:empty) { color: #a83940; margin: 10px 0; font-size: 13px }
 @media (max-width: 600px) {
   .message-actions { flex-wrap: wrap; gap: 4px }
-  #member-plan { flex-wrap: wrap }
+  .review-choice { flex-wrap: wrap }
   #task-sync-status .sync-member { font-size: 11px }
-  #editor, #task-sync-dialog, #rights-dialog, #invitation { padding: 16px }
+  #editor, #task-sync-dialog, #preferences-dialog, #rights-dialog, #invitation { padding: 16px }
+}
+
+.source-links { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 7px; font-size: 12px; color: var(--muted) }
+.source-links button { padding: 3px 9px; color: var(--brand); background: #eff1ff; border-radius: 8px }
+#preferences-form .check-row { margin-top: 12px }
+#preferences-error { color: #b32932 }
+
+.board-groups, .group-section > summary, .group-stats, .group-choices {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px
+}
+.board-groups { justify-content: space-between; margin: 12px 0 16px }
+.group-choices { padding: 4px; background: #e9ebf5; border-radius: 12px; gap: 3px }
+.group-choice { padding: 6px 12px; border: none; background: transparent; color: var(--muted); font-size: 13px; border-radius: 9px }
+.group-choice[aria-pressed=true] { color: var(--brand); background: white; box-shadow: 0 1px 5px #26265218 }
+.group-choice:hover { background: #ffffffac }
+.group-stats { color: var(--muted); font-size: 12px; gap: 6px 10px; font-variant-numeric: tabular-nums }
+.group-stats progress { width: 95px; height: 8px; accent-color: #26856a; border: 0; border-radius: 8px; overflow: hidden }
+.group-stats progress::-webkit-progress-bar { background: #dfe5ed }
+.group-stats progress::-webkit-progress-value { background: #26856a; border-radius: 8px }
+.group-stats .attention { color: #a04522 }
+.group-stats .review-count { color: var(--brand) }
+#task-list.grouped-board, #decision-list.grouped-board { display: flex; flex-direction: column; gap: 15px; align-items: stretch }
+.group-section { border: 1px solid #e0e3ef; padding: 12px 14px; border-radius: 14px; background: #eef0f8; min-width: 0 }
+.group-section > summary { padding: 2px; cursor: pointer; list-style: none; min-height: 28px }
+.group-section > summary::before { content: ""; width: 7px; height: 7px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(-45deg); margin-inline: 5px 2px }
+.group-section[open] > summary::before { transform: rotate(45deg); margin-bottom: 4px }
+.group-section > summary strong { overflow-wrap: anywhere; font-size: 15px; margin-right: auto }
+.group-section > summary:focus-visible { outline: 2px solid var(--brand); outline-offset: 4px; border-radius: 6px }
+.group-cards { display: grid; gap: 12px; margin-top: 12px; align-items: start; grid-template-columns: repeat(auto-fill, minmax(min(310px, 100%), 1fr)) }
+.group-cards.decision-cards { grid-template-columns: repeat(auto-fit, minmax(min(455px, 100%), 1fr)) }
+.group-cards .task { margin: 0; min-width: 0 }
+.group-badge, .task-state, .workflow-tag.personal { border-radius: 7px; font-size: 12px; padding: 3px 7px; font-weight: 600 }
+.group-badge { border: 1px dashed #cbd0ef; color: #474e9c; background: #f6f7ff; max-width: 100%; text-align: left; white-space: normal; overflow-wrap: anywhere }
+.group-badge:not(:disabled):hover { border-color: var(--brand); background: #edeeff }
+.workflow-tag.personal { color: #674492; background: #f3eafe }
+.task-state { color: #536078; background: #eef0f6 }
+.task-state.done { color: #216d56; background: #e2f4ee }
+.task-state.blocked { color: #9b3f27; background: #fceae5 }
+.task-state.doing { color: #305fa0; background: #e6efff }
+.progress-line.contribution { border-color: #bfcaee }
+#group-error:not(:empty) { color: #b32932; font-size: 13px }
+@media(max-width:600px) {
+  .group-choices { width: 100%; display: grid; grid-template-columns: repeat(5, minmax(0,1fr)) }
+  .group-choice { padding: 7px 1px; font-size: 12px }
+  .group-section { padding: 9px }
+  .group-stats progress { width: 65px }
 }

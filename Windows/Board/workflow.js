@@ -1,8 +1,8 @@
 // Workflow data comes exclusively from the current room snapshot. Never
 // execute markdown, task descriptions or links as board operations.
 const roomWorkflow = (() => {
-  const labels = { confirmed: '已确认', consensus: '成员共识', proposed: '待确认', archived: '已归档' };
-  const progress = { queued: '已派发', claimed: '已认领', todo: '待处理', doing: '进行中', blocked: '受阻', reply: '已回复', submitted: '已提交', done: '已完成' };
+  const labels = { personal: '个人', confirmed: '已确认', consensus: '成员共识', proposed: '待确认', archived: '已归档' };
+  const progress = { contribution: '协作补充', queued: '已派发', claimed: '已认领', todo: '待处理', doing: '进行中', blocked: '受阻', reply: '已回复', submitted: '已提交', done: '已完成' };
   const eligible = row => row.status === 'confirmed' || row.status === 'consensus';
   const stamp = ms => new Date(ms).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   const jump = id => { switchView('messages'); showOriginal(id); };
@@ -17,6 +17,7 @@ const roomWorkflow = (() => {
       render(state.snapshot.decisions);
     }
     const node = $('decision-' + id);
+    boardGroups.reveal(node);
     node?.focus({ preventScroll: true });
     node?.scrollIntoView({ block: 'center' });
   }
@@ -32,6 +33,7 @@ const roomWorkflow = (() => {
     const meta = el('div', 'meta');
     meta.append(statusTag(item.status), el('span', '', '#' + item.id + ' · v' + item.version), member(item.agent),
       el('time', '', stamp(item.created_at)));
+    meta.append(boardGroups.badge('decision', item));
     if (item.scope === 'room') meta.append(el('span', 'badge', '全房间'));
     if (item.edited_at) meta.append(el('span', '', '修订于 ' + stamp(item.edited_at)));
     node.append(meta, el('h3', '', item.title), RoomMarkdown.render(item.body));
@@ -61,7 +63,7 @@ const roomWorkflow = (() => {
     }
     const buttons = el('div', 'workflow-links review-actions');
     const editLabel = item.status === 'confirmed' ? '编辑决策' : item.status === 'archived' ? '恢复并确认' : '核对并确认';
-    buttons.append(action(editLabel, () => edit('decision', item), 'review-button'));
+    if (item.visibility !== 'personal') buttons.append(action(editLabel, () => edit('decision', item), 'review-button'));
     if (item.status !== 'archived') buttons.append(action('归档', () =>
       change('decision.review', { id: item.id, version: item.version, status: 'archived' }, '已归档，后续派发不再同步这条决策')));
     node.append(buttons);
@@ -70,7 +72,7 @@ const roomWorkflow = (() => {
 
   function render(records) {
     const match = (row, key) => key === 'current' ? row.status !== 'archived' : row.status === key;
-    const filters = { current: '未归档', proposed: '待确认', consensus: '成员共识', confirmed: '已确认', archived: '已归档' };
+    const filters = { current: '未归档', personal: '个人', proposed: '待确认', consensus: '成员共识', confirmed: '已确认', archived: '已归档' };
     $('decision-count').textContent = records.filter(d => d.status === 'proposed').length || '';
     $('decision-count').title = '待确认候选';
     $('decision-filters').replaceChildren(...Object.entries(filters).map(([key, title]) => {
@@ -79,7 +81,9 @@ const roomWorkflow = (() => {
       button.setAttribute('aria-pressed', String(filter === key));
       return button;
     }));
-    const nodes = records.filter(item => match(item, filter)).map(recordNode);
+    const selected = records.filter(item => match(item, filter));
+    if (boardGroups.render('decision', selected, labels, recordNode)) return;
+    const nodes = selected.map(recordNode);
     if (!nodes.length) nodes.push(empty('decision', records.length ? '此分类暂无记录' : '还没有决策',
       '成员会从讨论中提炼候选，你也可以直接记录已确定的结论。'));
     $('decision-list').replaceChildren(...nodes);
@@ -93,6 +97,50 @@ const roomWorkflow = (() => {
     if (event.message_id) heading.append(action('#' + event.message_id, () => jump(event.message_id)));
     line.append(heading, el('p', '', event.note));
     return line;
+  }
+
+  function taskTrail(card, task) {
+    const exchangeList = task.exchanges || [];
+    if (exchangeList.length) {
+      const log = el('details', 'workflow-log');
+      const reviews = exchangeList.filter(q => q.purpose === 'review');
+      const waiting = exchangeList.filter(q => q.replies.some(r => r.pending)).length;
+      log.append(el('summary', '', '近期协作 ' + exchangeList.length +
+        (reviews.length ? ' · 复核 ' + reviews.length : '') + (waiting ? ' · 待答 ' + waiting : '')));
+      for (const q of exchangeList) {
+        const kind = q.purpose === 'review' ? '复核' : q.purpose === 'ask' ? '提问' : '讨论';
+        const line = el('div', 'exchange-item');
+        const heading = el('div', 'workflow-links');
+        heading.append(action(kind + ' #' + q.id, () => jump(q.id)), el('span', '', activityName(q.author)));
+        const replies = el('div', 'workflow-links');
+        for (const row of q.replies) {
+          const who = activityName(row.reader);
+          if (row.id) replies.append(action(who + ' · #' + row.id, () => jump(row.id)));
+          else replies.append(el('span', '', who + (row.pending ? ' · 等待答复' :
+            row.stage === 'done' ? ' · 已略过' : row.stage === 'cancelled' ? ' · 已取消' : ' · 未送达')));
+        }
+        line.append(heading, el('p', '', q.subject), replies);
+        log.append(line);
+      }
+      card.append(log);
+    }
+    const records = state.snapshot.decisions.filter(d => d.task_id === task.id);
+    if (records.length) {
+      const list = el('details', 'workflow-log');
+      const pending = records.filter(d => d.status === 'proposed').length;
+      list.append(el('summary', '', '关联决策 ' + records.length + (pending ? ' · 待确认 ' + pending : '')));
+      for (const item of records) {
+        const line = el('div', 'workflow-links');
+        line.append(statusTag(item.status), action('#' + item.id + ' ' + item.title, () => showDecision(item.id)));
+        list.append(line);
+      }
+      card.append(list);
+    }
+    if (task.visibility !== 'personal') {
+      const controls = el('div', 'workflow-links');
+      controls.append(action('记录决策', () => edit('decision', null, null, task)));
+      card.append(controls);
+    }
   }
 
   function taskDetails(card, task) {
@@ -125,6 +173,7 @@ const roomWorkflow = (() => {
         links.append(action('#' + row.id + (eligible(row) ? '' : ' · 暂停同步'), () => showDecision(row.id)));
       card.append(links);
     }
+    taskTrail(card, task);
   }
 
   function messageLinks(node, id) {
@@ -135,8 +184,10 @@ const roomWorkflow = (() => {
     const reported = new Set(receipts.filter(r => r.outcome === 'applied').map(r => r.task_id));
     const tasks = state.snapshot.tasks.filter(t => !reported.has(t.id) && (t.result_id === id ||
       t.progress?.some(p => p.message_id === id && p.message_id !== t.message_id)));
-    const decisions = state.snapshot.decisions.filter(d => d.source === id || d.review_source === id);
-    const signature = tasks.map(t => t.id + '.' + t.version).join(',') + '/' +
+    const related = state.snapshot.tasks.filter(t => !reported.has(t.id) && !tasks.includes(t) &&
+      t.exchanges?.some(q => q.id === id || q.replies.some(row => row.id === id)));
+    const decisions = state.snapshot.decisions.filter(d => (d.source === id || d.review_source === id) && !receipts.some(r => r.decision_id === d.id));
+    const signature = related.map(t => t.id).join(',') + '/' + tasks.map(t => t.id + '.' + t.version).join(',') + '/' +
       decisions.map(d => d.id + '.' + d.version).join(',') + '/' + JSON.stringify(receipts);
     if (links.dataset.key === signature) return;
     links.dataset.key = signature;
@@ -145,13 +196,19 @@ const roomWorkflow = (() => {
       receipts.every(r => r.action === 'transfer') ? '文件交接' : '看板回执'));
     for (const row of receipts) {
       const task = state.snapshot.tasks.find(t => t.id === row.task_id);
-      const prefix = row.task_id ? '任务 #' + row.task_id + ' · ' : row.action === 'transfer' && receipts.length > 1 ? '文件交接 · ' : '';
+      const decision = state.snapshot.decisions.find(d => d.id === row.decision_id);
+      const prefix = row.decision_id ? '决策 #' + row.decision_id + ' · ' : row.task_id ? '任务 #' + row.task_id + ' · ' : row.action === 'transfer' && receipts.length > 1 ? '文件交接 · ' : '';
       const rejected = row.outcome === 'rejected';
       const result = rejected ? (row.action === 'claim' ? '未认领' : '未更新') + '（' + row.detail + '）' : row.detail;
       const style = 'card-feedback ' + (rejected || row.outcome === 'blocked' ? 'rejected' : 'recorded');
-      const chip = task ? action(prefix + result, () => showTask(task.id), style) : el('span', style, prefix + result);
-      chip.title = [task?.title, row.version && '操作时版本 v' + row.version].filter(Boolean).join(' · ');
+      const chip = decision ? action(prefix + result, () => showDecision(decision.id), style) : task ? action(prefix + result, () => showTask(task.id), style) : el('span', style, prefix + result);
+      chip.title = [task?.title || decision?.title, row.version && '操作时版本 v' + row.version].filter(Boolean).join(' · ');
       links.append(chip);
+    }
+    for (const task of related) {
+      const link = action('关联任务 #' + task.id, () => showTask(task.id));
+      link.title = task.title;
+      links.append(link);
     }
     for (const task of tasks) {
       const event = task.progress?.find(p => p.message_id === id);
@@ -179,7 +236,7 @@ const roomWorkflow = (() => {
     const { type, card, origin } = state.editing;
     if (type !== 'task') return;
     const data = { ...selection(), id: card?.id, version: card?.version, origin_id: origin?.id,
-      title: $('title').value.trim(), desc: $('description').value.trim(), instruction: $('dispatch-instruction').value.trim() };
+      group_name: $('edit-group').value.trim() };
     if (data.decisions.length > 6) { box.textContent = '最多指定 6 条决策。'; return; }
     timer = setTimeout(async () => {
       try {
@@ -225,7 +282,7 @@ const roomWorkflow = (() => {
     if (!list.childElementCount) list.append(el('p', '', '暂无已确认决策或成员共识。'));
     $('decision-preview').textContent = '正在匹配…';
     $('pinned-only').onchange = preview;
-    for (const id of ['title', 'description', 'dispatch-instruction']) $(id).oninput = preview;
+    $('edit-group').oninput = preview;
     preview();
   }
   return { configure, selection, render, taskDetails, messageLinks };

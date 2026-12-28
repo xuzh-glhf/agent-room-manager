@@ -1,0 +1,135 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace AgentRoom
+{
+    internal sealed partial class RoomStore
+    {
+        // Only exact, explicitly selected room IDs cross a conversation boundary.
+        // Never traverse reply chains or parse numbers out of prose/code.
+        const int ReferenceLimit = 3, ReferenceChars = 32000, MaxReadsPerDelivery = 6;
+
+        readonly Dictionary<string, Queue<long>> memberLookups = new Dictionary<string, Queue<long>>(StringComparer.OrdinalIgnoreCase);
+
+        void LimitMemberLookup(string reader, int id)
+        {
+            // A room_message fetch for a missing original is a narrow tool.
+            // Rate-limit it independently of RPC sessions and cursor updates.
+            Queue<long> recent;
+            if (!memberLookups.TryGetValue(reader, out recent))
+                memberLookups[reader] = recent = new Queue<long>();
+            long now = Shared.Now;
+            while (recent.Count != 0 && recent.Peek() < now - 60000) recent.Dequeue();
+            if (recent.Count >= 6) throw new InvalidOperationException("按编号补读过于频繁，每位成员每分钟最多 6 次。");
+            recent.Enqueue(now);
+            SourceIds(new Map { { "refs", new[] { id } } }, "refs");
+        }
+
+        static void LimitHistory(List<Map> rows, bool newest)
+        {
+            // Keep whole messages. A cursor advances only over delivered rows.
+            int characters = ReferenceChars;
+            if (newest) rows.Reverse();
+            int keep = 0;
+            foreach (var item in rows)
+            {
+                characters -= item.Text("body").Length;
+                if (characters < 0 && keep > 0) break;
+                keep++;
+            }
+            if (keep < rows.Count) rows.RemoveRange(keep, rows.Count - keep);
+            if (newest) rows.Reverse();
+        }
+
+        int[] SourceIds(Map request, string key)
+        {
+            if (!request.ContainsKey(key)) return new int[0];
+            var array = request[key] as IList;
+            if (array == null || array.Count < 1 || array.Count > ReferenceLimit)
+                throw new ArgumentException("每次可引用 1–3 个具体消息编号。");
+            var ids = new HashSet<int>();
+            foreach (var value in array)
+                if (!(value is int) || (int)value < 1 || !ids.Add((int)value))
+                    throw new ArgumentException("请使用互不重复的正整数消息编号。");
+            int length = 0;
+            foreach (int id in ids)
+            {
+                var record = db.One(@"SELECT m.body FROM messages m WHERE m.id=? AND m.agent NOT IN (?,?)
+                    AND NOT EXISTS(SELECT 1 FROM room_jobs j WHERE j.source=m.id
+                        AND j.category IN ('mention','members','invite','directory','alignment'))",
+                    id, CodexLink.Admin, "AntigravityRoomAdmin");
+                if (record == null) throw new ArgumentException("消息 #" + id + " 不在本房间可供协作引用的消息中。");
+                length += record.Text("body").Length;
+            }
+            if (length > ReferenceChars) throw new ArgumentException("引用原文合计超过 32000 字，请只选必要的消息。");
+            return ids.ToArray();
+        }
+
+        Map SourceRecord(int id)
+        {
+            var row = db.One("SELECT id,agent,kind,body FROM messages WHERE id=?", id);
+            if (row == null) throw new InvalidOperationException("引用原文已不可用。");
+            row["author"] = row.Text("agent") == "web" ? "用户" : names.Display(row.Text("agent"));
+            row.Remove("agent");
+            // File content, filesystem paths and parent messages are not inherited.
+            row["attachments"] = db.Query("SELECT filename FROM room_attachments WHERE message_id=? ORDER BY rowid", id);
+            return row;
+        }
+
+        Map CollaborationData(Discussion session)
+        {
+            var items = new List<Map>();
+            int remaining = ReferenceChars;
+            foreach (var response in session.Received)
+            {
+                var item = new Map(response);
+                int question = item.Number("question");
+                if (question > 0) item["question_text"] = SourceRecord(question).Text("body");
+                int answer = item.Number("answer");
+                if (answer > 0)
+                {
+                    var row = SourceRecord(answer);
+                    if (row.Text("body").Length <= remaining)
+                    {
+                        item["original"] = row;
+                        remaining -= row.Text("body").Length;
+                    }
+                    else { item["fetch_required"] = true; response["fetch_required"] = true; }
+                }
+                items.Add(item);
+            }
+            return new Map {
+                { "enabled", CanDiscuss(session) },
+                { "peers", CanDiscuss(session) ? PeerDirectory(session.Scope, session.Speaker.Text("reader")) : new List<Map>() },
+                { "references", session.References.Select(SourceRecord).ToList() },
+                { "inbox", items }, { "reads_left", MaxReadsPerDelivery - session.Fetched.Count }
+            };
+        }
+
+        void RequestSources(Discussion session, Map request)
+        {
+            int[] ids = SourceIds(request, "fetch");
+            if (ids.Length == 0 || ids.Any(id => id == session.Topic || id == session.Parent ||
+                session.References.Contains(id) || session.Fetched.Contains(id)) ||
+                session.Fetched.Count + ids.Length > MaxReadsPerDelivery)
+                throw new ArgumentException("请只补取确实缺失的消息，每项工作最多补读 6 条，不要重复取件。");
+            foreach (int id in ids)
+            {
+                session.Fetched.Add(id);
+                session.Incoming.Add(new Map { { "answer", id }, { "requested", true } });
+            }
+            session.Yielding = true;
+        }
+
+        void AcknowledgeContext(Discussion session, string actor)
+        {
+            foreach (int id in session.References.Concat(session.Received.Where(i => !i.Flag("fetch_required")).Select(i => i.Number("answer"))).Where(i => i > 0).Distinct())
+            {
+                var row = db.One("SELECT agent FROM messages WHERE id=?", id);
+                if (row != null && !Paths.Same(row.Text("agent"), actor)) MarkRead(id, actor);
+            }
+        }
+    }
+}

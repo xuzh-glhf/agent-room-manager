@@ -57,15 +57,15 @@ function renderAdministration(snapshot) {
     node.tabIndex = -1;
     const heading = el('div', 'job-title');
     const labels = { done: '已完成', joined: '已加入', declined: '未接受', cancelled: '已取消', failed: '未完成',
-      queued: '排队中', codex_ready: '待邀请', reviewing: '待取件', review_dispatch: '待接收', review_read: '判断中', forwarded: '待转交',
+      await_user: '待确认', clarify: '待补充', queued: '排队中', codex_ready: '待邀请', reviewing: '待取件', review_dispatch: '待接收', review_read: '判断中', forwarded: '待转交',
       ag_wait: '已转交', ag_read: '已领取', approved: '已确认', inviting: '邀请中', accepting: '等候加入',
-      talk_queued: '排队中', talk_ready: '待连接', talk_wait: '待接收', talk_read: '已读', ag_starting: '等待接管', reconciling: '核对回执' };
+      peer_wait: '等待同伴答复', talk_queued: '排队中', talk_ready: '待连接', talk_wait: '待接收', talk_read: '已读', ag_starting: '等待接管', reconciling: '核对回执' };
     const subject = job.category === 'test' ? '双端联通测试' :
       job.category === 'connector' ? '更新 Antigravity 监听器' :
       job.category === 'directory' ? '同步 Codex 远程目录' :
       job.category === 'alignment' ? 'RoomAdmin 状态对齐 · 问候 #' + job.source :
-      job.category === 'discussion' ? ({ direct: '处理消息', light: '少量讨论', deep: '大量讨论',
-        task_sync: '同步任务板', align_share: '补充进度并确认分工', align_join: '接收交接并确认分工' }[job.mode] || '自动讨论') + ' · 消息 #' + job.source :
+      job.category === 'discussion' ? ({ direct: '处理消息', ask: '成员提问', discuss: '主动讨论',
+        task_sync: '同步任务板', align_share: '补充进度并确认分工', align_join: '接收交接并确认分工' }[job.mode] || '成员交流') + ' · 消息 #' + job.source :
       job.category === 'members' ? '管理操作 · 消息 #' + job.source :
       job.category === 'mention' ? '提及 RoomAdmin · 消息 #' + job.source :
       (job.mode === 'new' ? '新建智能体' : job.mode === 'resume' ? '恢复空会话邀请' : '邀请已有智能体');
@@ -119,9 +119,37 @@ function renderAdministration(snapshot) {
   $('request-list').replaceChildren(...jobs);
 }
 
+function setupRoomPreferences() {
+  const dialog = $('preferences-dialog');
+  let version;
+  $('preferences-open').onclick = () => {
+    const settings = state.snapshot?.settings;
+    if (!settings) return;
+    version = settings.version;
+    for (const key of ['discussion', 'onboarding']) $('preferences-' + key).checked = settings[key];
+    $('preferences-error').textContent = '';
+    dialog.showModal();
+  };
+  $('preferences-cancel').onclick = () => dialog.close();
+  $('preferences-form').onsubmit = async event => {
+    event.preventDefault();
+    const button = event.currentTarget.querySelector('[type=submit]');
+    if (button.disabled) return;
+    button.disabled = true;
+    try {
+      await api('room.settings', { version, discussion: $('preferences-discussion').checked, onboarding: $('preferences-onboarding').checked });
+      dialog.close();
+      notify('已保存本房间的协作设置');
+      await refresh(true);
+    } catch (error) { $('preferences-error').textContent = error.message; }
+    finally { button.disabled = false; }
+  };
+}
+
 function setupAdminPermissions() {
   const rights = [
-    ['invite', '邀请成员', '新建智能体，或邀请已保存的对话。'],
+    ['settings', '房间设置', '调整成员讨论和入房对齐。管理权限始终由你决定。'],
+    ['invite', '邀请和别名', '新建智能体、邀请已有对话，或设置普通成员的房间别名。'],
     ['projects', '跨项目邀请', '允许在当前项目之外查找并邀请已有对话。'],
     ['remote', '远程邀请', '可用 Codex Remote Control 直接邀请已有对话，也可另选 SSH。'],
     ['remove', '移除和替换', '需要用户核对变更。保留原对话和房间记录。'],
@@ -174,6 +202,7 @@ function setupAdminPermissions() {
 
 function setupInvitations() {
   setupAdminPermissions();
+  setupRoomPreferences();
   const dialog = $('invitation');
   const form = $('invite-form');
   const client = $('invite-client');

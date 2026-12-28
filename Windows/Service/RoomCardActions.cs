@@ -14,27 +14,25 @@ namespace AgentRoom
         void PrepareCardActions(Discussion session)
         {
             string reader = session.Speaker.Text("reader");
-            session.CardActionsAllowed = session.Direct || db.One(@"SELECT id FROM room_jobs
-                WHERE category='discussion' AND mode='direct' AND source=? AND note=? AND stage='done'",
-                session.Topic, reader) != null;
-            var instruction = db.One("SELECT body FROM messages WHERE id=?", session.Topic);
-            string text = instruction == null ? "" : instruction.Text("body");
-            var ids = Regex.Matches(text, @"[#＃]\s*([1-9][0-9]{0,8})(?!\d)").Cast<Match>()
-                .Select(m => m.Groups[1].Value).Distinct().Take(60);
-            var rows = db.Query(@"SELECT t.id,substr(t.title,1,80) AS title,t.state,t.owner,v.version,
+            session.CardActionsAllowed = true;
+            LoadPersonalRecords(session);
+            var rows = db.Query(@"SELECT t.id,substr(t.title,1,80) AS title,t.state,t.owner,v.version,v.group_name,
+                    CASE WHEN v.personal_key='' THEN 'shared' ELSE 'personal' END AS visibility,
                     CASE WHEN j.ended=0 OR d.result IS NOT NULL THEN 1 ELSE 0 END AS locked
                 FROM tasks t JOIN room_task_meta v ON v.task_id=t.id
                 LEFT JOIN room_dispatches d ON d.task_id=t.id LEFT JOIN room_jobs j ON j.id=d.job_id
-                WHERE t.state<>'done' ORDER BY (instr(?3,','||t.id||',')>0) DESC,
-                    (v.origin_id=?1) DESC,coalesce(t.owner=?2,0) DESC,t.updated_at DESC,t.id DESC LIMIT 61",
-                session.Topic, reader, "," + string.Join(",", ids) + ",");
-            session.MoreOpenTasks = rows.Count > 60;
-            session.OpenTasks = rows.Take(60).ToList();
+                WHERE t.state<>'done' AND (v.personal_key='' OR v.personal_key=?3) ORDER BY
+                    (t.id=?4) DESC,coalesce(v.origin_id=?1,0) DESC,coalesce(t.owner=?2,0) DESC,t.updated_at DESC,t.id DESC LIMIT 25",
+                session.Topic, reader, BoardKey(reader), session.ContextTask);
+            session.MoreOpenTasks = rows.Count > 24;
+            session.OpenTasks = rows.Take(24).ToList();
             foreach (var item in session.OpenTasks)
             {
                 string owner = item.Text("owner");
                 bool editable = session.CardActionsAllowed && item.Number("locked") == 0;
-                item["claimable"] = editable && owner.Length == 0;
+                item["claimable"] = editable && owner.Length == 0 && item.Text("visibility") == "shared";
+                if (item.Number("id") == session.ContextTask || Paths.Same(owner, reader))
+                    item["contributions"] = ContributionNotes(item.Number("id"), 3);
                 item["can_update"] = editable && Paths.Same(owner, reader);
                 item["owner"] = names.Display(owner);
                 item.Remove("locked");
@@ -46,11 +44,13 @@ namespace AgentRoom
             db.Query(@"CREATE TABLE IF NOT EXISTS room_task_feedback (
                 id INTEGER PRIMARY KEY,message_id INTEGER NOT NULL,channel TEXT NOT NULL,task_id INTEGER,
                 action TEXT NOT NULL,outcome TEXT NOT NULL,detail TEXT NOT NULL,version INTEGER)");
+            if (!db.Query("PRAGMA table_info(room_task_feedback)").Any(c => c.Text("name") == "decision_id"))
+                db.Query("ALTER TABLE room_task_feedback ADD COLUMN decision_id INTEGER");
             db.Query("CREATE INDEX IF NOT EXISTS room_feedback_message ON room_task_feedback(message_id,id)");
             db.Query("CREATE INDEX IF NOT EXISTS room_feedback_channel ON room_task_feedback(channel,message_id)");
         }
 
-        const string CardFeedback = "SELECT message_id,task_id,action,outcome,detail,version FROM room_task_feedback ";
+        const string CardFeedback = "SELECT message_id,task_id,decision_id,action,outcome,detail,version FROM room_task_feedback ";
 
         List<Map> PreviousCardActions(Discussion session)
         {
@@ -102,14 +102,14 @@ namespace AgentRoom
                 CardReceipt(session, message, id, action, "unchanged", "已由本人认领");
                 return;
             }
-            if (owner.Length != 0 && !Paths.Same(owner, reader)) { reject("已有其他负责人"); return; }
+            if (owner.Length != 0 && !Paths.Same(owner, reader)) { reject("已有负责人 " + names.Display(owner) + "，当前版本 v" + card.Number("version")); return; }
             if (card.Number("dispatch_active") != 0 || card.Number("result_id") > 0)
             { reject("已有派发在执行或等待验收"); return; }
             int expected;
             if (!claimed.TryGetValue(id, out expected)) expected = shown.Number("version");
             if ((input.ContainsKey("version") && input.Number("version") != shown.Number("version")) ||
                 card.Number("version") != expected)
-            { reject("任务版本已变化，请以最新看板为准"); return; }
+            { reject("任务已更新至 v" + card.Number("version") + "，状态 " + card.Text("state") + "，请按编号补读"); return; }
             if (claim)
             {
                 if (!shown.Flag("claimable") || owner.Length > 0) { reject("本轮不可认领"); return; }
@@ -124,6 +124,13 @@ namespace AgentRoom
             if ((!shown.Flag("can_update") && !claimed.ContainsKey(id)) || !Paths.Same(owner, reader))
             { reject("仅可更新本人已认领的任务"); return; }
             string state = input.Text("state");
+            if (state == "done" && shown.Text("visibility") == "personal")
+            {
+                db.Query("UPDATE tasks SET state='done',updated_at=? WHERE id=?", Shared.Now, id);
+                ProgressEntry(id, 0, reader, "done", note != "" ? note : "已完成个人任务", message);
+                CardReceipt(session, message, id, action, "applied", "已完成个人任务");
+                return;
+            }
             if (note == "" || (state != "doing" && state != "blocked"))
             { reject("更新需要 doing 或 blocked 和简短进度说明"); return; }
             WriteProgress(id, 0, reader, state, note, message);
@@ -150,11 +157,13 @@ namespace AgentRoom
             }
         }
 
-        void RecordTaskReport(Discussion session, Map report, int message)
+        void RecordTaskReport(Discussion session, Map report, int message, bool interim = false)
         {
+            CollaborateOnCards(session, report, message);
             var claimed = new Dictionary<int, int>();
             CardActionList(session, message, report, true, claimed);
             CardActionList(session, message, report, false, claimed);
+            if (session.Peer) return;
             var progress = report.Child("progress");
             int id = progress.Number("id");
             if (session.TaskId == 0 && id > 0 &&
@@ -172,7 +181,9 @@ namespace AgentRoom
                     CardReceipt(session, message, 0, "update", "rejected", "请按编号更新原卡，未另建任务");
                 return;
             }
-            ReportWork(session, report, message);
+            if (!interim) ReportWork(session, report, message);
+            else if (progress.Count > 0 && progress.Text("state") != "submitted")
+                ReportWork(session, report, 0);
         }
     }
 }

@@ -37,8 +37,32 @@ namespace AgentRoom
         [DllImport(Library, CallingConvention = Cdecl)] static extern IntPtr sqlite3_column_text16(IntPtr stmt, int index);
         [DllImport(Library, CallingConvention = Cdecl)] static extern long sqlite3_column_int64(IntPtr stmt, int index);
         [DllImport(Library, CallingConvention = Cdecl)] static extern long sqlite3_last_insert_rowid(IntPtr handle);
+        [DllImport(Library, CallingConvention = Cdecl, CharSet = CharSet.Ansi, ExactSpelling = true)]
+        static extern IntPtr sqlite3_backup_init(IntPtr dest, string destName, IntPtr source, string sourceName);
+        [DllImport(Library, CallingConvention = Cdecl)] static extern int sqlite3_backup_step(IntPtr backup, int pages);
+        [DllImport(Library, CallingConvention = Cdecl)] static extern int sqlite3_backup_finish(IntPtr backup);
 
         Database() {}
+
+        // The connection can have a journal or a WAL. Copy the committed
+        // SQLite snapshot, not the bytes of an open room.db.
+        public void BackupTo(string file)
+        {
+            Paths.NoLinks(file);
+            using (File.Open(file, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {}
+            using (var copy = new Database())
+            {
+                copy.Check(sqlite3_open16(file, out copy.db));
+                var handle = sqlite3_backup_init(copy.db, "main", db, "main");
+                if (handle == IntPtr.Zero) throw new IOException("无法创建房间数据快照。");
+                int rc;
+                try { rc = sqlite3_backup_step(handle, -1); }
+                finally { copy.Check(sqlite3_backup_finish(handle)); }
+                if (rc != Done || copy.One("PRAGMA application_id").Number("application_id") != ApplicationId ||
+                    copy.One("PRAGMA quick_check(1)").Text("quick_check") != "ok")
+                    throw new IOException("房间快照校验未完成，已保留原始数据。");
+            }
+        }
 
         // Codex owns this database. Never run the room constructor, migrations,
         // or a read/write open against it, even if it disappears while opening.

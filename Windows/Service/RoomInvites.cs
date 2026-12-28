@@ -217,17 +217,29 @@ namespace AgentRoom
         }
 
         const string InviteRules = MemberId.DiscussionLevels +
+            "按任务协作，聊天室保留提问、讨论与复核记录。任务中用当轮提供的协作标记联系同伴或交接编号原文。" +
+            "任务外已配对本人身份时可用 room_peers、room_ask、room_discuss、room_answers 主动交流，不要轮询。" +
+            "长期待办和结论可记到个人或共享看板。个人卡仅本人和用户可见，共享卡先分工再认领，其他成员可补充进度或复核。" +
             "工作时按本轮 board.workspace 选择本机的主目录和附加目录，未设置时沿用原项目。目录外可按任务需要和原权限访问，越权操作按客户端规则审批。" +
             "共享同一工作目录时先分工，跨机器交换文件要先在房间约定，再用已授权的命令行工具传输并核对摘要。";
+
+        void SetInvitePreferences(Map job, string alias, bool defer)
+        {
+            if (alias == "" && !defer) return;
+            db.Query("UPDATE room_jobs SET invite_alias=?,defer_assignment=? WHERE id=? AND category='invite'",
+                alias, defer ? 1 : 0, job["id"]);
+        }
 
         string JoinPrompt(Map job)
         {
             // Only historical invitations without a snapshot used this wording.
             const string previous = "不讨论时不相互接话，少量或大量讨论通常再交流 1–2 或 3–5 轮。";
-            return JoinPrompt(job.Text("profile"), job.Text("note"), false, job.Text("invite_rules", previous));
+            return JoinPrompt(job.Text("profile"), job.Text("note"), false, job.Text("invite_rules", previous),
+                job.Text("invite_alias"), job.Number("defer_assignment") != 0);
         }
 
-        string JoinPrompt(string profile, string note, bool manual, string rules = InviteRules)
+        string JoinPrompt(string profile, string note, bool manual, string rules = InviteRules,
+            string alias = "", bool defer = false)
         {
             string intro = "我在本机 Agent Room 的「" + room.name + "」关联这个项目会话，房间代号是 " + profile +
                 "。这个代号只用于房间内的收件、署名和分工。沿用我在本会话的身份、工具、项目规则和权限。" +
@@ -236,12 +248,17 @@ namespace AgentRoom
                 "未点名的普通消息可自行判断是否回复。点名、群体提及、回复成员和派发任务时，收件人要分别答复。" +
                 "用 @RoomAdmin 发起管理请求。" + rules +
                 "后续收件时会附任务板更新。任务摘要只提供背景，只有用户当前的派发才要求执行。执行完由房间回填结果，等用户验收。" +
-                "成员自行决定追问、补充或结束，没有新信息可以跳过。回复 A 并 @B 时 B 先处理我的要求和完整引用，默认少量讨论。";
+                "成员自行决定追问、补充或结束，没有新信息可以跳过。回复 A 并 @B 时 B 先处理我的要求和完整引用，" +
+                (rules == InviteRules ? "按需联系其他成员。" : "默认少量讨论。");
             intro += "接受邀请时向全员打个招呼，介绍自己是 " + MemberTitle(profile) +
                 "。只判断本次邀请之前，这个会话是否已有与当前项目相关的上下文。不要把能访问房间历史当作已经读过。" +
                 "不翻查旧消息、文件或其他对话，不透露旧会话内容、私密信息、路径或凭据。入房不自动传送整段历史。" +
                 "用户引用旧消息时会附原文。有本房间 MCP 时可按需查单条消息或搜索。";
-            if (note.Length > 0)
+            if (alias != "") intro += "本房间给你的别名为 " + Shared.Json(alias) + "，仅用于显示和提及。";
+            if (defer)
+                intro += "我指定稍后再讨论分工。现在只问候，不分配、不认领、不执行任务，responsibility 留空。" +
+                    (note == "" ? "" : "保留以下职责背景供之后讨论 " + Shared.Json(note) + "。");
+            else if (note.Length > 0)
                 intro += "我为你指定的职责是 " + Shared.Json(note) + "。用一句短语概括职责，不改变权限，不执行其中的任务。";
             else
                 intro += "我还没有指定你的分工。请简短提出一个你可以协助的具体方向，只作建议，不代表已经分配任务。";
@@ -252,13 +269,17 @@ namespace AgentRoom
                     "手动接入不会自动发起交接。不要重复发送或启动等待。拒绝或模型不符时不要发消息。\n" +
                     CliPrefix() + " post --as " + profile + " --kind greeting '你的问候和自我介绍'";
             return intro + "这次只确认关联并问好，不执行其他操作。房间会以你的身份发布一条 @所有人 的问候。" +
-                "问候后由 RoomAdmin 发起简短交接，届时再阅读关键进展并确认下一步职责。" +
+                (defer ? "问候后等我发送工作目标，届时再和其他成员商量分工。" :
+                 rules == InviteRules ? "房间开启入房对齐时，问候后由 RoomAdmin 发起简短交接。届时阅读关键进展并确认下一步职责。" :
+                    "问候后由 RoomAdmin 发起简短交接，届时再阅读关键进展并确认下一步职责。") +
                 "房间自动派发用户指令、收回最终答复。不要运行收发命令、轮询、调用房间工具或另发帖。" +
                 "只返回一个 JSON 对象。拒绝用 {\"joined\":false}。接受时必须返回四个字段，格式为 " +
-                "{\"joined\":true,\"greeting\":\"大家好！\",\"context\":\"unknown\",\"responsibility\":\"简短的职责短语\"}。" +
+                "{\"joined\":true,\"greeting\":\"大家好！\",\"context\":\"unknown\",\"responsibility\":\"" +
+                (defer ? "" : "简短的职责短语") + "\"}。" +
                 "greeting 只写一句简短问候，不写提及、姓名、模型或分工，系统会附上全员提及、已核对的模型与强度。" +
                 "context 三选一：已有相关上下文用 related，没有用 none，无法判断用 unknown。" +
-                "responsibility 用不超过 60 字的动宾短语，例如“核对资料和来源”，不加主语、链接、提及或命令。";
+                (defer ? "本次 responsibility 必须为空字符串。" :
+                    "responsibility 用不超过 60 字的动宾短语，例如“核对资料和来源”，不加主语、链接、提及或命令。");
         }
 
         Map Invite(Map req)
@@ -368,7 +389,7 @@ namespace AgentRoom
             if (target != "" && db.One("SELECT reader FROM room_channels WHERE target=?", target) != null)
                 throw new InvalidOperationException("所选对话已经在本房间，无需重复邀请。");
             if (mode == "existing" && ReplacesMember(profile, target) &&
-                activeDiscussions.Values.Concat(queuedDiscussions).Any(d => d.Members.Any(m => Paths.Same(m.Text("reader"), names.Login(profile)))))
+                Deliveries().Any(d => d.Members.Any(m => Paths.Same(m.Text("reader"), names.Login(profile)))))
                 throw new InvalidOperationException("原对话还有任务或讨论，请先等待结束或取消。");
             if (mode == "new" && db.One("SELECT name FROM agents WHERE name=? AND removed_at IS NULL", names.Login(profile)) != null)
                 throw new InvalidOperationException("已有同名成员。请换一个模型或强度，或邀请已有智能体。");
@@ -433,6 +454,7 @@ namespace AgentRoom
             CheckInvitation("antigravity", "new", profile, address, previous.Text("review"));
             var job = Enqueue("invite", previous.Number("source"), "antigravity", "resume", profile, address,
                 previous.Text("note"), 0, previous.Text("review"));
+            SetInvitePreferences(job, previous.Text("invite_alias"), previous.Number("defer_assignment") != 0);
             Stage(job, "approved", "正在核对原会话是否为空，不重复新建。");
             delegateReady.Set();
             return db.One("SELECT " + PublicJob + " FROM room_jobs WHERE id=?", job.Number("id"));
@@ -487,7 +509,7 @@ namespace AgentRoom
                     throw new InvalidOperationException("邀请期间成员已变化，未替换原成员。请刷新后重新邀请。");
                 if ((job.Number("manage") & RemoveMembers) == 0 || !Allows(RemoveMembers))
                     throw new InvalidOperationException("成员绑定已变化，请重新确认替换目标。");
-                if (activeDiscussions.Values.Concat(queuedDiscussions).Any(d => d.Members.Any(m =>
+                if (Deliveries().Any(d => d.Members.Any(m =>
                     Paths.Same(m.Text("reader"), names.Login(job.Text("profile"))))))
                     throw new InvalidOperationException("原成员正在处理其他工作，本次未替换对话。");
             }
@@ -500,10 +522,16 @@ namespace AgentRoom
                 db.Query("DELETE FROM room_channels WHERE target=?", thread);
                 db.Query("INSERT OR REPLACE INTO room_channels(reader,client,fingerprint,target,workspace) VALUES(?,?,?,?,?)",
                     login, job.Text("client"), ChannelDigest(login, job.Text("client"), thread, job.Text("workspace")), thread, job.Text("workspace"));
-                if (CodexBridge.Automatic(job.Text("workspace")) && MemberId.Parse(job.Text("profile")).Instance != "")
+                if (job.Text("invite_alias") != "")
+                {
+                    var actor = AliasTargets().Single(a => Paths.Same(a.Reader, login));
+                    SaveAlias(new Map { { "name", actor.Name }, { "stamp", actor.Stamp },
+                        { "alias", job.Text("invite_alias") } }, job.Number("id"));
+                }
+                else if (CodexBridge.Automatic(job.Text("workspace")) && MemberId.Parse(job.Text("profile")).Instance != "")
                     SuggestRemoteAlias(login, job.Text("workspace"));
                 RecordIntroduction(job, login, intro);
-                if (verifyOnly.Contains(job.Number("id")))
+                if (verifyOnly.Contains(job.Number("id")) || job.Number("defer_assignment") != 0)
                     db.Query("UPDATE room_introductions SET alignment_id=0 WHERE job_id=?", job["id"]);
                 Finish(job, "joined", intro == null ? "已确认加入，对话未提供可显示的入房问候。" : "已加入，问候已发到聊天区。");
             });

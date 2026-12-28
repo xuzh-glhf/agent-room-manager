@@ -156,7 +156,7 @@ namespace AgentRoom
         {
             projectGeneration++;
             ClearCatalog();
-            memberPlans.Clear();
+            InvalidateAdminReviews("项目、工作目录或管理权限已变更，请重新提交。");
             revision++;
         }
     }

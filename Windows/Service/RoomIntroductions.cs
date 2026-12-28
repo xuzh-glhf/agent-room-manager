@@ -27,7 +27,7 @@ namespace AgentRoom
             public static string Duty(Map reply)
             {
                 string text = PublicLine(reply, "responsibility", 120).TrimEnd('。', '.', '！', '!');
-                return Regex.Replace(text, @"^(?:接下来)?(?:我(?:将|会|可以)?)?(?:主要)?负责(?!人)\s*[:：]?\s*", "").Trim();
+                return text;
             }
 
             public static Introduction Read(Map reply)
@@ -42,7 +42,7 @@ namespace AgentRoom
                 };
             }
 
-            public string Body(string profile, bool assigned)
+            public string Body(string profile, bool assigned, bool defer)
             {
                 string title = MemberTitle(profile);
                 string hello = Greeting.TrimEnd('，', ',', '。', '.', '!', '！') + "！";
@@ -53,6 +53,7 @@ namespace AgentRoom
                     (assigned ? "我会按邀请中的职责说明配合。" : "具体分工待定，等你安排。") :
                     (assigned ? "我的分工是" : "分工待定，我可以先协助") +
                         Responsibility + "。";
+                if (defer) duty = "先向大家报到，等工作目标明确后再一起讨论分工。";
                 return "@所有人 " + hello + " 我是 " + title + "。" + context + "\n" + duty;
             }
         }
@@ -74,10 +75,12 @@ namespace AgentRoom
             object message = null;
             if (intro != null)
             {
+                bool defer = job.Number("defer_assignment") != 0;
+                if (defer) intro.Responsibility = "";
                 // Do not run the browser post path, route mentions, or create a
                 // receipt claiming this member read the user's admin request.
                 db.Query(@"INSERT INTO messages(agent,kind,body,created_at,reply_to)
-                    VALUES(?,'greeting',?,?,?)", login, intro.Body(job.Text("profile"), job.Text("note") != ""),
+                    VALUES(?,'greeting',?,?,?)", login, intro.Body(job.Text("profile"), job.Text("note") != "", defer),
                     Shared.Now, source == 0 ? null : (object)source);
                 message = db.LastId;
             }

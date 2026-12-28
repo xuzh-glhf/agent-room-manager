@@ -199,7 +199,7 @@ class AdminTests:
         self.call(self.home, 'post', '--as', 'gpt-6.2-sol-low', '@RoomAdmin 不得触发')
         self.board('post', body='a@RoomAdmin @RoomAdmin1 @roomadmin.extra')
         self.assertFalse(self.board()['requests'])
-        self.board('post', body='@RoomAdmin 只读问题')
+        self.board('post', body='@RoomAdmin 只读问题', read_only=True)
         code, data = self.pickup(forbidden='不得触发')
         self.assertIn('只读问题', data['instructions'])
         self.judge(code, actions=[dict(op='task.add', title='越权')])
@@ -240,20 +240,21 @@ class AdminTests:
         self.setup_admin()
         policy = self.board()['admin_policy']
         rights = {k: flag for k, flag in policy.items() if k != 'version'}
-        self.assertEqual(set(rights), {'tasks', 'decisions', 'dispatch', 'invite', 'remove', 'projects', 'remote'})
+        self.assertEqual(set(rights), {'tasks', 'decisions', 'dispatch', 'invite', 'remove', 'projects', 'remote', 'settings'})
         self.assertTrue(all(rights.values()))
         # Local-only lookup must never contact any SSH aliases on the test machine.
         body = '@RoomAdmin 把本机项目“其他项目”中的“已保存的对话”拉进群，负责复核报告'
-        plan = self.board('admin.plan', body=body)
-        self.assertIn('其他项目', plan['summary'])
-        self.assertIn('复核报告', plan['summary'])
-        self.assertFalse(plan['confirm'])
+        first = self.board('post', body=body, manage_members=True, admin_version=policy['version'])
+        code, review = self.pickup()
+        self.assertEqual(review['data']['message'], body)
         rights['projects'] = False
         self.board('admin.policy', version=policy['version'], rights=rights)
         self.board('admin.policy', 409, version=policy['version'], rights=rights)
-        self.board('post', 409, body=body, member_plan=plan['plan'])
-        self.board('admin.plan', 409, body=body)
-        self.assertFalse(self.board()['requests'])
+        self.judge(code, actions=[dict(op='member.invite', mode='existing', scope='local',
+                                       project='其他项目', title='已保存的对话', note='复核报告')])
+        self.finished(first['request']['id'], 'failed')
+        self.board('post', 409, body=body, manage_members=True, admin_version=policy['version'])
+        self.assertFalse(self.board()['speakers'])
 
     def test_invite_modes_and_acknowledgement(self):
         self.setup_admin()
@@ -335,18 +336,14 @@ class AdminTests:
     def test_chat_invitation_and_native_task_delivery(self):
         self.setup_admin()
         self.listen()
-        for phrase in ('把 Gemini Carbon High 拉进来', '帮我叫个 Carbon 高', '拉一个gemini carbon high进来'):
-            body = '@RoomAdmin ' + phrase
-            plan = self.board('admin.plan', body=body)
-            self.assertIn('Gemini Carbon', plan['summary'])
-            self.assertIn('High', plan['summary'])
-        self.assertFalse(self.board()['requests'])
-        self.board('post', 409, body=body + ' 改成别的', member_plan=plan['plan'])
-        self.board('post', body=body, member_plan=plan['plan'])
+        body = '@RoomAdmin 帮我叫个 Carbon 高，别名称为核对员。我稍后给目标，再讨论分工。'
+        self.board('post', body=body, manage_members=True)
         code, data = self.pickup()
-        self.assertEqual(data['category'], 'members')
-        self.assertEqual(data['data']['changes'][0]['profile'], 'gemini-4-carbon-high')
-        self.judge(code)
+        self.assertEqual(data['category'], 'mention')
+        self.assertEqual(data['data']['message'], body)
+        self.assertNotIn('changes', data['data'])
+        self.judge(code, actions=[dict(op='member.invite', mode='new', model='Gemini Carbon',
+                                       effort='high', alias='核对员', defer=True)])
         ticket, _ = self.pickup('antigravity', forbidden=body)
         self.mcp_admin('antigravity', 'receipt', ticket=ticket, decision='approve')
         name = 'gemini-4-carbon-high'
@@ -367,7 +364,7 @@ class AdminTests:
         self.assertEqual(task['cascadeId'], invite['cascadeId'])
         prompt = task['items'][0]['text']
         self.assertNotIn(body, prompt)
-        content = json.loads(prompt.split('\n', 1)[1])
+        content = json.loads(prompt.rsplit('\n', 1)[1])
         self.assertEqual(content['user_request']['author'], '用户')
         self.assertEqual(content['user_request']['text'], work['item']['body'])
         self.assertEqual(content['reference']['text'], first['body'])
@@ -377,7 +374,7 @@ class AdminTests:
                          (name, '核对结果', work['item']['id']))
         card = board['tasks'][0]
         self.assertEqual((card['state'], card['owner'], card['message_id'], card['result_id']),
-                         ('doing', name, work['item']['id'], result['id']))
+                         ('doing', name, work['item']['id'], None))
         self.board('task.update', id=card['id'], state='done')
         self.assertEqual(self.board()['tasks'][0]['state'], 'done')
 
@@ -397,12 +394,11 @@ class AdminTests:
         self.board('task.add', title='核对来源清单')
         self.board('decision.add', title='范围', body='优先一手资料')
         body = '@RoomAdmin 邀请 Carbon High，负责核对资料和来源'
-        plan = self.board('admin.plan', body=body)
-        self.assertIn('核对资料和来源', plan['summary'])
-        request = self.board('post', body=body, member_plan=plan['plan'])['item']
+        request = self.board('post', body=body, manage_members=True)['item']
         code, review = self.pickup(index=2)
-        self.assertEqual(review['data']['changes'][0]['responsibility'], '核对资料和来源')
-        self.judge(code)
+        self.assertEqual(review['data']['message'], body)
+        self.judge(code, actions=[dict(op='member.invite', mode='new', model='Gemini Carbon',
+                                       effort='high', note='核对资料和来源')])
         ticket, _ = self.pickup('antigravity')
         self.native.reply = json.dumps(dict(joined=True, greeting='大家好！', context='none',
                                             responsibility='核对来源'))
@@ -439,7 +435,7 @@ class AdminTests:
         self.assertNotIn('不转发这条定向消息', str(brief))
         answer.write_text('[[room:pass]]', encoding='utf-8')
         self.native.reply = '有一项资料需要补充。'
-        sent = self.board('post', body='补充一个背景', speakers=[old, new], discussion='light')
+        sent = self.board('post', body='补充一个背景', speakers=[old, new], discussion='allow')
         self.assertTrue(sent['optional_reply'])
         topic = sent['item']['id']
         self.eventually(lambda: all(r['ended'] for r in self.board()['requests']

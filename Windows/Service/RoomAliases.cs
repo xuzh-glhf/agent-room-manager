@@ -67,7 +67,7 @@ namespace AgentRoom
             return Regex.Replace(label.Normalize(NormalizationForm.FormKC).Trim(), @"[\s._·-]+", "").ToLowerInvariant();
         }
 
-        Map SaveAlias(Map request)
+        Map SaveAlias(Map request, int inviteId = 0)
         {
             var targets = AliasTargets();
             var actor = targets.FirstOrDefault(t => Paths.Same(t.Name, request.Text("name")));
@@ -76,7 +76,20 @@ namespace AgentRoom
             object value;
             if (!request.TryGetValue("alias", out value) || !(value is string) || ((string)value).Length > 96)
                 throw new ArgumentException("请填写别名，留空可清除。");
-            string label = ((string)value).Normalize(NormalizationForm.FormKC).Trim();
+            string label = CheckAlias((string)value, targets, actor, inviteId);
+            if (!string.Equals(actor.Label, label, StringComparison.Ordinal))
+            {
+                if (label == "") db.Query("DELETE FROM room_aliases WHERE reader=?", actor.Reader);
+                else db.Query("INSERT OR REPLACE INTO room_aliases(reader,binding,label) VALUES(?,?,?)", actor.Reader, actor.Binding, label);
+                actor.Label = label;
+                revision++;
+            }
+            return new Map { { "member", actor.Public() } };
+        }
+
+        string CheckAlias(string value, List<AliasTarget> targets, AliasTarget actor, int inviteId = 0)
+        {
+            string label = value.Normalize(NormalizationForm.FormKC).Trim();
             if (label != "")
             {
                 if (!Regex.IsMatch(label, @"\A[\p{L}\p{Nd}][\p{L}\p{M}\p{Nd}_.· -]{0,23}\z") ||
@@ -91,15 +104,35 @@ namespace AgentRoom
                 if (targets.Any(t => AliasKey(t.Reader) == key || AliasKey(t.Name) == key ||
                     (t != actor && t.Label != "" && AliasKey(t.Label) == key)))
                     throw new ArgumentException("这个别名和已有成员重名，请换一个。");
+                if (db.Query(@"SELECT invite_alias FROM room_jobs WHERE category='invite' AND ended=0
+                    AND id<>? AND invite_alias<>''", inviteId).Any(row => AliasKey(row.Text("invite_alias")) == key))
+                    throw new ArgumentException("这个别名已用于正在处理的邀请，请换一个。");
             }
-            if (!string.Equals(actor.Label, label, StringComparison.Ordinal))
+            return label;
+        }
+
+        void ValidateAliases(List<Map> changes)
+        {
+            if (!changes.Any(c => c.Text("op") == "alias" || c.Text("alias") != "")) return;
+            var targets = AliasTargets();
+            var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in changes)
             {
-                if (label == "") db.Query("DELETE FROM room_aliases WHERE reader=?", actor.Reader);
-                else db.Query("INSERT OR REPLACE INTO room_aliases(reader,binding,label) VALUES(?,?,?)", actor.Reader, actor.Binding, label);
-                actor.Label = label;
-                revision++;
+                if (item.Text("op") != "alias" && item.Text("alias") == "") continue;
+                AliasTarget actor = null;
+                if (item.Text("op") == "alias")
+                {
+                    actor = targets.FirstOrDefault(t => Paths.Same(t.Name, item.Text("profile")));
+                    if (actor == null || actor.Stamp != item.Text("stamp"))
+                        throw new InvalidOperationException("成员或别名已经改变，未覆盖新的设置。");
+                }
+                string label = CheckAlias(item.Text("alias"), targets, actor);
+                item["alias"] = label;
+                if (label == "") continue;
+                string key = AliasKey(label);
+                if (!keys.Add(key) || changes.Any(c => AliasKey(c.Text("profile")) == key))
+                    throw new ArgumentException("同一批操作中有重名的成员或别名，请换一个。");
             }
-            return new Map { { "member", actor.Public() } };
         }
 
         void SuggestRemoteAlias(string login, string workspace)

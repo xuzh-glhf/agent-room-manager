@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.RegularExpressions;
 
 namespace AgentRoom
 {
@@ -18,7 +17,8 @@ namespace AgentRoom
 
         void TaskDetails(List<Map> tasks)
         {
-            const string visible = @"(SELECT id FROM tasks ORDER BY (state='done'),updated_at DESC,id DESC LIMIT 200)";
+            string visible = "(" + string.Join(",", tasks.Select(t => t.Number("id"))) + ")";
+            TaskExchanges(tasks, visible);
             var updates = db.Query(@"SELECT p.* FROM room_task_progress p WHERE p.task_id IN " + visible + @"
                 AND p.id IN (SELECT id FROM room_task_progress WHERE task_id=p.task_id ORDER BY id DESC LIMIT 12)
                 ORDER BY p.id DESC").ToLookup(r => r.Number("task_id"));
@@ -62,15 +62,13 @@ namespace AgentRoom
 
         // A regular chat reply can continue only the answering member's
         // explicitly referenced, inactive card. Summaries never select a card.
-        Map FollowUpTask(Discussion session, string text)
+        Map FollowUpTask(Discussion session)
         {
-            var refs = Regex.Matches(text, @"(?:任务|卡片|task)\s*[#＃第]?\s*([1-9][0-9]{0,8})(?!\d)",
-                RegexOptions.IgnoreCase).Cast<Match>().Select(m => int.Parse(m.Groups[1].Value)).Distinct().ToArray();
-            if (refs.Length > 1 || refs.Length == 0 && session.Parent == 0) return null;
-            var choices = db.Query(TaskColumns + @" WHERE t.owner=?1 AND t.state<>'done' AND (j.id IS NULL OR j.ended=1)
-                AND ((?2>0 AND t.id=?2) OR (?2=0 AND ?3>0 AND (d.source=?3 OR d.result=?3 OR EXISTS(
-                SELECT 1 FROM room_task_progress p WHERE p.task_id=t.id AND p.message_id=?3)))) LIMIT 2",
-                session.Speaker["reader"], refs.FirstOrDefault(), session.Parent);
+            if (session.Parent == 0) return null;
+            var choices = db.Query(TaskColumns + @" WHERE t.owner=?1 AND v.personal_key='' AND t.state<>'done' AND (j.id IS NULL OR j.ended=1)
+                AND (d.source=?2 OR d.result=?2 OR EXISTS(
+                    SELECT 1 FROM room_task_progress p WHERE p.task_id=t.id AND p.message_id=?2)) LIMIT 2",
+                session.Speaker["reader"], session.Parent);
             if (choices.Count != 1) return null;
             var card = choices[0];
             return new Map { { "id", card["id"] }, { "title", card["title"] }, { "version", card["version"] },
@@ -113,6 +111,7 @@ namespace AgentRoom
                     db.Query("UPDATE room_task_meta SET origin_id=? WHERE task_id=?", session.Parent, id);
             }
             session.TaskId = BindTask(session, new Map(), id);
+            AnchorExchanges(session.Id, id);
             db.Query("UPDATE room_decision_delivery SET task_id=? WHERE job_id=? AND reader=? AND task_id IS NULL",
                 id, session.Id, reader);
             session.TaskVersion = CardVersion(id);
@@ -155,6 +154,7 @@ namespace AgentRoom
         Map MemberProgress(Map req, string actor)
         {
             int id = req.Number("id");
+            RequireTaskAccess(id, actor);
             var card = db.One(TaskColumns + "WHERE t.id=?", id);
             if (card == null || !Paths.Same(card.Text("owner"), actor) || card.Text("state") == "done")
                 throw new InvalidOperationException("仅负责人可以更新自己未完成的任务。");
