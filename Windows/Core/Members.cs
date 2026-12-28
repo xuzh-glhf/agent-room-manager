@@ -13,15 +13,24 @@ namespace AgentRoom
         public const string Antigravity = "gemini-hydrogen-high";
         public const string AntigravityAdmin = "gemini-4-carbon-medium";
         public const int MaxLength = 80;
-        public readonly string Model, Effort;
+        public readonly string Model, Effort, Instance;
 
-        MemberId(string model, string effort)
+        MemberId(string model, string effort, string instance = "")
         {
             Model = model;
             Effort = effort;
+            Instance = instance;
         }
 
-        public string Name { get { return Model + "-" + Effort; } }
+        public string Name { get { return Model + "-" + Effort + Instance; } }
+
+        // The instance distinguishes two native conversations, and is never
+        // sent as part of a model ID or reasoning effort.
+        public MemberId ForConversation(string target)
+        {
+            string suffix = ".s" + Shared.Digest(target).Substring(0, Math.Min(12, MaxLength - Model.Length - Effort.Length - 3)).ToLowerInvariant();
+            return new MemberId(Model, Effort, suffix);
+        }
         public string Title
         {
             get
@@ -55,10 +64,12 @@ namespace AgentRoom
 
         public static MemberId Parse(string name)
         {
-            var match = Regex.Match(name ?? "", @"\A(.+)-([A-Za-z][A-Za-z0-9_]*)\z");
+            var match = Regex.Match(name ?? "", @"\A(.+)-([A-Za-z][A-Za-z0-9_]*)(\.s[a-f0-9]{5,12})?\z");
             if (match.Success)
             {
                 var id = Create(match.Groups[1].Value, match.Groups[2].Value);
+                if (match.Groups[3].Success && name.Length <= MaxLength)
+                    id = new MemberId(id.Model, id.Effort, match.Groups[3].Value);
                 if (Paths.Same(id.Name, name)) return id;
             }
             throw new ArgumentException("用户名格式为 模型与版本-强度，例如 " + Codex + "。");

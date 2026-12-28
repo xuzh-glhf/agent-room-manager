@@ -15,6 +15,7 @@ namespace AgentRoom
             public string Mode, Ticket;
             public volatile bool Cancelled;
             public List<Map> Members;
+            public List<Map> Addressees, FilePlans;
             public Dictionary<string, int> Latest;
             public bool Optional, Skipped, Sent;
             public bool Alignment { get { return Mode == "align_share" || Mode == "align_join"; } }
@@ -150,7 +151,7 @@ namespace AgentRoom
                     "综合已确认的结论，区分共识、剩余分歧和可行的验证方法。";
                 return "本次为" + Label + "（" + Minimum + "–" + Limit + " 轮），当前第 " + Round +
                     " 轮，其他参与者为 " + peers + "。" + focus +
-                    "结合用户指令及引用，直接回复对方。不要重复执行原任务、改文件、替用户授权或重发整份答案。" +
+                    "结合用户指令及引用，直接回复对方。不要重复执行原任务、替用户授权或重发整份答案。讨论不改文件，唯一例外是用户本次任务所需且双方已按文件交接流程确认的传输和校验。" +
                     (Round < Minimum ? "本档先核对 " + Minimum + " 轮，整轮无人补充会提前结束。" : "") +
                     "没新信息时只返回 [[room:pass]]。有实质补充就正常发言，不要求延长讨论时在最后单独一行写 [[room:done]]。" +
                     (Round >= Limit ? "这是最后一次发言，请说明仍未解决的问题。" :

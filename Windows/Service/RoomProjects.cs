@@ -87,6 +87,8 @@ namespace AgentRoom
         {
             db.Query(@"CREATE TABLE IF NOT EXISTS room_projects (
                 id TEXT PRIMARY KEY,name TEXT NOT NULL,host TEXT NOT NULL,root TEXT NOT NULL,project_id TEXT NOT NULL)");
+            if (!db.Query("PRAGMA table_info(room_projects)").Any(c => c.Text("name") == "suggestion"))
+                db.Query("ALTER TABLE room_projects ADD COLUMN suggestion TEXT");
             if (!db.Query("PRAGMA table_info(room_channels)").Any(c => c.Text("name") == "workspace"))
                 db.Query("ALTER TABLE room_channels ADD COLUMN workspace TEXT NOT NULL DEFAULT ''");
             if (!db.Query("PRAGMA table_info(room_jobs)").Any(c => c.Text("name") == "workspace"))
@@ -106,24 +108,37 @@ namespace AgentRoom
 
         // Only store a project when it is part of an actual invitation.
         // The room gets no remote login data, private key or shell command.
-        void PinProject(Map selected)
+        string PinProject(Map selected, string profile)
         {
-            bool remote = CodexWorkspace.IsRemote(selected.Text("workspace"));
-            if (!remote && !selected.Text("workspace").StartsWith("project:", StringComparison.Ordinal)) return;
+            string workspace = selected.Text("workspace");
+            bool remote = CodexWorkspace.IsRemote(workspace);
+            if (!remote && !workspace.StartsWith("project:", StringComparison.Ordinal)) return workspace;
             if (!Allows(OtherProjects | InviteMembers | (remote ? RemoteProjects : 0)))
                 throw new InvalidOperationException("本房间未允许该跨项目邀请。");
-            if (CodexWorkspace.IsControl(selected.Text("workspace")))
+            if (CodexBridge.Automatic(workspace))
             {
+                workspace = bridge.NewInvitation(selected);
+                string title = MemberId.Parse(profile).Instance == "" ? "" : selected.Text("title");
+                db.Query(@"INSERT INTO room_projects(id,name,host,root,project_id,suggestion) VALUES(?,?,?,?,?,?)",
+                    workspace, selected["project"], selected["host"], "", selected["project_id"],
+                    title.Length <= 24 && !title.StartsWith("未命名对话") ? title : "");
+                return workspace;
+            }
+            if (CodexWorkspace.IsControl(workspace))
+            {
+                if (bridge.HasMachines && bridge.IsKnownProject(workspace, new CodexProjectDirectory(true, null)))
+                    throw new InvalidOperationException("此主机已接入监听器。请刷新后从监听器目录邀请。");
                 // Reconstruct the tuple from the current desktop directory.
                 // No host ID, shell alias or project root comes from the form.
                 var target = DesktopTarget.Resolve(selected.Text("workspace"), selected.Text("id"), selected.Text("profile"), true);
                 db.Query(@"INSERT OR REPLACE INTO room_projects(id,name,host,root,project_id) VALUES(?,?,?,?,?)",
                     selected["workspace"], selected["project"], selected["host"], "", target.ProjectId);
-                return;
+                return workspace;
             }
             if (remote) CodexWorkspace.RequireHost(selected.Text("host"));
             db.Query(@"INSERT OR REPLACE INTO room_projects(id,name,host,root,project_id) VALUES(?,?,?,?,?)",
                 selected["workspace"], selected["project"], selected["host"], selected["root"], selected["project_id"]);
+            return workspace;
         }
 
         string ProjectLabel(Map actor)

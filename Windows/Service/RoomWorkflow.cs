@@ -18,6 +18,7 @@ namespace AgentRoom
             session.DecisionUpdates = new List<Map>();
             session.Milestones.Clear();
             session.FollowUp = null;
+            session.FilePlans = FilePlansFor(session);
             if (!session.Direct) return;
             var msg = db.One("SELECT body,kind FROM messages WHERE id=?", session.Topic);
             if (msg == null) return;
@@ -38,6 +39,7 @@ namespace AgentRoom
             // A cursor is insufficient for de-duplication. Include short open
             // titles on every working turn, even after an earlier sync.
             return new Map {
+                { "locations", FileLocations(session) }, { "transfers", VisibleFilePlans(session) },
                 { "open_tasks", session.OpenTasks }, { "more_open_tasks", session.MoreOpenTasks },
                 { "allow_card_actions", session.CardActionsAllowed }, { "last_receipts", PreviousCardActions(session) },
                 { "follow_up", session.FollowUp }, { "decisions", session.DecisionUpdates },
@@ -56,6 +58,7 @@ namespace AgentRoom
                 "正常输出给我的正文。需要更新看板时，在正文后单独附一行 " + session.BoardMarker +
                 " 后紧接紧凑 JSON 对象，不加代码围栏，只写适用字段。该行只供房间服务处理，不要声称已写入。" +
                 "没有任何变化就省略此行。";
+            rule += FileRules(session);
             if (session.CardActionsAllowed)
                 rule += "用户要求分工认领、接手现有任务时，必须用 claims 数组按 open_tasks 的 id 认领本人的主责卡，" +
                     "可写成编号数组，也可用对象数组附 note 说明分工。只选 claimable=true 的卡，不填 owner。" +
@@ -151,6 +154,8 @@ namespace AgentRoom
                 var titles = report.Rows("todos").Take(6).Concat(report.Rows("decisions").Take(3))
                     .Select(m => BoardText(m, "title", 120)).Where(t => t != "").ToArray();
                 if (titles.Length > 0) visible = (visible + "\n" + string.Join("、", titles)).Trim();
+                if (visible.Length == 0 && report.ContainsKey("transfer"))
+                    visible = "已提交文件交接信息，请以本条回执为准。";
                 if (visible.Length == 0 && (report.ContainsKey("claims") || report.ContainsKey("updates")))
                     visible = "已提交看板操作，请以本条回执为准。";
                 if (visible.Length == 0) return new Map();

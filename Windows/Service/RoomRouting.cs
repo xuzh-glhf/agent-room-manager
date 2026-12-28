@@ -134,6 +134,7 @@ namespace AgentRoom
             admin["ag_projects"] = ProjectListener;
             admin["ag_progress"] = ProgressListener;
             if (bridge.Error != null) admin["bridge_error"] = bridge.Error;
+            if (link != null && Allows(DirectoryRights) && bridge.HasMachines) admin["bridge_servers"] = bridge.Servers();
             admin["codex_mcp_seen"] = codexHello;
             admin["ag_mcp_seen"] = agHello;
             if (link != null && link.HasDelegate) admin["reconnect"] = ConnectorCommand();
@@ -141,12 +142,13 @@ namespace AgentRoom
             result["speakers"] = Speakers().Select(s => new Map {
                 { "name", names.Display(s.Text("reader")) }, { "client", s.Text("client") },
                 { "remote", CodexWorkspace.IsRemote(s.Text("workspace")) },
-                { "bridge", CodexWorkspace.IsControl(s.Text("workspace")) && bridge.Paired(s.Text("target")) },
-                { "bridge_online", bridge.Online(s.Text("target")) },
-                { "bridge_status", bridge.Status(s.Text("target")) },
-                { "bridge_version", bridge.WorkerVersion(s.Text("target")) },
+                { "bridge", CodexWorkspace.IsControl(s.Text("workspace")) && bridge.Paired(s.Text("workspace"), s.Text("target")) },
+                { "bridge_auto", CodexBridge.Automatic(s.Text("workspace")) },
+                { "bridge_online", bridge.Online(s.Text("workspace"), s.Text("target")) },
+                { "bridge_status", bridge.Status(s.Text("workspace"), s.Text("target")) },
+                { "bridge_version", bridge.WorkerVersion(s.Text("workspace"), s.Text("target")) },
                 { "desktop_remote", CodexWorkspace.IsControl(s.Text("workspace")) },
-                { "project", ProjectLabel(s) }
+                { "host", ExecutionHost(s) }, { "project", ExecutionProject(s) }
             }).ToList();
             var requests = db.Query("SELECT " + PublicJob + " FROM room_jobs ORDER BY ended,id DESC LIMIT 30");
             foreach (var job in requests)
@@ -234,7 +236,7 @@ namespace AgentRoom
             db.Query(@"INSERT INTO room_jobs(category,source,client,mode,profile,target,note,manage,review,workspace,stage,detail,created_at,updated_at,invite_rules)
                 VALUES(?,?,?,?,?,?,?,?,?,?,'queued','等待 Codex RoomAdmin 判断',?,?,?)",
                 category, source, client, mode, profile, target, note, grants, review, workspace, now, now,
-                category == "invite" ? MemberId.DiscussionLevels : null);
+                category == "invite" ? InviteRules : null);
             var result = db.One("SELECT " + PublicJob + " FROM room_jobs WHERE id=?", db.LastId);
             revision++;
             if (!draining)
@@ -268,6 +270,8 @@ namespace AgentRoom
                 target=CASE WHEN category='discussion' OR (mode='new' AND (client<>'antigravity' OR ?<>'failed'))
                     THEN '' ELSE target END WHERE id=? AND ended=0",
                 stage, Short(text, 480), Shared.Now, stage, job.Number("id"));
+            if (job.Text("category") == "invite" && CodexBridge.Automatic(job.Text("workspace")))
+                db.Query("UPDATE room_projects SET suggestion=NULL WHERE id=?", job.Text("workspace"));
             if (job.Text("category") == "discussion")
             {
                 if (stage != "done") InterruptedProgress(job.Number("id"), text);
@@ -575,16 +579,26 @@ namespace AgentRoom
                     if (job.Text("workspace") != "")
                         data["existing_project"] = job.Text("client") == "antigravity" ?
                             "Antigravity 客户端按已选对话核对所属项目" : Workspace(link, job.Text("workspace")).Name;
-                    data["remote_control"] = CodexWorkspace.IsControl(job.Text("workspace"));
-                    rule = "用户已在邀请表单确认了一项邀请。判断是否合理，合理时 Codex（含 Remote Control）选 local，Antigravity 选 antigravity。" +
+                    data["remote_control"] = CodexWorkspace.IsControl(job.Text("workspace")) && !CodexBridge.Automatic(job.Text("workspace"));
+                    data["listener"] = CodexBridge.Automatic(job.Text("workspace"));
+                    if (data.Flag("listener"))
+                    {
+                        var member = MemberId.Parse(job.Text("profile"));
+                        data["profile"] = member.Model + "-" + member.Effort;
+                        data["independent"] = member.Instance != "";
+                        data["host"] = Workspace(link, job.Text("workspace")).Host;
+                    }
+                    rule = "用户已在邀请表单确认了一项邀请。判断是否合理，合理时 Codex（含远程监听器和 Remote Control）选 local，Antigravity 选 antigravity。" +
                         "有矛盾或越权要求选 decline 并说明。仅裁决，房间处理真实邀请，不得修改目标、角色或代替执行。";
                     break;
                 case "members":
                     data["message"] = db.One("SELECT body FROM messages WHERE id=?", job["source"]).Text("body");
                     data["prior_user_messages"] = Map.Parse(job.Text("note")).Rows("prior").ToArray();
                     data["changes"] = MemberChanges(job).Select(c => new {
-                        operation = c.Text("op"), profile = c.Text("profile"), client = c.Text("client"), mode = c.Text("mode"),
+                        operation = c.Text("op"), profile = CodexBridge.Automatic(c.Text("workspace")) ?
+                            c.Text("model") + "-" + c.Text("effort") : c.Text("profile"), client = c.Text("client"), mode = c.Text("mode"),
                         responsibility = c.Text("note"), project = c.Text("project"), remote = c.Flag("remote"),
+                        host = c.Text("host"), listener = CodexBridge.Automatic(c.Text("workspace")),
                         title = c.Text("title"), selected = c.Flag("selected"), replace = c.Flag("replace"), task_id = c.Number("task_id")
                     }).ToArray();
                     if (job.Text("mode") == "lookup")
@@ -597,7 +611,7 @@ namespace AgentRoom
                     }
                     rule = "这是用户通过房间提交的可执行清单。请结合 message 和 prior_user_messages 中同一用户的原话核对 changes。" +
                         "房间已定位候选、项目、模型和强度，唯一匹配或用户已点选。不需要提供 ID、链接或重复输入命令。" +
-                        "远程 Codex 已支持通过桌面 Remote Control 转交，发送前会自动核对原会话，不能要求用户配置 SSH。" +
+                        "listener=true 的远程会话由已配对的监听器核对并自动登记，同模型同强度可独立加入，不替换原成员。其他远程会话可用 Remote Control。无需配置 SSH 或手动转交。" +
                         "补充项目名、对话标题、确认之前的邀请也可以授权。selected 表示用户从候选中点选，replace 已由用户确认。" +
                         "核对无误时选 local，不附 actions。房间会实际移除、邀请或派发指定的任务卡。Antigravity 邀请由另一管理员经 MCP 接收。" +
                         "responsibility 是用户给受邀者的职责说明，不在此执行。任务派发只发送指定卡片，不能忽略额外的实质性要求。" +

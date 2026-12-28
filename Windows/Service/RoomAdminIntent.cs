@@ -166,9 +166,11 @@ namespace AgentRoom
                 var projects = catalog.Rows("projects").Where(p =>
                     (!remote || p.Flag("remote")) && (host == null || Paths.Same(host, p.Text("host"))) &&
                     (Paths.Same(p.Text("project"), project) || Paths.Same(p.Text("root"), project))).ToList();
-                if (projects.Count == 1 && projects[0].Flag("desktop"))
+                if (projects.Count == 1 && (projects[0].Flag("desktop") || projects[0].Flag("bridge_managed")))
                 {
                     var group = projects[0];
+                    if (group.Flag("bridge_managed"))
+                        throw new InvalidOperationException("监听器目录里没有对应的可邀请对话。请核对服务器状态及对话标题，未通过桌面版转发。");
                     var query = new Map { { "op", "invite" }, { "mode", "existing" }, { "client", "codex" },
                         { "remote", true }, { "lookup", true }, { "workspace", group.Text("project_key") },
                         { "project", group.Text("project") }, { "host", group.Text("host") },
@@ -176,7 +178,7 @@ namespace AgentRoom
                         { "note", messages.Select(ShortRole).LastOrDefault(s => s.Length > 0) ?? "" } };
                     return new List<Map> { query };
                 }
-                if (projects.Count > 1 && projects.Any(p => p.Flag("desktop")))
+                if (projects.Count > 1 && projects.Any(p => p.Flag("desktop") || p.Flag("bridge_managed")))
                     throw new InvalidOperationException("多个主机有同名项目，请补充主机名，或在成员页选择对应项目。");
             }
             if (matches.Count == 0 && id == "")

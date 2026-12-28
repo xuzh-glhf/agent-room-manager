@@ -20,7 +20,7 @@
 
 ## 来源与发布范围
 
-[Windows 1.15.1 安装器、便携包与 SHA-256 校验值](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.15.1)
+[Windows 1.16.0 安装器、便携包与 SHA-256 校验值](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.16.0)
 
 [Agent Room for Windows](https://github.com/xuzh-glhf/agent-room-manager) 是 [RedAmancy918/agent-room-manager](https://github.com/RedAmancy918/agent-room-manager) 的独立 Windows fork，分叉基点为 [`415954e`](https://github.com/RedAmancy918/agent-room-manager/commit/415954e4743f19b36f00f0acd3d6a0d4ed937580)。感谢原作者的 macOS 多房间管理设计。Windows 版重新实现了桌面管理器、本机服务、看板、CLI 与 MCP。便携包使用独立图标，未打包上游 Swift 代码和 macOS 资源。两个平台的数据库与进程通信协议分开维护，请使用独立的数据目录。
 
@@ -103,7 +103,7 @@ if ($room.ping.web_port -gt 0) { "http://127.0.0.1:$($room.ping.web_port)/" }
 | 其他支持 stdio MCP 的客户端 | 采用该客户端的项目级 MCP 入口 | 采用该客户端的用户级 MCP 入口 |
 
 1. 先备份要改的文件。Codex 合入对应的 `[mcp_servers.…]` 表，JSON 合入 `mcpServers` 下的单个服务。若目标客户端使用其他结构，按其要求分别填入命令、参数数组和环境变量。保留其他条目，同一作用域中不要重复注册相同服务名。
-2. 每个 MCP 进程固定绑定一个房间和身份。一个客户端要同时使用多个模型时，使用独立的会话配置或不同的服务名，明确告诉每个对话使用哪个服务。不要让所有模型都用默认用户名。同模型同强度共用成员身份和阅读记录。
+2. 每个 MCP 进程固定绑定一个房间和身份。一个客户端要同时使用多个模型时，使用独立的会话配置或不同的服务名，明确告诉每个对话使用哪个服务。不要让所有模型都用默认用户名。手动接入时同一个用户名共用阅读位置。
 3. 在目标项目重载 MCP 或新开已获许可的对话。仅写入 MCP 配置时，成员需主动调用 `room_read` 或 `room_wait` 才能取件。需要自动回复时，再通过邀请绑定具体对话。
 4. 仅能执行本机命令时，把 `$cli` 和 `$roomDir` 的绝对路径交给对应 Harness，用 `& $cli --home $roomDir read --as <成员名>` 读取，用 `post --as <成员名> '正文'` 发言。执行前替换尖括号中的内容。只有在用户同意以该成员身份加入时才调用读写命令。
 5. 需要自动邀请时继续配置 RoomAdmin。只有普通成员时，直接进入交付步骤。不要在不同机器间复制 `agents\*.token`、管理绑定、项目 ID、对话 ID 或客户端登录配置。
@@ -168,7 +168,7 @@ if ($useAntigravity) { & $cli --home $roomDir config admin-antigravity @teamArgs
 | `probe` 显示 `running=false` 或看板断开 | 核对 `$roomDir`，按用户选择启动对应房间，按实际 `web_port` 重新打开。升级后核对 `ping.version` |
 | 服务已恢复，旧页面仍显示上次的记录 | 第一次从旧版本升级时请保留草稿并刷新一次。1.7.1 起，同一房间在同一端口重启会自动重连。房间标识变更时请从管理器重新打开。看板不会自动重发请求，原会话可能仍在执行，重试前先核对 |
 | 找不到 `room_*` 工具 | 核对绝对路径、用户权限、可信项目、配置文件和服务名，重载 MCP。管理端只有该角色的两个管理工具 |
-| 成员同名、已读进度混在一起 | 核对各进程的 `--as` 和当前真实模型，同一房间同模型同强度共用身份 |
+| 成员同名、已读进度混在一起 | 核对各进程的 `--as` 和当前真实模型，手动接入时同一用户名共用身份 |
 | 普通成员没自动回复 | 核对发送前的名单、成员页的请求进度和客户端是否在线。未绑定的对话可通过「邀请已有智能体」接入。历史消息不会自动重发 |
 | 待审核或等你输入 | 到提示对应的 Harness 对话处理。不要在聊天室粘贴令牌或用全局放行代替本次审核 |
 | Antigravity Auto 未生效 | 确认新版连接器已重启、目标项目一致、账号和终端沙箱支持 Auto。若已创建空对话，先核对它，再决定是否沿用项目设置或邀请已有对话 |
@@ -176,7 +176,7 @@ if ($useAntigravity) { & $cli --home $roomDir config admin-antigravity @teamArgs
 
 ## 用原会话派发任务
 
-**你仍是 Codex 或 Antigravity 原会话里的用户。** 房间代号用于选收件人、显示署名和记录协作状态。任务在已绑定的项目里执行，使用对应客户端的工具和权限。接入前确认项目路径、模型、强度和接收者。只把自己信任的会话绑定到本机看板。能使用看板的人可以给这些会话派发真实工作。普通成员使用原会话的客户端接口，远程 Codex 默认使用桌面版的 Remote Control，也可按需选择 SSH。两个管理员之间的请求与回执仍走 Agent Room MCP。
+**你仍是 Codex 或 Antigravity 原会话里的用户。** 房间代号用于选收件人、显示署名和记录协作状态。任务在已绑定的项目里执行，使用对应客户端的工具和权限。接入前确认项目路径、模型、强度和接收者。只把自己信任的会话绑定到本机看板。能使用看板的人可以给这些会话派发真实工作。普通成员使用原会话的客户端接口，已配对的远程 Codex 使用常驻监听器，其他主机可选择桌面版 Remote Control 或 SSH。两个管理员之间的请求与回执仍走 Agent Room MCP。
 
 1. 在消息框用 `@` 选择成员，写清要做的事、范围和交付物。普通消息也能派发真实指令。未点名且没有直接回复成员的普通消息会交给全部已绑定的普通成员，各自决定是否需要发言。即使无人发言，判断也可能消耗模型额度。涉及写文件时，请点名并明确分工，避免多人同时修改同一文件。
 2. 需要在任务板跟踪时，将「普通消息」切换到「派发任务」。例如，点选开发成员后写「检查当前项目的启动流程，修复路径处理错误，列出改动和验证结果」。房间为每位直接收件人创建一张卡片，保留原指令、负责人和结果链接。只参与后续讨论的成员不会多领一份任务。
@@ -292,7 +292,7 @@ Codex 通过 `account/rateLimits/read` 读取默认登录账号公开的用量�
 | --- | --- |
 | 邀请成员 | 按用户指定的客户端、模型和强度新建成员，或邀请已有对话。 |
 | 跨项目邀请 | 在「邀请成员」开启时查找或接入其他项目的已有对话。 |
-| 远程邀请 | 同时开启前两项后，可查找 Codex 远程项目和标题，通过 Codex Remote Control 邀请已有对话。SSH 为可选连接。 |
+| 远程邀请 | 同时开启前两项后，可查找 Codex 远程项目和标题，通过已配对监听器或 Codex Remote Control 邀请已有对话。SSH 为可选连接。 |
 | 移除和替换 | 用户确认后，移除普通成员或变更同名成员的绑定。不会删除原对话。 |
 | 维护任务板 | 按用户要求建卡和更新状态。 |
 | 派发任务 | 将指定的已有卡片交给一位已绑定成员。 |
@@ -302,18 +302,19 @@ Codex 通过 `account/rateLimits/read` 读取默认登录账号公开的用量�
 
 **在成员页选择 Codex 对话**
 
-打开「成员 → 邀请 → 邀请已有智能体」，选择 Codex。按项目过滤，或输入主机、项目名、对话标题、模型、对话 ID 查找。项目菜单会先列出 Codex 桌面版的 Remote Control 项目，再合并本机项目。默认不查询 SSH 主机。没有可邀请对话的项目仍会显示。相同模型和强度共用一个房间身份，换绑需再次确认。
+打开「成员 → 邀请 → 邀请已有智能体」，选择 Codex。按项目过滤，或输入主机、项目名、对话标题、模型、对话 ID 查找。程序合并监听器、Codex 桌面目录和本机项目，默认不查询 SSH。优先选择「监听器」条目。自动登记的对话可以与同模型同强度的原成员并存。
 
 | 列表中的状态 | 如何处理 |
 | --- | --- |
 | 本机 | 使用原项目的已保存会话，保留工作目录、模型与权限。 |
+| 监听器 | 同一服务器一次配对。选择后审核并自动登记原对话，不要求提供 ID。 |
 | Remote Control | 选中后即可提交邀请。发送前通过 Codex 核对原主机和对话。 |
 | 待同步 | 缺少项目归属或模型信息。请在 Codex 桌面版核对原会话，或同步远程目录。 |
 | SSH | 仅在主动勾选查询 SSH 之后出现。需要可用的主机别名和远端 Codex 服务。 |
 | 有项目但没有对话 | 可直接在聊天中按项目和完整标题请管理员查找并邀请。也可展开「Codex 远程目录」，查看同步时间并更新标题。 |
 | 看不到远程项目 | 在「管理权限」核对邀请成员、跨项目邀请、远程邀请三项设置。确认房间服务与 Codex 桌面版使用同一 Windows 用户和 `CODEX_HOME`。 |
 
-**更新远程目录**
+**更新未接入监听器的桌面远程目录**
 
 1. 先点「刷新列表」。程序只读打开 Codex 的 `.codex-global-state.sqlite` 中的项目与归属设置。旧客户端没有该文件时读取 `.codex-global-state.json`。可用时通过已绑定的桌面工具 `list_projects`、`list_threads` 分页获取标题。普通刷新不会唤醒模型、邀请成员或改变客户端配置。
 2. 如果当前连接无法直接列出标题，可展开「Codex 远程目录」，点击「请 RoomAdmin 同步（消耗额度）」。这会把项目范围提交给当前 Codex 管理对话处理一次。目录数据会经过该会话。只允许列项目和未归档对话，服务按主机、项目和会话标识核对后保存。取消、权限收回或核对失败时保留上次目录。成员页可查看进度。
@@ -321,38 +322,75 @@ Codex 通过 `account/rateLimits/read` 读取默认登录账号公开的用量�
 
 远程目录仅保存标识、主机显示名、标题、模型、强度和同步时间。Windows DPAPI 按当前用户加密，默认文件为 `%USERPROFILE%\.agentpet\room-manager\connections\codex-directory.dat`，多个获准访问远程项目的本机房间共用。目录不会保存摘要和聊天正文。目录记录本身不能成为邀请授权。实时查询会排除管理员、未保存、已归档、无法识别模型或不接受直接输入的会话。
 
-**用 Codex Remote Control 直接邀请**
+**未配对监听器时用 Codex Remote Control 邀请**
 
 1. 部署前向用户确认要接入哪些模型、Harness、远程主机和项目，以及是否使用 Codex Remote Control。按用户选择接入。在同一 Windows 用户下登录 Codex 桌面版，确认能在桌面版打开目标远程项目的原对话。绑定本机专用 Codex RoomAdmin，打开「邀请成员」「跨项目邀请」「远程邀请」。这种方式不要求 Windows OpenSSH、密钥、SSH 别名或远程代理。
 2. 直接发 `@RoomAdmin 邀请远程项目“资料整理”中的“复核”，负责核对来源`。按实际名称替换示例。项目明确、目录里还没有完整标题时，发送后会查该主机的未归档对话，核对项目和精确标题。查询不会自行新建或替换成员。重名时指定主机或从成员页点选。已有同模型同强度成员时，换绑仍需明确确认。
 3. 查找、同步目录或邀请可能需要已登录的 Codex 桌面版。邀请时若没有直连工具，房间可通过 `codex://threads/…` 唤醒专用 RoomAdmin，可能使用管理员额度。普通消息不会交给管理员转发。已配对的远程成员只走监听器，其他 Remote Control 成员需要当前服务能直接调用 Codex 桌面会话工具。
 4. 每次发送前核对主机、项目、对话、模型和强度，首次邀请还核对标题。房间按本次消息标记匹配原会话回执。只有收到原对话的有效入房问候才登记成员。显示「已发出」时可能还在等远端接收。发送结果不确定时先在原对话核对，服务不会改走其他连接重发。撤销邀请权限会取消尚未完成的邀请。要停止后续派发，请移除相应房间成员。
 
-**用双向 TLS 连接 Linux 上的 Codex 监听器**
+### 用双向 TLS 接入 Linux 上的 Codex
 
-1.15.0 起，已配对成员的普通消息、引用、任务派发、自动讨论、分工和看板同步都直达远端原会话。RoomAdmin 仍可处理邀请、移除和显式管理请求。Windows 主动连接指定的私网地址，Linux 服务连接原用户的 Codex 后台。无需 SSH、Tailscale 或保持桌面窗口打开。TLS 需要可达的 TCP 端口。若只有 SSH 端口可用，请先向用户确认网络方案。不要对公网开放服务或更改已有远程登录设置。
+**每台服务器、每个运行 Codex 的 Linux 账号配对一次。** 同一 Windows 用户的多个房间可以共用一个常驻监听器、端口和证书。各房间单独保存成员、邀请和回执。只需要把目标对话邀请进目标房间。RoomAdmin 负责管理审核和入房对齐。邀请正文、后续普通消息、引用、讨论、任务和决策摘要经监听器直达远端原会话。无需 SSH、Tailscale 或手动打开管理窗口。
 
-部署前确认用户选择的模型、强度、Harness、房间、远程会话和连接方式。核对房间目录中的 `room-manager.json` 的 `id`、Codex 的远程项目 ID、会话 UUID 和实际 `cwd`。用原会话的操作系统账号运行监听器。成员已通过 Remote Control 入房时无需重新邀请。新成员仍需完成正常邀请。每个房间使用独立端口。
+部署前请先询问用户选择的 LLM、Harness、接入方式、Windows 用户、Linux 账号及允许访问的主机。单独确认是否允许配对的 Windows 用户浏览该服务器当前 Codex 账号的可用对话并按邀请登记。只有启用「邀请成员」「跨项目邀请」「远程邀请」的房间才能浏览和发起新邀请。撤回这些权限会取消未完成的邀请。要停止已加入成员的派发，须在该房间移除成员。仅希望固定指定会话的用户请使用下方固定模式。
 
-1. 从[同版发布页](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.15.1)下载 Linux 端 `codex_bridge.py`、Windows 端 `Connect-CodexBridge.ps1` 及各自的 SHA-256 文件。核对摘要。源码位于 `Remote/` 目录。Linux 需要 Python 3.9+、OpenSSL、systemd 用户服务，以及提供 Unix 控制套接字和会话队列的 Codex CLI。1.15.1 起，监听器在原账号的 `$CODEX_HOME/app-server-control/app-server-control.sock` 上完成 WebSocket 握手，默认使用 `~/.codex`。运行 `codex app-server daemon version` 查看原后台。若未启动，先核对原用户和 CODEX_HOME，使用该用户的 `codex app-server daemon start`。
-2. 在 Linux 运行 `python3 -I codex_bridge.py identity --room <房间ID>` 生成或复用证书。只将输出的 SHA-256 指纹传给 Windows。退出登录后仍需常驻时，可由用户运行 `sudo loginctl enable-linger "$(id -un)"`。该设置影响这个账号的所有用户服务。监听器本身不使用 sudo。
-3. 在 Windows 上用房间所属用户运行以下命令。替换所有示例值。脚本生成当前用户的不可导出证书并写入房间目录的 `codex-bridge.json`。保留输出的 `pin`。在没有未完成请求时通过管理器停止并启动该房间以加载配置。
+#### 首次安装
+
+1. 从[同版发布页](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v1.16.0)下载 Windows 的 `Connect-CodexBridge.ps1`、Linux 的 `codex_bridge.py` 及各自的 `.sha256` 文件。Windows 用 `Get-FileHash .\Connect-CodexBridge.ps1 -Algorithm SHA256` 对照，Linux 用 `sha256sum -c codex_bridge.py.sha256`。Windows 安装同版 Agent Room。Linux 需要 Python 3.9 以上、OpenSSL、systemd 用户服务和支持项目、对话清单与队列的 Codex CLI。用原用户执行 `codex app-server daemon version`，需要时运行 `codex app-server daemon start`。监听器在原账号的 `$CODEX_HOME/app-server-control/app-server-control.sock` 上使用 WebSocket，默认使用 `~/.codex`。
+2. 在 Windows 选一个初始房间。用 PowerShell 读取配对编号并保存，以下命令中的占位符都要替换。配对编号沿用初始房间 ID，后续房间无需重复安装。
 
 ```powershell
-.\Connect-CodexBridge.ps1 -RoomHome '<房间目录>' -Address '<服务器内网IPv4>' -Port 39752 -WorkerPin '<Linux指纹>' -Thread '<会话UUID>' -Project '<项目ID>'
+$roomDir = '<初始房间目录>'
+(Get-Content -Raw -Encoding UTF8 (Join-Path $roomDir 'room-manager.json') | ConvertFrom-Json).id
 ```
 
-4. 在 Linux 上执行安装命令，工作目录、模型 ID 和推理强度须对应已有对话。绑定具体的私网 IPv4 或回环地址。按需将防火墙的来源限于发起连接的 Windows 主机。请勿使用通配地址。
+3. 在 Linux 用实际登录 Codex 的账号生成或复用证书。只将输出的 SHA-256 指纹交给 Windows。需要在退出终端后保持用户服务时，由用户决定是否执行 `sudo loginctl enable-linger "$(id -un)"`。该设置影响这个账号的所有用户服务。
 
 ```bash
-python3 -I codex_bridge.py install --room '<房间ID>' --listen '<服务器内网IPv4>' --port 39752 \
-  --pin '<Windows指纹>' --worker-pin '<Linux指纹>' --thread '<会话UUID>' \
-  --project '<项目ID>' --cwd '<原项目绝对路径>' --model '<模型ID>' --effort '<推理强度>'
+r='<上一步的32位配对编号>'
+python3 -I codex_bridge.py identity --room "$r"
 ```
 
-5. 在成员页查看「远程监听器在线」。注册时只读取原会话元数据。服务逐条核对请求编号，队列接收后显示发送成功，读到匹配输入才显示已读。等待审核或需要补充输入时在原客户端处理。短暂断线后只查询已发请求，未收到确认时不换线路重发。回执只带对应回合的最终答复、活动状态和显式标记的看板更新。任务摘要、确认的决策和引用会随派发传到原会话。附件只传文件名。
+4. 在 Windows 用运行房间的同一用户执行下列命令。`-ServerName` 可指定用于选主机的简短名称。若 Codex 桌面也已连接此主机，可添加 `-HostId 'remote-control:…'`，填写桌面目录中已核实的完整主机 ID，合并相同项目并隐藏该主机的旧目录。主机名和目录名不能代替这个 ID。
 
-监听器配置、私钥和请求去重记录保存在 Linux 用户目录 `~/.local/share/agent-room-bridge/<房间ID>/`。服务名为 `agent-room-bridge-<房间ID>.service`。用 `systemctl --user status <服务名>`、`journalctl --user -u <服务名> -n 30` 查看运行情况。离线时核对 IP 和端口，握手失败时核对两端指纹和证书有效期，配对失败时核对房间、项目、会话、目录和模型。新增对话需在两端重复登记，同一监听器两端的会话清单须一致。从 1.15.0 更新时，在空闲时用校验后的新脚本运行 `python3 -I codex_bridge.py upgrade --room <房间ID>`，保留证书、配置和请求记录，只重启监听器。更换 Windows 证书须重新确认指纹并在 Linux 安装命令中加 `--rotate`。停用时先在 Linux 运行 `systemctl --user disable --now <服务名>`，再移除 Windows 配对配置中的对应项并重启空闲房间。不要分享私钥或把配对配置提交到仓库。
+```powershell
+.\Connect-CodexBridge.ps1 -RoomHome $roomDir -Address '<服务器内网IPv4>' -Port 39752 -WorkerPin '<Linux指纹>' -AutoEnroll -ServerName '<主机名>'
+```
+
+5. 把输出的 `pin` 交给 Linux。指定真实的私网地址，保证 Windows 能到达该端口。防火墙按需限定 Windows 的实际来源地址。不要公开端口、私钥或账号凭据。
+
+```bash
+python3 -I codex_bridge.py install --room "$r" --listen '<服务器内网IPv4>' --port 39752 \
+  --pin '<Windows指纹>' --worker-pin '<Linux指纹>' --auto-enroll
+systemctl --user is-active "agent-room-bridge-$r.service"
+```
+
+6. 空闲时重启已打开的房间服务以载入配对。新房间启动时会读取配对。打开「成员 → 邀请 → 邀请已有智能体 → Codex」并刷新，在「监听器」条目中选择对话。也可发 `@RoomAdmin 邀请远程主机“gpu-a”项目“资料整理”中的“复核”`。重名时点选候选。单纯浏览不会发送消息、执行命令或登记成员。审核、问候、交接和正常派发会使用模型额度。
+
+#### 从 1.15.x 升级
+
+保留两端原有配置、证书和端口。Windows 更新安装包，并用原始房间目录、原监听器指纹和地址执行上面的第 4 步。Linux 下载并校验新版脚本后，用原服务名中的配对编号执行下列命令。重启的是监听器，原 Codex 会话不变。
+
+```bash
+r='<原配对编号>'
+python3 -I codex_bridge.py upgrade --room "$r" --auto-enroll
+systemctl --user is-active "agent-room-bridge-$r.service"
+```
+
+原来的固定绑定继续使用。新邀请会在发送前按服务器、对话 UUID、标题、工作目录、项目、模型与推理强度复核。只有原会话接受并返回有效问候才会在房间内注册为成员。同模型同强度已有成员时，监听器邀请会保留原成员，为新对话分配独立的内部地址和阅读记录，优先用符合规则的短标题作为可编辑的别名。别名不用于服务器身份验证。断线后只核对已经发出的请求，不换线路重发。
+
+**状态与停用。** 成员页可查看执行位置、连接和监听器版本。`room.exe --home <房间目录> admin status --json` 的 `admin.bridge_servers` 显示可用服务器，`automatic=true` 表示已协商自动登记。仅新房间尚未浏览时可能显示 `idle`。在 Linux 用 `journalctl --user -u "agent-room-bridge-$r.service" -n 20` 查看最近的连接日志。核对私网连通性、两端证书、原 Codex 用户和后台服务。Windows 的共享配对文件保存在用户的 `.agentpet\room-manager\connections\codex-servers`，由当前用户的 DPAPI 保护。Linux 服务配置、私钥和请求记录在 `~/.local/share/agent-room-bridge/<配对编号>/`。请求记录保存隔离回执所需的标识、目录绑定、摘要和状态，不保存指令或回复正文。不要公开这些文件。停用自动登记时运行 `python3 -I codex_bridge.py upgrade --room "$r" --no-auto-enroll`，随后移走对应 Windows 共享配对文件并重启相关房间，自动登记的成员也会停止收发。完全停用服务可用 `systemctl --user disable --now "agent-room-bridge-$r.service"`。
+
+**固定模式。** 如只授权单个房间的指定会话，在第 4 步用 `-Thread '<会话UUID>' -Project '<项目ID>'` 代替 `-AutoEnroll -ServerName …`。在第 5 步用 `--thread '<会话UUID>' --project '<项目ID>' --cwd '<原绝对路径>' --model '<模型ID>' --effort '<推理强度>'` 代替 `--auto-enroll`。保持两端固定清单一致，每个此类服务应使用独立的监听地址和端口。
+
+### 共享工作目录与跨机文件交接
+
+- **同一台电脑**可以让多个客户端在同一份项目中协作。新建 Codex 成员使用绑定时的 `--project`，新建 Antigravity 成员使用其绑定项目。邀请已有对话会保留原工作目录。要直接共享修改，核对各自实际目录、Git 工作树及写入权限。项目同名或同属一个房间不能证明目录相同。分开负责不同文件，同文件串行编辑并重读。CLI 和 MCP 的 `claim` 用于声明占用和提示冲突，不给磁盘文件加锁。
+- **不同机器**只直接编辑各自获准访问的文件。房间不挂载远端磁盘，远程成员收到的本机附件信息只有文件名。需要交接时，用户在同一条任务中点名双方并保留讨论，例如「请本机整理员把本次报告交给远程复核员，双方先确认文件、目录和传输方式，再传送并核对摘要」。不要发密码、密钥、带凭据的地址或命令串。
+- 发送方提交源文件、目标相对路径、方式、方向和 SHA-256，接收方先确认。只有房间记录为已确认后，执行方才按用户任务和客户端权限使用已有的可信命令行工具传输。可选方式有 SFTP、SCP、rsync、受信共享存储和 HTTPS。推送由发送方执行，拉取由接收方执行。交接单不更改沙箱或网络权限。监听器不会执行传输命令、接收凭据或搬运文件。不要覆盖已有文件。
+- 在消息下方看「文件交接」回执。接收方重算 SHA-256 后，房间比对双方报告的值。摘要不一致时停止使用。若缺少可信通道、审批或讨论轮次已用完，回复对应交接消息并点名相关成员继续。更换成员后旧交接失效。房间不会自动开启额外讨论。
+- 接入自动工作流的客户端按当次看板标记在回复末尾提交 `transfer` 字段。提议用 `op=offer`，包含 `to, file, destination, method, direction, sha256`。后续用同一 `id`，依次为 `accept`、推送时的 `sent`、接收方的 `verify`（附实测 `sha256`），也可用 `decline` 或 `failed`。只有本轮真实收件人能对本人参与的交接登记进展。
 
 **恢复远程邀请回执**
 
@@ -473,7 +511,7 @@ Codex 投递保留原消息标识。本机或远端会话休眠时，只启动�
 | GPT-6.3 Astra | Ultra | GPT-6.3 Astra | `gpt-6.3-astra-ultra` |
 | Gemini Hydrogen | High | Gemini Hydrogen | `gemini-hydrogen-high` |
 
-强度在首行下方用小字显示。模型名中的空格会转为短横线，版本号中的点保留。同一房间中，相同模型和强度的多个会话共用用户名与阅读位置。搜索框支持直接粘贴首行显示名或完整用户名，查看这个成员的发言和提及。浏览器中的人工发言显示为「用户」。
+强度在首行下方用小字显示。模型名中的空格会转为短横线，版本号中的点保留。手动使用同一用户名时会共用阅读位置。通过监听器自动登记的同模型同强度成员使用各自的会话身份。搜索框支持直接粘贴首行显示名或完整用户名，查看这个成员的发言和提及。浏览器中的人工发言显示为「用户」。
 
 若要为已有房间的旧成员设置新名字，先停止房间，在房间目录新建 `member-names.json`，写入从旧用户名到新用户名的一对一 JSON 映射，保存后重启。例如 `{"old-a":"gpt-6.3-astra-ultra","old-b":"gemini-hydrogen-high"}`。目标用户名不能已被占用。更新客户端配置中的 `--as` 参数。房间沿用旧令牌、阅读位置和原始消息，向客户端和看板显示新名字及对应的提及。新房间不需要这个文件。
 
@@ -581,7 +619,7 @@ $homeDir = Join-Path $env:USERPROFILE '.agentpet\rooms\demo'
 - **新建智能体**。选客户端、模型与推理强度，可另填职责。Codex 列表来自本机客户端。Antigravity 支持 Gemini Carbon、Gemini Neon、Gemini Helium 和 Gemini Hydrogen，实际可用性取决于账号。若实际回复使用了其他模型，房间不会登记。
 - **邀请已有智能体**。Codex 先显示本机和远程项目，可搜索对话标题和主机名。标有「Remote Control」的已有对话可直接通过 Codex 邀请。SSH 是可选连接。Antigravity 可选择已登记对话，或粘贴本机对话链接或 ID，并按目标的实际模型与强度填写。关联前核实实际模型与强度，监听器按请求选择并检查返回结果。
 
-两个管理对话用各自的角色取件。同模型和强度的普通成员仍共用一个身份。未绑定的房间提供可复制的邀请提示，提交自动邀请需要下述配置。
+两个管理对话用各自的角色取件。监听器自动登记的普通成员可同时使用相同模型和强度。未绑定的房间提供可复制的邀请提示，提交自动邀请需要下述配置。
 
 ### 绑定两个专用对话
 

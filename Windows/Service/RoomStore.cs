@@ -40,8 +40,10 @@ namespace AgentRoom
                 InitializeAttachments();
                 InitializeActivity();
                 InitializeCardActions();
+                InitializeFileExchanges();
                 InitializeRouting();
-                bridge = new CodexBridge(room, () => { lock (sync) if (!closed) revision++; });
+                bridge = new CodexBridge(room, () => { lock (sync) if (!closed) revision++; },
+                    db.Query("SELECT workspace FROM room_channels WHERE client='codex'").Select(row => row.Text("workspace")).ToList());
             }
             catch { db.Dispose(); throw; }
             ping = new Map { { "home", room.Home }, { "name", room.name }, { "pid", pid }, { "web_port", port },

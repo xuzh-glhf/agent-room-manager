@@ -101,6 +101,17 @@ namespace AgentRoom
                 claims.TryGetValue(id.ToString(), out assigned) && assigned == SourceKey(thread);
         }
 
+        // Labels are presentation data. The listener verifies the live target.
+        public string BridgeProject(string host, string project, string id)
+        {
+            if (!CodexRemoteIndex.IsControlHost(host)) return "";
+            string direct = CodexRemoteIndex.Key(host, project), assigned;
+            if (desktop.ContainsKey(direct)) return direct;
+            if (claims.TryGetValue(id, out assigned) && desktop.ContainsKey(assigned) &&
+                Sources().Any(p => p.Text("hostId") == host && SourceKey(p) == assigned)) return assigned;
+            return "";
+        }
+
         public DesktopTarget ResolveTarget(string workspace, string id, string profile, bool invitation)
         {
             // After acceptance the channel is pinned to its host, project

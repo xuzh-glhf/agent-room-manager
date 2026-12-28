@@ -27,7 +27,7 @@ namespace AgentRoom
             if (Paths.Same(thread, pinned.thread) || Paths.Same(thread, pinned.ag_thread))
                 throw new InvalidOperationException("不能把管理会话当作普通成员。");
             if (bridge.Error != null) throw new InvalidOperationException(bridge.Error);
-            if (bridge.Paired(thread))
+            if (bridge.Paired(workspace, thread))
                 return AskBridge(job, workspace, thread, profile, prompt, session, current);
             var target = DesktopTarget.Resolve(workspace, thread, profile, invitation);
             var receipt = new DesktopReceipt(target, prompt);

@@ -71,6 +71,7 @@ namespace AgentRoom
         {
             return link != null && Allows(DirectoryRights) && db.One(@"SELECT id FROM room_jobs AS j WHERE id=?
                 AND category='invite' AND client='codex' AND mode='existing' AND workspace LIKE 'desktop:%'
+                AND workspace NOT LIKE 'desktop:bridge:%'
                 AND stage='failed' AND ended=1 AND target<>'' AND (manage & ?)=?
                 AND (detail LIKE '未取得匹配的远程最终回执%' OR EXISTS(SELECT 1 FROM room_invite_inputs WHERE job_id=j.id))
                 AND NOT EXISTS(SELECT 1 FROM room_channels c WHERE c.target=j.target OR c.reader=j.profile)

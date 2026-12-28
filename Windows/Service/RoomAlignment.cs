@@ -192,6 +192,7 @@ namespace AgentRoom
             var kickoff = db.One("SELECT id,body FROM messages WHERE id=?", session.Topic);
             var data = new Map {
                 { "room", room.name }, { "your_name", names.Display(reader) },
+                { "locations", Speakers().Select(FileLocationSummary).ToArray() },
                 { "room_assignment", AssignmentFor(reader) }, { "confirmed_focus", ConfirmedFocus(session.Speaker) },
                 { "room_admin", kickoff }, { "brief", session.Brief.Facts },
                 { "updates", joining ? session.Brief.Updates.ToArray() : new Map[0] }

@@ -12,7 +12,8 @@ namespace AgentRoom
             Discussion session, Func<bool> current)
         {
             bool invitation = session == null;
-            string title = invitation ? DesktopTarget.Resolve(workspace, thread, profile, true).Title : "";
+            bool automatic = CodexBridge.Automatic(workspace);
+            string title = invitation && !automatic ? DesktopTarget.Resolve(workspace, thread, profile, true).Title : "";
             string project;
             lock (sync)
             {
@@ -23,12 +24,15 @@ namespace AgentRoom
                 project = row.Text("project_id");
             }
             var member = MemberId.Parse(profile);
-            string id = Guid.NewGuid().ToString("D");
+            string enrollment = CodexBridge.Enrollment(workspace);
+            string id = automatic && invitation ? enrollment : Guid.NewGuid().ToString("D");
             var query = new Map { { "op", "poll" }, { "request", id }, { "thread", thread }, { "project", project },
                 { "model", member.Model }, { "effort", member.Effort } };
+            if (automatic) query["enrollment"] = enrollment;
             var send = new Map(query) { { "prompt", prompt }, { "title", title },
                 { "progress", invitation ? "" : session.BoardMarker ?? "" } };
-            send["op"] = "send";
+            send["op"] = automatic && invitation ? "invite" : "send";
+            if (automatic && invitation) send["stamp"] = CodexBridge.Stamp(workspace);
             bool dispatched = false, read = false, completed = false;
             long lostAt = 0;
             try
@@ -37,11 +41,11 @@ namespace AgentRoom
                 {
                     if (tick != 0) Thread.Sleep(tick < 6 ? 1000 : 2250);
                     if (!current()) return null;
-                    var reply = bridge.Exchange(dispatched ? query : send, current, ref dispatched);
+                    var reply = bridge.Exchange(workspace, dispatched ? query : send, current, ref dispatched);
                     if (reply == null)
                     {
                         if (lostAt == 0) lostAt = Shared.Now;
-                        string why = bridge.Status(thread);
+                        string why = bridge.Status(workspace, thread);
                         if (!dispatched && why != "online" && why != "unreachable" && why != "connecting")
                             throw new InvalidOperationException(why == "tls" ?
                                 "远程监听器 TLS 握手失败，请核对两端证书。未发送。" : BridgeFailure(why));
@@ -99,12 +103,12 @@ namespace AgentRoom
             {
                 // A cancellation can withdraw only this exact unconsumed queue
                 // item. It must never interrupt an existing or in-flight turn.
-                if (dispatched && !read && !completed && bridge.Online(thread))
+                if (dispatched && !read && !completed && bridge.Online(workspace, thread))
                 {
                     try
                     {
                         query["op"] = "withdraw";
-                        bridge.Exchange(query, () => true, ref dispatched);
+                        bridge.Exchange(workspace, query, () => true, ref dispatched);
                     }
                     catch (Exception) { }
                 }
@@ -115,6 +119,10 @@ namespace AgentRoom
         {
             switch (reason)
             {
+                case "changed": return "监听器发现原对话、项目、标题或模型已变更。请刷新后重新选择，未发送邀请。";
+                case "busy": return "原对话正在执行其他工作。请等待空闲后邀请，未发送。";
+                case "unregistered": return "监听器未找到本房间已接受的登记。请核对原监听器和登记记录。";
+                case "enrollment": return "服务器尚未启用监听器自动登记。请核对服务器升级情况。";
                 case "binding": return "远程会话的项目、工作目录、模型或强度与绑定不符，已停止派发。";
                 case "daemon": return "监听器无法连接远程 Codex 后台服务，请核对原用户的 CLI 和登录状态。";
                 case "socket": return "远程监听器无法连接原用户的 Codex 控制套接字，请核对 CODEX_HOME 和后台服务。";

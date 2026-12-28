@@ -141,13 +141,14 @@ const roomWorkflow = (() => {
     if (links.dataset.key === signature) return;
     links.dataset.key = signature;
     links.replaceChildren();
-    if (receipts.length) links.append(el('span', 'feedback-title', '看板回执'));
+    if (receipts.length) links.append(el('span', 'feedback-title',
+      receipts.every(r => r.action === 'transfer') ? '文件交接' : '看板回执'));
     for (const row of receipts) {
       const task = state.snapshot.tasks.find(t => t.id === row.task_id);
-      const prefix = row.task_id ? '任务 #' + row.task_id + ' · ' : '';
+      const prefix = row.task_id ? '任务 #' + row.task_id + ' · ' : row.action === 'transfer' && receipts.length > 1 ? '文件交接 · ' : '';
       const rejected = row.outcome === 'rejected';
       const result = rejected ? (row.action === 'claim' ? '未认领' : '未更新') + '（' + row.detail + '）' : row.detail;
-      const style = 'card-feedback ' + (rejected ? 'rejected' : 'recorded');
+      const style = 'card-feedback ' + (rejected || row.outcome === 'blocked' ? 'rejected' : 'recorded');
       const chip = task ? action(prefix + result, () => showTask(task.id), style) : el('span', style, prefix + result);
       chip.title = [task?.title, row.version && '操作时版本 v' + row.version].filter(Boolean).join(' · ');
       links.append(chip);

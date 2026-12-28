@@ -254,7 +254,8 @@ function setupInvitations() {
     $('ag-project-note').textContent = policy?.projects === false ? '管理权限中已关闭跨项目邀请。' :
       cross.disabled ? '跨项目接入需连接 v1.11.0 或更高版本的监听器。' :
       '监听器会核对对话 ID，并将后续派发固定到同一个项目。';
-    const replaces = existing && !chosen?.directory_only && currentTarget() && state.snapshot?.speakers?.some(s => s.name === profile);
+    const separate = existing && chosen?.bridge && present;
+    const replaces = existing && !chosen?.bridge && !chosen?.directory_only && currentTarget() && state.snapshot?.speakers?.some(s => s.name === profile);
     const key = replaces ? [client.value, currentTarget(), chosen?.workspace, profile].join('|') : '';
     if (key !== replacement) $('invite-replace').checked = false;
     replacement = key;
@@ -273,6 +274,9 @@ function setupInvitations() {
       issue = '当前监听器缺少 Auto 所需的客户端环境，请在管理对话中重新连接，或选择沿用项目设置。';
     else if (!ag && existing && loadingProjects && !chosen) issue = '';
     else if (!ag && existing && !chosen && !filteredThreads.length && !$('invite-search').value.trim() &&
+        catalog.projects?.some(p => p.bridge_managed && p.project_key === $('invite-project').value))
+      issue = '监听器尚未列出这个项目的可邀请对话。请检查服务状态并刷新。';
+    else if (!ag && existing && !chosen && !filteredThreads.length && !$('invite-search').value.trim() &&
         catalog.projects?.some(p => p.desktop && p.project_key === $('invite-project').value))
       issue = '项目已找到。可直接在聊天中请 @RoomAdmin 按项目和对话标题邀请，或同步远程目录。';
     else if (!ag && catalog.error && !chosen && (!existing || !filteredThreads.length)) issue = catalog.error;
@@ -285,13 +289,16 @@ function setupInvitations() {
     summary.replaceChildren();
     summary.hidden = !model.value || !effort.value;
     if (!summary.hidden) summary.append(avatar(profile, true), member(profile, true),
-      el('small', '', present ? '沿用现有身份' : '加入后显示'));
+      el('small', '', separate ? '独立成员' : present ? '沿用现有身份' : '加入后显示'));
     $('invite-error').textContent = issue;
     let tip = catalog.manual ?
       '未绑定 RoomAdmin。请选择与目标一致的模型和强度，再将邀请提示发到' + (existing ? '已有对话。' : '新对话。') :
       '提交后由 Codex RoomAdmin 判断' + (ag ? '，通过 MCP 转交 Antigravity。' : '。') +
         '入房后，RoomAdmin 和每位已绑定成员会各进行一次交接，消耗模型额度。';
     if (chosen?.directory_only) tip = projectLabel(chosen) + ' / ' + chosen.title + '。同步不会发送邀请。';
+    else if (chosen?.bridge) tip = projectLabel(chosen) + ' / ' + chosen.title +
+      '。通过审核后，监听器会核对并自动登记这个原会话。后续消息直达该服务器，文件仍在远端编辑。' +
+      (separate ? '同模型成员将保留，新成员优先使用可用的短标题作别名，可在成员页修改。' : '') + tip;
     else if (chosen?.control) tip = projectLabel(chosen) + ' / ' + chosen.title +
       '。邀请可由 RoomAdmin 通过 Remote Control 转交，可能使用管理员额度。' +
       '后续消息、引用、任务摘要和交接需要远程监听器或桌面直连工具，不经管理员转发。' + tip;
@@ -308,7 +315,8 @@ function setupInvitations() {
       tip += '当前待连接，请在 15 分钟内连接。';
     $('invite-tip').textContent = tip;
     submit.disabled = !!issue || pending || (loadingProjects && existing && !ag);
-    submit.textContent = catalog.manual ? '生成邀请提示' : pending ? '提交中…' : chosen?.control ? '通过 Codex 邀请' : '提交邀请';
+    submit.textContent = catalog.manual ? '生成邀请提示' : pending ? '提交中…' : chosen?.bridge ? '通过监听器邀请' :
+      chosen?.control ? '通过 Codex 邀请' : '提交邀请';
   }
 
   function fillEfforts() {
@@ -365,7 +373,8 @@ function setupInvitations() {
     const items = matches.map(row => {
       const identity = modelLabel(row.profile || '');
       const label = row.profile ? ' · ' + [identity.title, identity.effort].filter(Boolean).join(' · ') : '';
-      const prefix = row.directory_only ? '待同步 · ' : row.control ? 'Remote Control · ' : row.remote ? 'SSH · ' : '';
+      const prefix = row.bridge ? '监听器 · ' : row.directory_only ? '待同步 · ' :
+        row.control ? 'Remote Control · ' : row.remote ? 'SSH · ' : '';
       const option = new Option(prefix + (codex && !project ? projectLabel(row) + ' / ' : '') + row.title + label, row.id);
       option.title = [row.root, row.id].filter(Boolean).join(' · ');
       option.dataset.workspace = row.workspace || '';
@@ -386,6 +395,8 @@ function setupInvitations() {
     const status = [];
     if (codex && !project && catalog.remote_count) status.push(catalog.remote_count + ' 个远程项目');
     status.push((matches.length - listed) + ' 个可邀请对话');
+    const viaBridge = matches.filter(t => t.bridge).length;
+    if (viaBridge) status.push(viaBridge + ' 个支持自动登记');
     if (listed) status.push(listed + ' 个待同步');
     $('ssh-projects').hidden = !codex || policy?.invite === false || policy?.projects === false || policy?.remote === false;
     $('invite-ssh').disabled = loadingProjects || pending;
@@ -397,7 +408,7 @@ function setupInvitations() {
     $('catalog-status').textContent = status.join(' · ');
     const info = $('desktop-directory');
     info.hidden = !codex || !catalog.desktop_count || policy?.remote === false || policy?.projects === false ||
-      (!!group && !group.desktop);
+      (!!group && (!group.desktop || group.bridge_managed));
     if (!info.hidden) {
       const at = Number(catalog.directory_at);
       const date = at ? new Date(at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';

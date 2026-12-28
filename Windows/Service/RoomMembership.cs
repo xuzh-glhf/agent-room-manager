@@ -320,7 +320,11 @@ namespace AgentRoom
                 else if (dispatch != null) changes = new List<Map> { dispatch };
                 else changes = ParseMembers(messages[0], catalog);
                 foreach (var change in changes.Where(c => c.Text("mode") == "existing" && !c.Flag("lookup")))
+                {
+                    if (CodexBridge.Automatic(change.Text("workspace")))
+                        change["profile"] = RemoteMember(MemberId.Parse(change.Text("profile")), change.Text("target")).Name;
                     change["replace"] = ReplacesMember(change.Text("profile"), change.Text("target"));
+                }
                 ValidateMembers(changes);
                 bool confirm = changes.Any(c => c.Text("op") == "remove" || c.Flag("replace") || c.Flag("repeat") ||
                     (c.Text("op") == "dispatch" && c.Text("owner") != "" && !Paths.Same(c.Text("owner"), c.Text("profile"))));
@@ -333,7 +337,9 @@ namespace AgentRoom
                 string summary = string.Join("，", changes.Select(ActionSummary));
                 if (changes.Any(c => c.Text("op") == "invite"))
                     summary += "。入房后会问候并同步分工，使用模型额度。";
-                if (changes.Any(c => CodexWorkspace.IsControl(c.Text("workspace"))))
+                if (changes.Any(c => CodexBridge.Automatic(c.Text("workspace"))))
+                    summary += "确认后由服务器监听器核对并登记原对话。邀请、交接及后续派发使用同一连接。同模型成员保留，新成员优先用可用短标题作别名。";
+                else if (changes.Any(c => CodexWorkspace.IsControl(c.Text("workspace"))))
                     summary += "邀请可通过 Codex Remote Control 完成。后续指令、引用、交接和任务摘要需要远程监听器或桌面直连工具，普通消息不经 RoomAdmin 转发。";
                 if (dispatch != null) summary += "。将发送卡片内容和原始引用，使用模型额度。";
                 return new Map { { "plan", key }, { "summary", summary }, { "confirm", confirm } };
@@ -395,9 +401,9 @@ namespace AgentRoom
                             continue;
                         }
                         string client = change.Text("client");
-                        PinProject(change);
+                        string workspace = PinProject(change, profile);
                         var invite = Enqueue("invite", job.Number("source"), client, change.Text("mode"), profile,
-                            change.Text("target"), change.Text("note"), RequiredRights(change), change.Text("review"), change.Text("workspace"));
+                            change.Text("target"), change.Text("note"), RequiredRights(change), change.Text("review"), workspace);
                         Stage(invite, client == "codex" ? "codex_ready" : "forwarded", "成员变更已通过，等待发送邀请");
                         lines.Add("已安排邀请 " + title + "，等待确认。");
                     }

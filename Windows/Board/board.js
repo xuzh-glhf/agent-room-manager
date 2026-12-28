@@ -95,7 +95,7 @@ function modelLabel(name) {
   if (/^(所有智能体|agents)$/i.test(name)) return { title: '所有智能体', effort: '仅普通智能体' };
   if (/^roomadmin$/i.test(name)) return { title: 'RoomAdmin', effort: 'Codex · 房间管理' };
   if (name === 'AntigravityRoomAdmin') return { title: 'RoomAdmin', effort: 'Antigravity · 房间管理' };
-  const id = /^([a-z0-9]+(?:[-_.][a-z0-9]+)*)-([a-z][a-z0-9_]*)$/i.exec(name);
+  const id = /^([a-z0-9]+(?:[-_.][a-z0-9]+)*)-([a-z][a-z0-9_]*)(?:\.s[a-f0-9]{5,12})?$/i.exec(name);
   if (!id) return { title: name === 'web' ? '用户' : name, effort: '' };
   const cap = word => word.charAt(0).toUpperCase() + word.slice(1);
   const model = id[1].toLowerCase().split('-')
@@ -1003,13 +1003,15 @@ function renderMembers(snapshot) {
     identity.append(member(agent.name));
     if (agent.name !== 'web') info.append(roomAliases.button(agent.name));
     const channel = snapshot.speakers?.find(s => s.name === agent.name);
-    if (channel?.project) identity.append(el('div', 'member-context', (channel.remote ? '远程项目 · ' : '项目 · ') + channel.project));
+    if (channel) identity.append(el('div', 'member-context',
+      [channel.remote ? '远程' : '本机', channel.host, channel.project].filter(Boolean).join(' · ')));
     if (channel?.desktop_remote) {
       const status = { connecting: '连接远程监听器中', tls: '远程证书握手失败', binding: '房间或会话配对不符',
         daemon: '远程 Codex 后台不可用', socket: 'Codex 控制套接字不可用', upgrade: 'Codex 后台握手失败',
-        initialize: 'Codex 后台初始化失败', thread: '无法读取远程原会话', unreachable: '远程监听器离线，正在重连' };
+        initialize: 'Codex 后台初始化失败', thread: '无法读取远程原会话', unreachable: '远程监听器离线，正在重连',
+        unregistered: '本机缺少原服务器的配对记录', enrollment: '服务器尚未启用自动登记' };
       const version = channel.bridge_version ? ' · ' + channel.bridge_version : '';
-      const label = snapshot.admin?.bridge_error || (channel.bridge_online ? '远程监听器在线' + version
+      const label = snapshot.admin?.bridge_error || (channel.bridge_online ? '远程监听器在线' + version + (channel.bridge_auto ? ' · 已自动登记' : '')
         : status[channel.bridge_status] || '未配对远程监听器');
       identity.append(el('div', 'member-context bridge-state' + (channel.bridge_online ? ' online' : ''), label));
     }

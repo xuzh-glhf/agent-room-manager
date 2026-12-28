@@ -102,6 +102,23 @@ namespace AgentRoom
             return new Map { { "member", actor.Public() } };
         }
 
+        void SuggestRemoteAlias(string login, string workspace)
+        {
+            var project = db.One("SELECT suggestion,name,host FROM room_projects WHERE id=?", workspace);
+            var actor = AliasTargets().FirstOrDefault(a => a.Reader == login);
+            if (project == null || actor == null || actor.Label != "") return;
+            foreach (string candidate in new[] { project.Text("suggestion"), project.Text("name") + " 协作", project.Text("host") })
+            {
+                if (string.IsNullOrWhiteSpace(candidate) || candidate.Length > 24) continue;
+                try
+                {
+                    SaveAlias(new Map { { "name", actor.Name }, { "stamp", actor.Stamp }, { "alias", candidate } });
+                    return;
+                }
+                catch (ArgumentException) { } // Invalid or occupied display label. Never change routing.
+            }
+        }
+
         string AliasSearch(string term)
         {
             if (string.IsNullOrWhiteSpace(term)) return "";

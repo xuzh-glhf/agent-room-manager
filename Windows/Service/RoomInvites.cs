@@ -53,6 +53,7 @@ namespace AgentRoom
             }
             var directory = new CodexProjectDirectory(true, null);
             var result = directory.Merge(pinned, new Map[0], new Map[0]);
+            bridge.AddCatalog(result, pinned, directory, null, new List<string>(), () => false, true);
             lock (sync)
             {
                 if (closed || pinned != link || projectGeneration != generation) return new Map();
@@ -79,7 +80,7 @@ namespace AgentRoom
                     if (external && includeSsh && onlyHost != "") scope += ":ssh";
                     catalogs.RemoveAll(c => Shared.Now - c.At >= 600000);
                     var recent = catalogs.LastOrDefault(c => c.Scope == scope);
-                    if (!refresh && recent != null && Shared.Now - recent.At < 30000 &&
+                    if (!refresh && recent != null && Shared.Now - recent.At < (external && bridge.HasMachines ? 5000 : 30000) &&
                         (!external || onlyHost == "" || recent.DirectoryRevision == CodexRemoteIndex.Revision)) return recent.Data;
                     generation = projectGeneration;
                     if (external && onlyHost != "" && includeSsh)
@@ -115,7 +116,8 @@ namespace AgentRoom
                             catch (InvalidOperationException) { error = "暂时无法读取 Codex 模型列表。"; }
                             foreach (var row in rpc.Threads(external, directory == null ? null : directory.State, listed))
                                 (row.Text("workspace") == "" ? threads : elsewhere).Add(row);
-                            if (browser && directory != null && (refresh || directory.MissingTitles))
+                            if (browser && directory != null && (refresh || directory.MissingTitles) &&
+                                directory.Sources().Any(p => !bridge.CoversHost(p.Text("hostId"))))
                                 directory.Refresh(rpc, pinned.thread);
                         }
                     }
@@ -170,6 +172,13 @@ namespace AgentRoom
                         if (onlyHost != "") observed = CodexRemoteIndex.Revision;
                     }
                     foreach (var pair in directory.Merge(pinned, listed, threads.Concat(elsewhere))) result[pair.Key] = pair.Value;
+                    if (onlyHost != "" && (browser || !includeSsh))
+                    {
+                        bridge.AddCatalog(result, pinned, directory, onlyHost, errors, () => {
+                            lock (sync) return !closed && pinned == link && generation == projectGeneration && Allows(DirectoryRights);
+                        }, false);
+                        result["project_errors"] = string.Join("、", errors);
+                    }
                     // The fast directory preview has no session. Only the full,
                     // server-side catalog can issue a pinned invitation.
                     // A user explicitly browsing SSH can select either route
@@ -196,6 +205,9 @@ namespace AgentRoom
             return "& " + PowerShellString(Paths.Cli) + " --home " + PowerShellString(room.Home);
         }
 
+        const string InviteRules = MemberId.DiscussionLevels +
+            "只在本会话所在机器和获准的目录中直接读写。共享同一工作目录时先分工，跨机器交换文件要先在房间约定，再用已授权的命令行工具传输并核对摘要。";
+
         string JoinPrompt(Map job)
         {
             // Only historical invitations without a snapshot used this wording.
@@ -203,7 +215,7 @@ namespace AgentRoom
             return JoinPrompt(job.Text("profile"), job.Text("note"), false, job.Text("invite_rules", previous));
         }
 
-        string JoinPrompt(string profile, string note, bool manual, string rules = MemberId.DiscussionLevels)
+        string JoinPrompt(string profile, string note, bool manual, string rules = InviteRules)
         {
             string intro = "我在本机 Agent Room 的「" + room.name + "」关联这个项目会话，房间代号是 " + profile +
                 "。这个代号只用于房间内的收件、署名和分工。沿用我在本会话的身份、工具、项目规则和权限。" +
@@ -295,14 +307,27 @@ namespace AgentRoom
             }
             if (mode == "new" && target.Length > 0) throw new ArgumentException("新建智能体不能指定已有对话。");
             if (link == null) return new Map { { "manual", true }, { "prompt", JoinPrompt(member.Name, note, true) } };
+            if (CodexBridge.Automatic(workspace)) member = RemoteMember(member, target);
             bool replace = ReplacesMember(member.Name, target);
             var change = new Map { { "op", "invite" }, { "workspace", workspace }, { "replace", replace } };
             AuthorizeChange(change);
             if (replace && !req.Flag("replace"))
                 throw new InvalidOperationException("此身份已有绑定，请先确认要替换原对话。");
             CheckInvitation(client, mode, member.Name, target, review);
-            if (known != null) PinProject(known);
+            if (known != null) workspace = PinProject(known, member.Name);
             return Enqueue("invite", 0, client, mode, member.Name, target, note, RequiredRights(change), review, workspace);
+        }
+
+        MemberId RemoteMember(MemberId member, string target)
+        {
+            if (member.Instance != "") return member;
+            var taken = db.One("SELECT name FROM agents WHERE name=? AND removed_at IS NULL", names.Login(member.Name));
+            if (taken == null && db.One("SELECT id FROM room_jobs WHERE category='invite' AND profile=? AND ended=0",
+                member.Name) == null) return member;
+            var separate = member.ForConversation(target);
+            if (db.One("SELECT name FROM agents WHERE name=? AND removed_at IS NULL", names.Login(separate.Name)) != null)
+                throw new InvalidOperationException("此对话已加入，或对应成员已存在。请核对房间成员。");
+            return separate;
         }
 
         bool ReplacesMember(string profile, string target)
@@ -446,6 +471,8 @@ namespace AgentRoom
                 throw new InvalidOperationException("邀请权限已变更，未登记这个对话。");
             if (job.Text("mode") == "existing" && ReplacesMember(job.Text("profile"), thread))
             {
+                if (CodexBridge.Automatic(job.Text("workspace")))
+                    throw new InvalidOperationException("邀请期间成员已变化，未替换原成员。请刷新后重新邀请。");
                 if ((job.Number("manage") & RemoveMembers) == 0 || !Allows(RemoveMembers))
                     throw new InvalidOperationException("成员绑定已变化，请重新确认替换目标。");
                 if (activeDiscussions.Values.Concat(queuedDiscussions).Any(d => d.Members.Any(m =>
@@ -460,6 +487,8 @@ namespace AgentRoom
                 db.Query("DELETE FROM room_channels WHERE target=?", thread);
                 db.Query("INSERT OR REPLACE INTO room_channels(reader,client,fingerprint,target,workspace) VALUES(?,?,?,?,?)",
                     login, job.Text("client"), ChannelDigest(login, job.Text("client"), thread, job.Text("workspace")), thread, job.Text("workspace"));
+                if (CodexBridge.Automatic(job.Text("workspace")) && MemberId.Parse(job.Text("profile")).Instance != "")
+                    SuggestRemoteAlias(login, job.Text("workspace"));
                 RecordIntroduction(job, login, intro);
                 if (verifyOnly.Contains(job.Number("id")))
                     db.Query("UPDATE room_introductions SET alignment_id=0 WHERE job_id=?", job["id"]);

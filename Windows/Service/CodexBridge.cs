@@ -15,11 +15,17 @@ namespace AgentRoom
     // Windows connects only to paired private addresses. The worker always
     // initiates mutual TLS on the established stream. Neither the web board
     // nor a general-purpose Codex RPC interface is exposed on the network.
-    internal sealed class CodexBridge : IDisposable
+    internal sealed partial class CodexBridge : IDisposable
     {
         sealed class Peer
         {
             public string Pin;
+            public X509Certificate2 Certificate;
+            public string Server, HostId, Label, Key;
+            public volatile string Host = "";
+            public volatile bool CanEnroll;
+            public int Started;
+            public volatile HashSet<string> Invalid = new HashSet<string>();
             public IPEndPoint Endpoint;
             public volatile string Status = "connecting";
             public volatile string Version = "";
@@ -76,56 +82,34 @@ namespace AgentRoom
         readonly string roomId;
         readonly Action changed;
         volatile bool stopped;
-        X509Certificate2 certificate;
         public string Error { get; private set; }
 
-        public CodexBridge(Room room, Action change)
+        public CodexBridge(Room room, Action change, IEnumerable<string> workspaces)
         {
             changed = change;
             roomId = room.id;
-            string path = room.FileAt("codex-bridge.json");
-            if (!File.Exists(path)) return;
             try
             {
-                Paths.NoLinks(path);
-                var config = Map.Parse(Shared.Read(path, 128 * 1024));
-                if (config.Number("version") != 1 || config.Text("room_id") != room.id)
-                    throw new InvalidDataException();
-                foreach (var item in config.Rows("workers"))
+                LoadPeers(room);
+                // New rooms connect lazily on an authorized catalog request.
+                // Accepted channels reconnect without first opening a picker.
+                foreach (var peer in peers.Values.Where(p => p.Projects.Count > 0)) Start(peer);
+                foreach (string key in workspaces.Where(Automatic))
                 {
-                    var peer = new Peer { Pin = item.Text("sha256").ToUpperInvariant() };
-                    if (peer.Pin.Length != 64 || peer.Pin.Any(c => !Uri.IsHexDigit(c))) throw new InvalidDataException();
-                    IPAddress address;
-                    int port = item.Number("port");
-                    if (!IPAddress.TryParse(item.Text("address"), out address) || !PrivateAddress(address) ||
-                        port < 1024 || port > 65535) throw new InvalidDataException();
-                    peer.Endpoint = new IPEndPoint(address, port);
-                    foreach (var row in item.Rows("threads"))
-                    {
-                        string id = Guid.ParseExact(row.Text("id"), "D").ToString();
-                        if (id == Guid.Empty.ToString() || !CodexRemoteIndex.ValidId(row.Text("project")))
-                            throw new InvalidDataException();
-                        peer.Projects.Add(id, row.Text("project"));
-                        routes.Add(id, peer);
-                    }
-                    if (peer.Projects.Count == 0) throw new InvalidDataException();
-                    peers.Add(peer.Pin, peer);
+                    var peer = Find(key, "");
+                    if (peer != null) Start(peer);
                 }
-                if (peers.Count == 0 || peers.Count > 16) throw new InvalidDataException();
-                using (var store = new X509Store(StoreName.My, StoreLocation.CurrentUser))
-                {
-                    store.Open(OpenFlags.ReadOnly | OpenFlags.OpenExistingOnly);
-                    certificate = store.Certificates.Find(X509FindType.FindByThumbprint, config.Text("certificate"), false)
-                        .Cast<X509Certificate2>().Single();
-                }
-                if (!certificate.HasPrivateKey || !ValidDate(certificate)) throw new InvalidDataException();
-                foreach (var peer in peers.Values)
-                    new Thread(() => Connect(peer)) { IsBackground = true, Name = "Agent Room Codex bridge" }.Start();
             }
             catch (Exception)
             {
                 Error = "远程监听器配置或证书无效，请重新核对本房间的配对。";
             }
+        }
+
+        void Start(Peer peer)
+        {
+            if (stopped || Interlocked.Exchange(ref peer.Started, 1) != 0) return;
+            new Thread(() => Connect(peer)) { IsBackground = true, Name = "Agent Room Codex bridge" }.Start();
         }
 
         static bool PrivateAddress(IPAddress address)
@@ -194,13 +178,19 @@ namespace AgentRoom
                 }))
                 {
                     // Exact pins on both ends. No global certificate overrides.
-                    tls.AuthenticateAsServer(certificate, true, SslProtocols.Tls12, false);
+                    tls.AuthenticateAsServer(peer.Certificate, true, SslProtocols.Tls12, false);
                     if (!tls.IsMutuallyAuthenticated || tls.RemoteCertificate == null ||
                         Pin(tls.RemoteCertificate) != peer.Pin) return;
                     client.SendTimeout = client.ReceiveTimeout = 35000;
                     status = "binding";
                     conn = new Connection(client, tls);
-                    var hello = conn.Call(new Map { { "op", "hello" }, { "version", 1 }, { "room", roomId } });
+                    var greet = new Map { { "op", "hello" }, { "version", 1 }, { "room", roomId } };
+                    if (peer.Server != null)
+                    {
+                        greet["server"] = peer.Server;
+                        greet["enroll"] = 1;
+                    }
+                    var hello = conn.Call(greet);
                     if (hello.Text("state") == "daemon")
                     {
                         switch (hello.Text("stage"))
@@ -213,11 +203,17 @@ namespace AgentRoom
                         }
                         return;
                     }
-                    if (hello.Text("state") != "ready" || hello.Number("version") != 1 ||
-                        hello.Text("room") != roomId || !peer.Projects.OrderBy(p => p.Key)
-                            .SequenceEqual(hello.Child("threads").OrderBy(p => p.Key)
-                                .Select(p => new KeyValuePair<string, string>(p.Key, p.Value as string)))) return;
+                    if (hello.Text("state") != "ready" || hello.Number("version") != 1 || hello.Text("room") != roomId) return;
+                    bool automatic = peer.Server != null && hello.Number("enroll") == 1 && hello.Text("server") == peer.Server;
+                    var fixedThreads = hello.Child("threads");
+                    if (!automatic && (fixedThreads.Count != peer.Projects.Count ||
+                        peer.Projects.Any(p => fixedThreads.Text(p.Key) != p.Value))) return;
                     if (stopped) return;
+                    peer.CanEnroll = automatic;
+                    if (peer.Projects.Count == 0 && !peer.CanEnroll) { status = "enrollment"; return; }
+                    peer.Host = CodexRemoteIndex.Clean(hello.Text("host"), 100);
+                    var mismatched = peer.Projects.Where(p => fixedThreads.Text(p.Key) != p.Value).Select(p => p.Key).ToArray();
+                    peer.Invalid = InvalidThreads(hello, mismatched);
                     status = "unreachable";
                     Version worker;
                     peer.Version = System.Version.TryParse(hello.Text("worker"), out worker) ? worker.ToString() : "";
@@ -225,7 +221,10 @@ namespace AgentRoom
                     SetStatus(peer, "online");
                     while (!stop.WaitOne(8000) && Volatile.Read(ref peer.Live) == conn)
                     {
-                        lock (conn) if (conn.Call(new Map { { "op", "ping" } }).Text("state") != "ready") break;
+                        Map pong;
+                        lock (conn) pong = conn.Call(new Map { { "op", "ping" } });
+                        if (pong.Text("state") != "ready") break;
+                        if (pong.ContainsKey("invalid")) { peer.Invalid = InvalidThreads(pong, mismatched); changed(); }
                     }
                 }
             }
@@ -238,30 +237,53 @@ namespace AgentRoom
             }
         }
 
-        public bool Paired(string thread) { return routes.ContainsKey(thread); }
-        public string Status(string thread) { return Paired(thread) ? routes[thread].Status : ""; }
-        public string WorkerVersion(string thread) { return Online(thread) ? routes[thread].Version : ""; }
-        public bool Online(string thread)
+        public bool Paired(string workspace, string thread)
         {
-            Peer peer;
-            return !stopped && Error == null && routes.TryGetValue(thread, out peer) && Volatile.Read(ref peer.Live) != null;
+            return Automatic(workspace) || routes.ContainsKey(thread);
+        }
+
+        public string Status(string workspace, string thread)
+        {
+            var peer = Find(workspace, thread);
+            if (peer == null) return Automatic(workspace) ? "unregistered" : "";
+            if (Volatile.Read(ref peer.Live) != null)
+            {
+                if (Automatic(workspace)) return peer.CanEnroll ? "online" : "enrollment";
+                return peer.Invalid.Contains(thread) ? "binding" : "online";
+            }
+            return peer.Status == "online" ? "connecting" : peer.Status;
+        }
+
+        public string WorkerVersion(string workspace, string thread)
+        {
+            var peer = Find(workspace, thread);
+            return peer != null && Volatile.Read(ref peer.Live) != null ? peer.Version : "";
+        }
+
+        public bool Online(string workspace, string thread)
+        {
+            return !stopped && Error == null && Status(workspace, thread) == "online";
         }
 
         // Set dispatched before the first byte of a send. If its acknowledgement
         // is lost, only poll the original request ID, even across reconnections.
-        public Map Exchange(Map req, Func<bool> current, ref bool dispatched)
+        public Map Exchange(string workspace, Map req, Func<bool> current, ref bool dispatched)
         {
             if (Error != null) throw new InvalidOperationException(Error);
-            Peer peer;
             string thread = req.Text("thread");
-            if (!routes.TryGetValue(thread, out peer) || req.Text("project") != peer.Projects[thread])
+            var peer = Find(workspace, thread);
+            if (peer == null || (!Automatic(workspace) && req.Text("project") != peer.Projects[thread]))
                 throw new InvalidOperationException("该会话未与原项目的远程监听器配对。");
+            if (Automatic(workspace) && req.Text("enrollment") != Enrollment(workspace))
+                throw new InvalidOperationException("远程登记与原邀请不一致。");
+            Start(peer);
             var conn = Volatile.Read(ref peer.Live);
             if (conn == null || stopped) return null;
             lock (conn)
             {
                 if (stopped || conn != Volatile.Read(ref peer.Live) || !current()) return null;
-                if (req.Text("op") == "send")
+                if (Automatic(workspace) ? !peer.CanEnroll : peer.Invalid.Contains(thread)) return null;
+                if (req.Text("op") == "send" || req.Text("op") == "invite")
                 {
                     if (dispatched) throw new InvalidOperationException("同一派发请求不能重复发送。");
                     dispatched = true;
