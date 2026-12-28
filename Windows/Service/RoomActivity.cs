@@ -122,6 +122,20 @@ namespace AgentRoom
         // place the entire history into a reply sent to a model.
         void ReplyPreviews(List<Map> messages)
         {
+            // Older rooms linked a batch handoff to the last greeting. Mask
+            // only that generated link on the board, leaving the archive and
+            // all genuine replies (including the members' updates) untouched.
+            var legacy = messages.Where(m => m.Text("agent") == CodexLink.Admin && m.Number("reply_to") > 0).ToList();
+            if (legacy.Count > 0)
+            {
+                var alignment = new HashSet<int>(db.Query(@"SELECT DISTINCT j.source FROM room_jobs j
+                    JOIN messages m ON m.id=j.source JOIN messages p ON p.id=m.reply_to
+                    WHERE p.kind='greeting' AND j.category='discussion' AND j.mode IN ('align_share','align_join')
+                    AND j.source IN (" + string.Join(",", Enumerable.Repeat("?", legacy.Count)) + ")",
+                    legacy.Select(m => m["id"]).ToArray()).Select(r => r.Number("source")));
+                foreach (var message in legacy)
+                    if (alignment.Contains(message.Number("id"))) message["reply_to"] = null;
+            }
             var ids = messages.Select(m => m.Number("reply_to")).Where(i => i > 0).Distinct().ToArray();
             if (ids.Length == 0) return;
             string sql = @"SELECT id,agent,substr(body,1,160) AS body,
@@ -198,10 +212,9 @@ namespace AgentRoom
             if (item.Text("read_at") != "")
                 return item.Text("activity") == "thinking" ? "thinking" : "read";
             if (item.Flag("skipped") || item.Flag("synchronized") || item.Number("response_id") > 0) return "read";
-            string stage = item.Text("stage");
-            if (stage == "failed" || (stage == "cancelled" && item.Text("sent_at") == "")) return "failed";
-            if (item.Text("sent_at") != "" || stage == "" || stage == "done" || stage == "declined") return "sent";
-            return "sending";
+            // Every row here is already committed. A busy or unreachable client
+            // affects pickup, never the sender's successful append to history.
+            return "sent";
         }
 
         static void ReceiptStage(Map item, Map job)
@@ -256,7 +269,7 @@ namespace AgentRoom
                 var jobs = db.Query(@"SELECT source,category,mode,profile,stage,detail,note,updated_at FROM room_jobs
                     WHERE category IN ('discussion','mention','members') AND source IN " + parameters + " ORDER BY id", values)
                     .ToLookup(r => r.Number("source"));
-                foreach (var row in db.Query(@"SELECT m.id,m.agent,m.kind,m.body,p.agent AS reply_author,
+                foreach (var row in db.Query(@"SELECT m.id,m.agent,m.kind,m.body,m.created_at,p.agent AS reply_author,
                     (SELECT group_concat(note, ',') FROM room_jobs j WHERE j.source=m.id AND j.category='discussion'
                         AND j.mode NOT IN ('light','deep')) AS roster,
                     EXISTS(SELECT 1 FROM room_jobs j WHERE j.source=m.id AND j.category='mention'
@@ -283,7 +296,7 @@ namespace AgentRoom
                         var name = names.Display(delivery.Text("reader"));
                         Map item;
                         if (!rows.TryGetValue(name, out item)) rows[name] = item = new Map { { "reader", name } };
-                        if (delivery.Text("sent_at") != "") item["sent_at"] = delivery["sent_at"];
+                        if (delivery.Text("sent_at") != "") item["delivered_at"] = delivery["sent_at"];
                         if (delivery.Text("skipped_at") != "" && item.Number("response_id") == 0)
                             item["skipped"] = true;
                         if (name == "AntigravityRoomAdmin") row["delegated"] = 1;
@@ -308,7 +321,7 @@ namespace AgentRoom
                         if (row.Text("kind") != "greeting" && row.Text("agent") != "web" && row.Text("agent") != CodexLink.Admin &&
                             row.Text("agent") != "AntigravityRoomAdmin")
                             foreach (var receipt in rows.Values)
-                                if (receipt.Number("response_id") > 0 || receipt.Text("sent_at") != "" ||
+                                if (receipt.Number("response_id") > 0 || receipt.Text("delivered_at") != "" ||
                                     receipt.Flag("skipped") || receipt.Text("completed_at") != "") targets.Add(receipt.Text("reader"));
                         recipients[key] = targets.ToArray();
                         read.RemoveAll(r => !targets.Contains(r));
@@ -344,6 +357,7 @@ namespace AgentRoom
                             && item.Text("reader") != CodexLink.Admin && item.Text("reader") != "AntigravityRoomAdmin")
                             item["skipped"] = true;
                         item.Remove("completed_at");
+                        item["sent_at"] = row["created_at"];
                         item["state"] = ReceiptState(item);
                     }
                     receiptProgress[key] = visible;

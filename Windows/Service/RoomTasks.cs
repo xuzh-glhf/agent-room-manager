@@ -57,8 +57,11 @@ namespace AgentRoom
         // A browser can explicitly dispatch a reviewed card to one bound
         // conversation. No agent, MCP tool, description or quoted text can
         // select additional recipients or convert a board update into work.
-        void BoardTask(string op, Map request, Map result)
+        void BoardTask(string op, Map request, Map result, bool fromPanel = false)
         {
+            bool edit = request.Flag("workspace_write");
+            if (edit && (!fromPanel || request.Text("assignee") == "" || op == "task.sync"))
+                throw new ArgumentException("只有从任务板选择执行者时可以确认工作区写入。");
             if (op == "task.sync")
             {
                 SynchronizeTasks(request, result);
@@ -94,8 +97,16 @@ namespace AgentRoom
             if (card.Number("dispatch_active") != 0)
                 throw new InvalidOperationException("本卡已派发，请等待这次处理结束或取消后再派发。");
             var actor = TaskRecipient(request.Text("assignee"), request.Text("contact"));
-            if (request.ContainsKey("work_binding"))
-                RequireWorkBinding(actor, EffectiveWorkPaths(actor), request.Text("work_binding"));
+            var paths = EffectiveWorkPaths(actor);
+            if (edit || request.ContainsKey("work_binding"))
+                RequireWorkBinding(actor, paths, request.Text("work_binding"));
+            string writeRoot = null;
+            if (edit)
+            {
+                writeRoot = EditablePrimary(actor, paths);
+                if (writeRoot == "" || NormalizeWorkPath(writeRoot, false) != writeRoot)
+                    throw new InvalidOperationException("仅本房间新建的本机 Codex 成员可以在其原主目录中使用工作区写入。");
+            }
             string reader = actor.Text("reader");
             string note = request.Text("instruction").Trim();
             if (note.Length > 1600 || note.Contains('\0')) throw new ArgumentException("本次补充要求最多 1600 字。");
@@ -119,7 +130,7 @@ namespace AgentRoom
             if (request.ContainsKey("discussion")) post["discussion"] = request["discussion"];
             if (reference > 0) post["reply_to"] = reference;
             var message = Update("post", post, "web");
-            StartDiscussion(message, post, result, new List<Map> { actor }, id);
+            StartDiscussion(message, post, result, new List<Map> { actor }, id, writeRoot);
             result["item"] = db.One(TaskColumns + "WHERE t.id=?", id);
             result["message_id"] = message["id"];
         }

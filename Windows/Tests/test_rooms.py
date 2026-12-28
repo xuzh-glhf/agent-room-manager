@@ -14,6 +14,7 @@ import tempfile
 import time
 import unittest
 from test_admin import AdminTests
+from test_collaboration import CollaborationTests
 
 try:
     import tomllib
@@ -49,7 +50,7 @@ class BoardMarkup(HTMLParser):
             self.session = attr['content']
 
 
-class RoomTests(AdminTests, unittest.TestCase):
+class RoomTests(CollaborationTests, AdminTests, unittest.TestCase):
     room_bin = BIN
 
     def setUp(self):
@@ -100,7 +101,7 @@ class RoomTests(AdminTests, unittest.TestCase):
         self.assertFalse(self.call(self.main, 'probe')['running'])
         self.call(self.main, 'daemon', 'stop')
         self.assertFalse(self.main.exists())
-        for name in ['', '.hidden', 'A' * 41, 'a b', 'x/y', '中文', 'NUL', 'con.cfg', 'COM1', 'abc.', 'main']:
+        for name in ['', '.hidden', 'A' * 41, 'a b', 'x/y', '中文', 'NUL', 'con.cfg', 'COM1', 'abc.']:
             self.call(None, 'create', name, '--no-start', ok=False)
         for port in ['x', -1, 80, 65536]:
             self.call(None, 'create', 'invalid', '--port', port, ok=False)
@@ -120,6 +121,15 @@ class RoomTests(AdminTests, unittest.TestCase):
         self.call(None, 'create', 'A.B_C-1', '--no-start', ok=False)
         self.assertFalse((home / 'room.db').exists())
         self.assertFalse((home / 'roomd.pid').exists())
+
+    def test_main_can_be_recreated_only_in_its_default_directory(self):
+        self.call(None, 'create', 'main', '--dir', self.root / 'wrong-main', '--no-start', ok=False)
+        self.assertFalse(self.main.exists())
+        main, result = self.create('main', '--no-start', home=self.main)
+        self.assertEqual(result['name'], 'main')
+        self.assertFalse((main / 'roomd.pid').exists())
+        self.call(None, 'create', 'main', '--no-start', ok=False)
+        self.assertFalse((main / 'room.db').exists())
 
     def test_config_only_without_creating_main_or_mutating_rooms(self):
         codex = self.call(self.main, 'config', 'codex')

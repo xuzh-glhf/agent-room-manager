@@ -16,7 +16,7 @@ namespace AgentRoom
         string listenerVersion = "", listenerInstance = "";
         string listenerModels = "";
         long listenerSince;
-        bool listenerReady, codexOnline;
+        bool listenerReady, codexOnline, codexChecking;
         string codexLaunchError = "";
         long codexSeen, watchUntil, nextWatch;
         CodexLink watcher;
@@ -42,7 +42,7 @@ namespace AgentRoom
 
         void ResetAdminHealth()
         {
-            online = supportsAuto = listenerReady = codexOnline = false;
+            online = supportsAuto = listenerReady = codexOnline = codexChecking = false;
             codexLaunchError = "";
             listenerRelease = null;
             listenerInstance = listenerVersion = "";
@@ -64,7 +64,8 @@ namespace AgentRoom
         void SetCodexOnline(bool value, string launchError = "")
         {
             if (value) codexSeen = Shared.Now;
-            if (value == codexOnline && codexLaunchError == launchError) return;
+            if (!codexChecking && value == codexOnline && codexLaunchError == launchError) return;
+            codexChecking = false;
             codexOnline = value;
             codexLaunchError = launchError;
             revision++;
@@ -79,6 +80,7 @@ namespace AgentRoom
             watchUntil = Shared.Now + 25000;
             if (watcher == link || Shared.Now < nextWatch) return;
             var pinned = watcher = link;
+            if (!codexOnline && codexLaunchError == "") { codexChecking = true; revision++; }
             ThreadPool.QueueUserWorkItem(_ => {
                 try
                 {
@@ -118,7 +120,14 @@ namespace AgentRoom
                         else if (Shared.Now - codexSeen >= CodexLifetime) SetCodexOnline(false);
                     }
                 }
-                finally { lock (sync) if (watcher == pinned) watcher = null; }
+                finally
+                {
+                    lock (sync) if (watcher == pinned)
+                    {
+                        watcher = null;
+                        if (codexChecking) { codexChecking = false; revision++; }
+                    }
+                }
             });
         }
 

@@ -45,7 +45,24 @@ static class MockClient
                     credits = new { balance = "5.5", hasCredits = true } } };
             case "thread/start":
                 Record("start.jsonl", args);
-                return new { thread = Thread(Fresh), model = args["model"] };
+                return new { thread = Thread(Fresh), model = args["model"],
+                    runtimeWorkspaceRoots = args.ContainsKey("runtimeWorkspaceRoots") ? args["runtimeWorkspaceRoots"] : null };
+            case "config/read":
+                return new { config = new { sandbox_mode = File.Exists("readonly.flag") ? "read-only" : null } };
+            case "permissionProfile/list":
+                return new { data = new[] { new { id = ":workspace", allowed = true } } };
+            case "thread/queue/list":
+                return new { data = new object[0] };
+            case "thread/resume":
+                return new { thread = new { id = args["threadId"], name = "本房间创建", cwd = Environment.CurrentDirectory,
+                    environments = new[] { new { environmentId = "local", cwd = Environment.CurrentDirectory,
+                        runtimeWorkspaceRoots = new[] { Environment.CurrentDirectory, Path.Combine(Environment.CurrentDirectory, "data") } } },
+                    model = "gpt-6.3-astra", reasoningEffort = "high", status = new { type = "idle" } },
+                    model = "gpt-6.3-astra", reasoningEffort = "high", cwd = Environment.CurrentDirectory,
+                    activePermissionProfile = new { id = ":read-only" } };
+            case "thread/settings/update":
+                Record("restore.jsonl", args);
+                return new {};
             case "turn/start":
             case "thread/queue/add":
                 clientId = (string)args["clientUserMessageId"];
@@ -55,9 +72,12 @@ static class MockClient
             case "thread/turns/list":
                 var file = "reply-" + clientId + ".txt";
                 var user = new { type = "userMessage", clientId };
+                if (queuedThread == Member && File.Exists("member-thinking.flag"))
+                    return new { data = new[] { new { items = new[] { user }, status = "inProgress" } } };
                 if (queuedThread == Primary && !File.Exists(file))
                     return new { data = new[] { new { items = new[] { user }, status = "interrupted" } } };
                 if (queuedThread == Member && !File.Exists(file)) file = "member-reply.txt";
+                if (queuedThread == Fresh && !File.Exists(file)) file = "fresh-reply.txt";
                 var text = File.Exists(file) ? File.ReadAllText(file, Utf8) : "{\"joined\":true}";
                 var items = new object[] { user,
                     new { type = "agentMessage", phase = "commentary", text = "private progress" },

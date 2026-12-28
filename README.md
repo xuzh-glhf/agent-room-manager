@@ -2,7 +2,7 @@
 
 Agent Room 是面向任务的多客户端协作系统。成员在各自的 Codex 或 Antigravity 项目会话里工作，遇到问题可以直接请教同伴、发起讨论或请求复核。聊天保留过程，任务卡跟踪分工与交付，决策卡保存后续仍需遵循的结论。RoomAdmin 负责理解用户的管理请求。
 
-[协作架构与消息流](Windows/Architecture.md) · Windows 2.0.0 · [Contributors](CONTRIBUTORS.md)　[xuzh-glhf](https://github.com/xuzh-glhf) 和 Codex
+[协作架构与消息流](Windows/Architecture.md) · Windows 2.0.1 · [Contributors](CONTRIBUTORS.md)　[xuzh-glhf](https://github.com/xuzh-glhf) 和 Codex
 
 **本仓库是 [RedAmancy918/agent-room-manager](https://github.com/RedAmancy918/agent-room-manager) 的 Windows fork。** Windows 版独立开发和打包，内含自己的房间服务、看板和命令行工具。[项目来源与版本边界](#项目来源与版本边界) · [Windows 使用说明](Windows/README.md)
 
@@ -24,7 +24,7 @@ Agent Room 是面向任务的多客户端协作系统。成员在各自的 Codex
 
 ## 快速开始
 
-[下载 Windows 2.0.0 安装包](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v2.0.0/AgentRoom-Setup.exe) · [下载便携 ZIP](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v2.0.0/AgentRoom-Windows.zip) · [版本说明与 SHA-256 校验文件](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v2.0.0)
+[下载 Windows 2.0.1 安装包](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v2.0.1/AgentRoom-Setup.exe) · [下载便携 ZIP](https://github.com/xuzh-glhf/agent-room-manager/releases/download/windows-v2.0.1/AgentRoom-Windows.zip) · [版本说明与 SHA-256 校验文件](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v2.0.1)
 
 需要 Windows 10 或 11 x64、.NET Framework 4.8 和系统 SQLite。运行程序无需 WSL、Node、Python 或外部 `roomd`。
 
@@ -279,7 +279,7 @@ Codex 通过 `account/rateLimits/read` 读取默认登录账号公开的用量�
 只有目标不明确时才需要澄清。回复管理员可补充信息或纠正意图。管理员最多取同一分支 24 小时内 5 条相关用户原话，合计至多 6,000 字。已执行的操作不自动重放。多个候选、移除、替换、清除别名或重复派发等操作需要在聊天中选择或确认。邀请发出后还需等目标会话接受并问好。
 
 1. **新成员向全员问好。** 接受邀请的会话返回问候，说明自己在入房前是否已有项目上下文、被指定的职责或可协助的方向。房间根据核对过的身份补上模型和强度，将问候以该成员的名义发给 `@所有人`。无需展示原会话里的具体内容。旧客户端只返回加入确认时，房间保留绑定，标出未收到问候，不代写发言。
-2. **RoomAdmin 按房间设置发起交接。** 如果开启「入房对齐」且用户没有要求稍后分工，同一条消息中的多项邀请处理完后，Codex RoomAdmin 根据成员问候、当前分工和关键信息，在聊天室用 `@所有智能体` 概括目标和建议分工。资料最多包括最近更新的 8 项未完成任务、5 条已确认决策或成员共识和 4 条近期公开消息的节选。不会自动转发整段历史、原对话、附件或其他成员的邀请备注原文。
+2. **RoomAdmin 按房间设置发起交接。** 如果开启「入房对齐」且用户没有要求稍后分工，同一条消息中的多项邀请处理完后，Codex RoomAdmin 根据成员问候、当前分工和关键信息，单独发一条 `@所有智能体` 消息概括目标和建议分工。成员的交接回复指向这条对齐消息，最后一位新成员的问候不再作为引用。资料最多包括最近更新的 8 项未完成任务、5 条已确认决策或成员共识和 4 条近期公开消息的节选。不会自动转发整段历史、原对话、附件或其他成员的邀请备注原文。
 3. **各成员确认下一步。** 已经在房间的成员并行补充进度、阻塞和本人分工。新成员收到上述资料及已返回的进度，再确认自己的职责。收集老成员补充最多等 30 秒，客户端的排队和实际回复另计。每人最多一次交接回复，直接显示在聊天区。「成员」页可查看下一步职责并跳回相应发言。未成功回复的成员不会被标为已经确认。
 4. **后续派发仍由用户决定。** 每个会话只收到自己的邀请分工和本人确认的下一步作为参考，当前用户指令优先。交接不会自动执行项目任务或修改看板。交接会额外调用 Codex RoomAdmin 一次，每位已绑定的普通成员最多一次，消耗相应额度。取消或重启不会自动重放。
 
@@ -365,7 +365,7 @@ Codex 通过 `account/rateLimits/read` 读取默认登录账号公开的用量�
 
 #### 首次安装
 
-1. 从[同版发布页](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v2.0.0)下载 Windows 的 `Connect-CodexBridge.ps1`、Linux 的 `codex_bridge.py` 及各自的 `.sha256` 文件。Windows 用 `Get-FileHash .\Connect-CodexBridge.ps1 -Algorithm SHA256` 对照，Linux 用 `sha256sum -c codex_bridge.py.sha256`。Windows 安装同版 Agent Room。Linux 需要 Python 3.9 以上、OpenSSL、systemd 用户服务和支持项目、对话清单与队列的 Codex CLI。用原用户执行 `codex app-server daemon version`，需要时运行 `codex app-server daemon start`。监听器在原账号的 `$CODEX_HOME/app-server-control/app-server-control.sock` 上使用 WebSocket，默认使用 `~/.codex`。
+1. 从[同版发布页](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v2.0.1)下载 Windows 的 `Connect-CodexBridge.ps1`、Linux 的 `codex_bridge.py` 及各自的 `.sha256` 文件。Windows 用 `Get-FileHash .\Connect-CodexBridge.ps1 -Algorithm SHA256` 对照，Linux 用 `sha256sum -c codex_bridge.py.sha256`。Windows 安装同版 Agent Room。Linux 需要 Python 3.9 以上、OpenSSL、systemd 用户服务和支持项目、对话清单与队列的 Codex CLI。用原用户执行 `codex app-server daemon version`，需要时运行 `codex app-server daemon start`。监听器在原账号的 `$CODEX_HOME/app-server-control/app-server-control.sock` 上使用 WebSocket，默认使用 `~/.codex`。
 2. 在 Windows 选一个初始房间。用 PowerShell 读取配对编号并保存，以下命令中的占位符都要替换。配对编号沿用初始房间 ID，后续房间无需重复安装。
 
 ```powershell
@@ -422,7 +422,8 @@ systemctl --user is-active "agent-room-bridge-$r.service"
 | 情形 | 生效方式 |
 | --- | --- |
 | 在成员页或通过 RoomAdmin 新建本机 Codex | 设有共享目录时，主目录用作 `cwd`，所有目录作为 `runtimeWorkspaceRoots` 交给 Codex。默认沿用绑定时的 `--project`。若客户端没有确认所选目录，房间停止自动邀请，请检查是否已有空对话。 |
-| 已有 Codex、远程监听器、Antigravity | 保留各自的项目和原生权限。派发时把当前目录作为本次工作的范围，要求成员按实际路径操作。Antigravity 需要额外原生工作文件夹时，在对应客户端的项目中添加。Windows 2.0.0 与 1.16.0 远程监听器兼容。 |
+| 本机 Codex 的任务写入 | 任务板选中本房间新建的本机 Codex，当前主目录仍是创建会话时的项目时，可勾选「本次任务使用 Codex 工作区写入」。每次派发默认关闭。只传主目录给内置 `:workspace` 写入配置，附加目录仍可按已有权限读取。显式只读或不支持的权限配置、已有排队输入和非空闲会话会阻止启动。原生审批策略不变。协作提问、普通消息、完整同步和 RoomAdmin 都不能勾选。 |
+| 已有 Codex、远程监听器、Antigravity | 保留各自的项目和原生权限。派发时把当前目录作为本次工作的范围，要求成员按实际路径操作。Antigravity 需要额外原生工作文件夹时，在对应客户端的项目中添加。Windows 2.0.1 与 1.16.0 远程监听器兼容。 |
 | 目录之外 | 按任务需要和现有权限读取、检索、调用工具。写入、删除等修改须有明确任务依据，越出原授权范围时按客户端审批。操作范围不清先与用户确认。 |
 | 更改或移除目录 | 后续派发采用新列表。已有会话的原生工作根、沙箱和系统权限不会随列表自动改变。若需撤销原生授权，请在相应客户端调整。 |
 
@@ -506,13 +507,15 @@ Antigravity 的「Extra」对应 `xhigh`。模型可用性随账号方案和客�
 
 | 回执 | 代表的进度 |
 | --- | --- |
-| 发送失败 | 红色叉号。投递失败或在发出前被取消。详情中可核对原因。 |
-| 发送中 | 灰色圈上有彩色弧线旋转。正在提交、排队或等待客户端连接。 |
-| 发送成功 | 彩色圈内单勾。消息已交给客户端或进入手动收件箱，尚未收到已读确认。 |
+| 发送失败 | 红叉。房间未接受提交。若连接中断且结果不确定，请先核对消息记录再决定是否重发。 |
+| 发送中 | 发送按钮转动，正在等待房间确认写入。 |
+| 未读 | 彩色圈内单勾。消息写入聊天历史即发送成功。成员仍在处理另一条、等待连接或排队取件都属于未读。 |
 | 已读 | 彩色圈内双勾。客户端已接收对应输入或成员实际读取了消息。成员答复、决定不回复或结束思考后都显示已读。 |
 | 思考中 | 彩色圈上有深色弧线旋转。仅在本条消息已读、对应成员正在思考时显示。结束后恢复已读。 |
 
-预览、搜索和查询历史不会触发已读。已读后处理失败或取消时，双勾保留，详情中说明原因。已有回复可以从详情跳转，选择不发言时会标注「无需回复」。待审核和等你输入另行提醒。只有实时活动会触发旋转，系统开启减少动态效果时以静态图标和文字显示。
+消息栏的扬声器控制本房间提示音，首次打开后需先点击页面或按键。普通新消息响一声，直接提及 `@用户`、`@web` 或直接回复用户的消息响两声。同批新消息只播一次，优先提醒直接联系你的消息。自己发送、初次加载、重连补历史和搜索都不响。
+
+详情分别列出写入房间、客户端接手和已读的时间。接收失败和取消单独说明，原消息仍然保留。预览、搜索和查询历史不会触发已读。已读后处理失败或取消时，双勾保留，详情中说明原因。已有回复可以从详情跳转，选择不发言时会标注「无需回复」。待审核和等你输入另行提醒。只有实时活动会触发旋转，系统开启减少动态效果时以静态图标和文字显示。
 
 Codex 投递保留原消息标识。本机或远端会话休眠时，只启动与本次请求对应的队列项。已配对成员的普通消息不再唤醒管理员。桌面邀请、目录同步和对话查找仍可按需唤醒管理员。若管理请求无法唤醒，请核对 Windows 的 `codex://` 链接关联和 Codex 登录状态。
 

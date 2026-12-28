@@ -300,7 +300,7 @@ namespace AgentRoom
                             if (op == "task.dispatch" || op == "task.sync" || (browser && op == "task.add"))
                             {
                                 if (!browser) throw new ArgumentException("派发或立即同步任务需要用户从看板发起。");
-                                BoardTask(op, request, result);
+                                BoardTask(op, request, result, true);
                                 revision++;
                             }
                             else if (op == "card.group")

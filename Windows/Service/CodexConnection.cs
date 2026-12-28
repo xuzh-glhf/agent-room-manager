@@ -79,6 +79,7 @@ namespace AgentRoom
         string unsettledId;
         long unsettledSince, queuedAt, nextAttempt;
         string queuedId, queuedThread, queuedClientId, queuedProfile;
+        object restoreTaskSettings;
         public bool QueueConfirmed { get { return queuedId != null; } }
         public bool TurnRunning { get; private set; }
         public string Executable { get; private set; }
@@ -378,6 +379,62 @@ namespace AgentRoom
                 queuedId = submission.Text("id");
         }
 
+        // Scoped edits use a dedicated local process. A persisted queue item
+        // could be consumed by another client, in a different permission mode.
+        // Never attach a write request to an admin, remote or busy conversation.
+        public void DeliverWorkspaceTask(string threadId, string requestId, string prompt, MemberId profile, string primary)
+        {
+            if (workspace.Remote || desktopOnly || Paths.Same(threadId, link.thread) || Paths.Same(threadId, link.ag_thread) ||
+                !workspace.Matches(primary) || !Directory.Exists(primary))
+                throw new InvalidOperationException("任务主目录和本机 Codex 会话不匹配。");
+            Paths.NoLinks(primary);
+            var config = Request("config/read", new { cwd = primary }).Child("config");
+            string mode = config.Text("sandbox_mode"), permissions = config.Text("default_permissions");
+            if (config.Count == 0 || (mode != "" && mode != "workspace-write") ||
+                (permissions != "" && permissions != ":workspace") ||
+                !Request("permissionProfile/list", new { cwd = primary }).Rows("data")
+                    .Any(r => r.Text("id") == ":workspace" && r.Flag("allowed")))
+                throw new InvalidOperationException("Codex 当前配置未允许使用内置工作区写入。保留原权限，未启动任务。");
+            if (Describe(threadId).Text("profile") != profile.Name)
+                throw new InvalidOperationException("对话模型或强度已变化，请重新核对。");
+            var queue = Request("thread/queue/list", new { threadId, limit = 1 });
+            if (!queue.ContainsKey("data") || !(queue["data"] is System.Collections.IList) ||
+                ((System.Collections.IList)queue["data"]).Count != 0)
+                throw new InvalidOperationException("Codex 会话还有排队中的输入，请在队列清空后重新派发。");
+            var resumed = Request("thread/resume", new { threadId, excludeTurns = true });
+            var thread = resumed.Child("thread");
+            var previous = resumed.Child("activePermissionProfile").Text("id");
+            var environments = thread.Rows("environments").ToList();
+            var env = environments.Count == 1 ? environments[0] : new Map();
+            object raw;
+            var roots = env.TryGetValue("runtimeWorkspaceRoots", out raw) ? raw as System.Collections.IList : null;
+            if (!Paths.Same(thread.Text("id"), threadId) || Describe(thread).Text("profile") != profile.Name ||
+                thread.Child("status").Text("type") != "idle" || !workspace.Matches(resumed.Text("cwd")) ||
+                env.Text("environmentId") != "local" || !workspace.Matches(env.Text("cwd")) ||
+                roots == null || roots.Count == 0 || roots.OfType<string>().Count() != roots.Count ||
+                (previous != ":read-only" && previous != ":workspace") ||
+                MemberId.Create(resumed.Text("model"), resumed.Text("reasoningEffort")).Name != profile.Name)
+                throw new InvalidOperationException("无法确认空闲的原会话及其权限，未启动写入任务。");
+            if (Cancelled != null && Cancelled()) throw new InvalidOperationException("任务已取消。");
+            Paths.NoLinks(primary);
+            // Both overrides persist in the native conversation. Preserve the
+            // original environment from Codex, never from the task payload.
+            restoreTaskSettings = new { threadId, permissions = previous,
+                environments = new[] { new { environmentId = "local", cwd = env.Text("cwd"),
+                    runtimeWorkspaceRoots = roots.Cast<string>().ToArray() } } };
+            Request("turn/start", new { threadId, clientUserMessageId = requestId,
+                input = new[] { new { type = "text", text = prompt, text_elements = new object[0] } },
+                permissions = ":workspace", runtimeWorkspaceRoots = new[] { primary },
+                model = profile.Model, effort = profile.Effort });
+        }
+
+        void RestoreTaskProfile()
+        {
+            if (restoreTaskSettings == null) return;
+            Request("thread/settings/update", restoreTaskSettings);
+            restoreTaskSettings = null;
+        }
+
         Map QueueHead()
         {
             return Request("thread/queue/list", new { threadId = queuedThread, limit = 1 }).Rows("data").FirstOrDefault();
@@ -481,6 +538,7 @@ namespace AgentRoom
                         throw new InvalidOperationException("该回合没有可用的最终答复，请查看原会话。");
                     throw new InvalidOperationException("Codex 回合已中断或执行失败，请查看原会话。");
                 }
+                RestoreTaskProfile();
                 return answer.Text("text").Trim();
             }
             return null;
@@ -491,6 +549,9 @@ namespace AgentRoom
             try
             {
                 WithdrawPending();
+                try { RestoreTaskProfile(); }
+                catch (InvalidOperationException) { } // Always close the single-turn process.
+                catch (TimeoutException) { }
                 child.StandardInput.Close();
                 if (!child.WaitForExit(2000)) child.Kill();
             }

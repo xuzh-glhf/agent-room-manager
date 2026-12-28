@@ -55,7 +55,7 @@ namespace AgentRoom
             assets["/markdown-libs.js"] = Shared.Utf8.GetBytes(Shared.Resource("markdown-it.min.js") + "\n;\n" +
                 Shared.Resource("katex.min.js"));
             assets["/board.js"] = Shared.Utf8.GetBytes(Shared.Resource("files.js") + "\n" +
-                Shared.Resource("markdown.js") + "\n" + Shared.Resource("aliases.js") + "\n" + Shared.Resource("workflow.js") + "\n" + Shared.Resource("tasks.js") + "\n" + Shared.Resource("board-sync.js") + "\n" + Shared.Resource("workspaces.js") + "\n" + Shared.Resource("board.js") + "\n" + Shared.Resource("invite.js"));
+                Shared.Resource("markdown.js") + "\n" + Shared.Resource("aliases.js") + "\n" + Shared.Resource("workflow.js") + "\n" + Shared.Resource("tasks.js") + "\n" + Shared.Resource("board-sync.js") + "\n" + Shared.Resource("workspaces.js") + "\n" + Shared.Resource("sound.js") + "\n" + Shared.Resource("board.js") + "\n" + Shared.Resource("invite.js"));
             assets["/highlight.js"] = Shared.Utf8.GetBytes("self.Prism={manual:true,disableWorkerMessageHandler:true};\n" +
                 Shared.Resource("prism.min.js") + "\n;\n" + Shared.Resource("highlight.js"));
             assets["/board.css"] = Shared.Utf8.GetBytes(Shared.Resource("board.css") + "\n" + Shared.Resource("markdown.css"));

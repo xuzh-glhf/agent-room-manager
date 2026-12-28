@@ -3,6 +3,7 @@
 const $ = id => document.getElementById(id);
 const metaValue = (page, name) => page.querySelector('meta[name="room-' + name + '"]')?.content || '';
 let session = metaValue(document, 'session');
+const sounds = createMessageSounds($('toggle-sound'), $('sound-icon'), metaValue(document, 'identity'));
 
 // A restarted service issues a new per-process token. Only the read-only
 // board poll can reconnect, and never to a different room on the same port.
@@ -24,6 +25,7 @@ async function reconnectBoard() {
   }
   if (next === session) throw new Error('无法恢复连接，请从管理器重新打开看板。');
   session = next;
+  state.revision = -1;
   hideQuota();
   if ($('invitation').open) notify('连接已恢复。请重新打开邀请，核对最新对话。');
   if (state.view === 'guide') loadGuide();
@@ -485,7 +487,7 @@ function renderActivity(snapshot) {
       signals.push({ name: job.category === 'connector' ? 'AntigravityRoomAdmin' : job.profile, state: 'failed', job: job.id, detail: job.detail });
   }
   const mention = snapshot.messages.slice().reverse().find(m => m.agent !== 'web' && m.id > seenMention &&
-    /(?<![a-z0-9_.-])[@＠](?:所有人|全员|(?:all|web)(?![a-z0-9_-]|\.[a-z0-9_-]))/i.test(m.body));
+    (mentionsUser(m.body) || /(?<![a-z0-9_.-])[@＠](?:所有人|全员|all(?![a-z0-9_-]|\.[a-z0-9_-]))/i.test(m.body)));
   if (mention) signals.push({ name: mention.agent, state: 'mention', source: mention.id });
   signals.sort((a, b) => activityPriority.indexOf(a.state) - activityPriority.indexOf(b.state));
   const needsAction = signals.filter(s => !['waiting', 'thinking'].includes(s.state));
@@ -576,7 +578,7 @@ function visibleMessageIds() {
   return ids;
 }
 
-const receiptLabels = { failed: '发送失败', sending: '发送中', sent: '发送成功', read: '已读', thinking: '思考中' };
+const receiptLabels = { failed: '发送失败', sending: '发送中', sent: '未读', read: '已读', thinking: '思考中' };
 
 function receiptRows(id, author) {
   const progress = state.progress.get(id) || [];
@@ -598,7 +600,7 @@ function receiptRows(id, author) {
     const activity = item.activity || (!item.read_at &&
       state.snapshot.activity?.find(a => a.source === id && a.name === item.reader)?.state);
     const hint = status === 'thinking' ? '' : item.skipped ? '无需回复' : item.synchronized ? '已同步' :
-      item.stage === 'cancelled' ? '已取消' : item.stage === 'failed' && status === 'read' ? '处理未完成' :
+      item.stage === 'cancelled' ? '已取消' : item.stage === 'failed' ? (status === 'read' ? '处理未完成' : '接收失败') :
       item.stage === 'talk_queued' || item.stage === 'queued' ? '排队中' :
       ['offline', 'approval', 'input', 'upgrade', 'delayed'].includes(activity) ? activityLabels[activity] :
       item.stage === 'talk_ready' || item.stage === 'forwarded' ? '等待连接' : '';
@@ -618,6 +620,7 @@ function receiptIcon(status) {
 
 function receiptBadge(row, title) {
   const badge = el('span', 'receipt-status ' + row.state);
+  if (row.state === 'sent') badge.title = '发送成功，消息已写入房间，成员尚未读取。';
   if (title) badge.append(el('span', 'receipt-member', title));
   const mark = el('span', 'receipt-mark');
   mark.append(receiptIcon(row.state), receiptLabels[row.state]);
@@ -659,8 +662,8 @@ function refreshReceipt(details, id, author) {
     header.append(el('strong', '', activityName(row.reader)), receiptBadge(row));
     if (row.response_id) header.append(action('查看回复 #' + row.response_id, () => showOriginal(row.response_id)));
     line.append(header);
-    const milestones = [['提交', submitted], [receiptLabels.sent, row.sent_at], [receiptLabels.read, row.read_at],
-      [row.stage === 'cancelled' ? '取消' : row.state === 'failed' ? '发送失败' : '处理中断', row.stopped_at]];
+    const milestones = [['发送成功', row.sent_at || submitted], ['交给客户端', row.delivered_at], [receiptLabels.read, row.read_at],
+      [row.stage === 'cancelled' ? '取消' : row.state === 'sent' ? '接收失败' : '处理中断', row.stopped_at]];
     line.append(el('div', 'receipt-times', milestones.filter(([, at]) => at)
       .map(([label, at]) => label + ' ' + receiptTime(at)).join('  ·  ')));
     if (row.detail && !row.response_id) line.append(el('div', 'receipt-note', row.detail));
@@ -1044,6 +1047,7 @@ function switchView(name) {
 
 function render(snapshot, force) {
   const previous = state.snapshot;
+  sounds.receive(snapshot.messages, !previous || state.revision < 0);
   if (snapshot.after && previous && snapshot.messages.length < 80) {
     snapshot.messages = previous.messages.concat(snapshot.messages).slice(-80);
   }
@@ -1190,11 +1194,11 @@ $('compose').onsubmit = async event => {
     $('manage').checked = state.snapshot?.admin_policy?.tasks !== false;
     $('decide').checked = state.snapshot?.admin_policy?.decisions !== false;
     draftDiscussion = defaultDiscussion;
-    if (result.queued_count) notify(result.queued_count + ' 位成员正在排队，空闲后自动发送。');
-    else if ($('kind').value === 'task') notify('已派发到原会话，可在任务板跟踪。');
-    else if (admin && result.request) notify('已交给 RoomAdmin，处理结果会回复到这条消息。');
+    if (result.queued_count) notify('消息已发送，' + result.queued_count + ' 位成员将在空闲后读取。');
+    else if ($('kind').value === 'task') notify('任务已发出，可在任务板跟踪。');
+    else if (admin && result.request) notify('管理请求已发送，RoomAdmin 会在此回复。');
     else if (result.optional_reply) notify('成员会自行判断是否需要回复。');
-    else if (discussion === 'allow') notify('已交给 ' + speakers.length + ' 位成员，可按需协作。');
+    else if (speakers.length && discussion === 'allow') notify('已向 ' + speakers.length + ' 位成员发出消息，可按需协作。');
     else if (speakers.length) notify('已请求 ' + speakers.length + ' 位成员直接回复。');
     else if (result.request) notify('已提交给 RoomAdmin，可在成员页查看进度');
     else notify('消息已保存。没有绑定到本次消息的对话，未唤醒智能体。');
@@ -1287,3 +1291,4 @@ setupInvitations();
 switchView(location.hash.slice(1));
 refresh();
 setInterval(() => { if (!document.hidden) refresh(); }, 2500);
+setInterval(() => { if (document.hidden && sounds.active()) refresh(); }, 7500);

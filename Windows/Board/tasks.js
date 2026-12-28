@@ -303,6 +303,7 @@ function edit(type, card = null, origin = null, relatedTask = null) {
   if (card && rows.some(row => row.name === card.owner)) recipient.value = card.owner;
   recipient.onchange = () => {
     const selected = recipient.value;
+    $('task-write').checked = false;
     $('task-chat-label').hidden = !task || !selected;
     roomWorkspaces.task(task && selected);
     $('edit-submit').textContent = !task ? '确认决策' : dispatch ? '确认派发' : selected ? '保存并派发' : '保存';
@@ -341,6 +342,8 @@ function setupTasks() {
           { title, group_name, desc: body, origin_id: origin?.id };
         Object.assign(data, roomWorkflow.selection());
         if (actor) Object.assign(data, { discussion: $('task-chat').value, assignee: actor.name, contact: actor.contact, work_binding: roomWorkspaces.binding(actor.name) });
+        if (actor && !$('task-write-label').hidden && $('task-write').checked &&
+            $('task-write').dataset.binding === data.work_binding) data.workspace_write = true;
         await api(card ? 'task.dispatch' : 'task.add', data);
       } else {
         const record = { title, body, group_name, scope: $('decision-room').checked ? 'room' : 'related' };

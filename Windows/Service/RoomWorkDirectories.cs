@@ -86,6 +86,16 @@ namespace AgentRoom
                 throw new InvalidOperationException("执行者的工作目录已变化，尚未派发。请核对最新设置后再发送。");
         }
 
+        // An explicit task grant can only target the unchanged native cwd of
+        // a local conversation created by this room. Adding a directory alone
+        // is never consent to write to it.
+        string EditablePrimary(Map actor, string[] paths)
+        {
+            if (paths.Length == 0 || actor.Number("created_here") != 1 || actor.Text("client") != "codex" ||
+                CodexWorkspace.IsRemote(actor.Text("workspace"))) return "";
+            return Workspace(link, actor.Text("workspace")).Matches(paths[0]) ? paths[0] : "";
+        }
+
         // Only the authenticated local board sees the full settings. Use names
         // for display and opaque, service-derived keys for both reads and edits.
         Map WorkspaceSettings()
@@ -121,7 +131,9 @@ namespace AgentRoom
                 item["name"] = names.Display(actor.Text("reader"));
                 item["client"] = actor.Text("client");
                 item["project"] = ExecutionProject(actor);
-                item["binding"] = WorkBinding(actor, WorkPaths(item.Text("mode") == "inherit" ? machines[machine] : item));
+                var effective = WorkPaths(item.Text("mode") == "inherit" ? machines[machine] : item);
+                item["binding"] = WorkBinding(actor, effective);
+                item["can_write_task"] = EditablePrimary(actor, effective) != "";
                 // Only advertise an actual native path when the binding tells
                 // us what it is. An Antigravity project ID is not a path.
                 if (actor.Text("client") == "codex" && machine == "local")
@@ -245,10 +257,12 @@ namespace AgentRoom
                         { "agent", names.Display(peer.Text("reader")) }, { "indices", common }
                     });
                 }
-            return new Map {
+            var context = new Map {
                 { "primary", paths.FirstOrDefault() ?? "" }, { "additional", paths.Skip(1).ToArray() },
                 { "shared", shared }
             };
+            if (session.WriteRoot != null) context["edit"] = "本任务仅授权在主目录内编辑，附加目录仅作参考。";
+            return context;
         }
 
         const string WorkDirectoryRules =

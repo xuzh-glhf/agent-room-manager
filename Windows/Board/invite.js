@@ -15,7 +15,8 @@ function renderAdministration(snapshot) {
     info.append(el('strong', '', client + ' RoomAdmin'), roomAliases.get(handle) ? member(handle) : member(profile, true),
       roomAliases.button(handle));
     info.title = title || '';
-    const status = el('span', 'badge admin-online' + (active ? ' connected' : ''), active ? '在线' : '离线');
+    const checking = client === 'Codex' && admin.codex_checking;
+    const status = el('span', 'badge admin-online' + (active ? ' connected' : ''), active ? '在线' : checking ? '检查中' : '离线');
     if (!active && error) status.title = error;
     status.setAttribute('aria-label', [client, 'RoomAdmin', status.textContent, status.title].filter(Boolean).join(' '));
     row.append(roomAliases.get(handle) ? avatar(handle) : avatar(profile, true), info, status);

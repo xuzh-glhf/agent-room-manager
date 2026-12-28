@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -306,6 +307,10 @@ class AdminTests:
         self.assertNotIn('UpdateConversationAnnotations', [method for method, _ in self.native.calls])
         self.eventually(lambda: len(self.board()['agents']) == 3)
         invite.update(model='gemini-hydrogen', effort='high', mode='new', target='', review='inherit')
+        # Joining invalidates an earlier catalogue. A new invitation must
+        # use the freshly opened form, never reuse the previous recipient.
+        self.assertIn('列表已刷新', self.board('invite.add', 409, **invite)['error'])
+        invite['session'] = self.board('invite.catalog')['session']
         job = self.board('invite.add', **invite)['request']
         code, _ = self.pickup(index=5)
         self.judge(code, 'antigravity')
@@ -423,12 +428,28 @@ class AdminTests:
                                     for a in self.board()['agents']), seconds=25)
         board = self.board()
         kickoff, shared, confirmed = board['messages'][-3:]
-        self.assertEqual((kickoff['agent'], kickoff['reply_to']), ('RoomAdmin', hello['id']))
+        self.assertEqual(kickoff['agent'], 'RoomAdmin')
+        self.assertIsNone(kickoff.get('reply_to'))
+        self.assertNotIn('reply', kickoff)
         self.assertTrue(kickoff['body'].startswith('@所有智能体 '))
         self.assertEqual([shared['agent'], confirmed['agent']], [old, new])
         self.assertEqual([shared['reply_to'], confirmed['reply_to']], [kickoff['id']] * 2)
         self.assertEqual(set(board['receipt_to'][str(request['id'])]), {'RoomAdmin'})
         self.assertEqual(set(board['receipt_to'][str(kickoff['id'])]), {old, new})
+        # Old rooms have a synthetic reply edge. The panel hides the edge,
+        # while both the original row and the two genuine replies survive.
+        database = sqlite3.connect(self.home / 'room.db')
+        try:
+            database.execute('UPDATE messages SET reply_to=? WHERE id=?', (hello['id'], kickoff['id']))
+            database.commit()
+            legacy = self.board()['messages'][-3:]
+            self.assertIsNone(legacy[0].get('reply_to'))
+            self.assertNotIn('reply', legacy[0])
+            self.assertEqual([m['reply']['id'] for m in legacy[1:]], [kickoff['id']] * 2)
+            self.assertEqual(database.execute('SELECT reply_to FROM messages WHERE id=?',
+                                              (kickoff['id'],)).fetchone()[0], hello['id'])
+        finally:
+            database.close()
         brief = json.loads(self.native.deliveries[1]['items'][0]['text'].split('\n', 1)[1])
         self.assertEqual(brief['updates'][0]['id'], shared['id'])
         self.assertEqual(brief['room_assignment'], '核对资料和来源')

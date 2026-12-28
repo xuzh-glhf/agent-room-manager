@@ -157,7 +157,8 @@ namespace AgentRoom
             Atomic(() => {
                 string addresses = members.Count == Speakers().Count ? "@所有智能体" :
                     string.Join(" ", members.Select(m => "@" + names.Display(m.Text("reader"))));
-                var kickoff = Update("post", new Map { { "kind", "msg" }, { "reply_to", job["source"] },
+                // The last greeting releases the batch. The handoff belongs to the whole room.
+                var kickoff = Update("post", new Map { { "kind", "msg" },
                     { "body", addresses + " " + Short(reply, 600) } }, CodexLink.Admin);
                 int topic = kickoff.Number("id");
                 long now = Shared.Now;

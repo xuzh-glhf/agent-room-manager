@@ -71,7 +71,7 @@ function fixture(manual = false) {
     },
   };
   // The production bundle is a single script, as served by Board.cs.
-  const bundle = ['files.js', 'markdown.js', 'aliases.js', 'workflow.js', 'tasks.js', 'board-sync.js', 'workspaces.js', 'board.js', 'invite.js']
+  const bundle = ['files.js', 'markdown.js', 'aliases.js', 'workflow.js', 'tasks.js', 'board-sync.js', 'workspaces.js', 'sound.js', 'board.js', 'invite.js']
     .map(source).join('\n');
   const context = vm.createContext(globals);
   new vm.Script(bundle.replace('switchView(location.hash.slice(1));\nrefresh();', '') +
@@ -199,4 +199,77 @@ test('a session restart retries only the board read and never replays a post', a
   await vm.runInContext("api('board')", context);
   assert.deepEqual(ops, ['post', 'board', 'page', 'board']);
   assert.equal(nodes.body.value, '未发送的草稿');
+});
+
+test('stored messages are unread while queued, even when that reader is thinking elsewhere', () => {
+  const { context } = fixture();
+  vm.runInContext(`
+    state.snapshot.activity = [{ source: 5, name: 'peer', state: 'thinking' }];
+    state.progress.set(6, [{ reader: 'peer', state: 'sent', stage: 'talk_queued' }]);
+    state.progress.set(5, [{ reader: 'peer', state: 'thinking', read_at: 99 }]);
+    state.freshReceipts.add(5);
+  `, context);
+  const row = id => vm.runInContext("receiptRows(" + id + ", 'writer')[0]", context);
+  assert.equal(row(5).state, 'thinking');
+  assert.equal(row(6).state, 'sent');
+  assert.equal(row(6).hint, '排队中');
+  assert.equal(vm.runInContext('receiptLabels.sent', context), '未读');
+  vm.runInContext('state.freshReceipts.clear()', context);
+  assert.equal(row(5).state, 'read');
+});
+
+test('user mentions exclude group addresses, replies to agents, quotes, code and mail addresses', () => {
+  const { context } = fixture();
+  for (const body of ['@用户 请核对', '提醒＠用户，', '@WEB!', '@网页用户。'])
+    assert.equal(context.mentionsUser(body), true, body);
+  for (const body of ['@所有人', '@所有智能体', '@用户组', '@website', 'some@web.test', '> @用户 之前说',
+    '`@用户`', '```txt\n@用户\n```', '~~~\n@用户', '\\@用户'])
+    assert.equal(context.mentionsUser(body), false, body);
+});
+
+test('sound is once per batch, two pulses for personal alerts and silent on history, mute or duplicates', () => {
+  const { context, nodes } = fixture();
+  const notes = [], storage = new Map(), hooks = {};
+  context.localStorage = { getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v) };
+  context.window.addEventListener = (k, fn) => { hooks[k] = fn; };
+  context.window.AudioContext = class {
+    state = 'running'; currentTime = 1;
+    createOscillator() {
+      return { frequency: {}, start(t) { notes.push([this.frequency.value, t]); }, stop() {}, connect() {} };
+    }
+    createGain() {
+      return { gain: { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} };
+    }
+  };
+  const button = nodes['toggle-sound'];
+  const { receive } = context.createMessageSounds(button, nodes['sound-icon'], 'room-1');
+  const message = (id, body, agent = 'peer') => ({ id, body, agent });
+  receive([message(1, '@用户')]);
+  receive([message(2, '浏览器仍未解锁')]);
+  hooks.pointerdown();
+  receive([message(3, '用户自己发言', 'web')]);
+  assert.equal(notes.length, 0);
+  receive([message(4, '@所有人'), { ...message(5, '答复'), reply: { agent: 'writer' } }]);
+  receive([message(5, '旧消息')]);
+  assert.equal(notes.length, 1);
+  receive([message(6, '@用户，已完成'), message(7, '普通')]);
+  assert.equal(notes.length, 3);
+  assert.notEqual(notes[0][0], notes[1][0]);
+  assert.ok(notes[1][1] < notes[2][1]);
+  receive([{ ...message(8, '直接回复'), reply: { agent: 'web' } }]);
+  assert.equal(notes.length, 5);
+  button.onclick();
+  assert.equal(button['aria-pressed'], 'false');
+  receive([message(9, '@用户')]);
+  button.onclick();
+  receive([message(9, '@用户')]);
+  receive([message(10, '@用户')], true);
+  receive([message(1, '@用户')]);
+  assert.equal(notes.length, 5);
+  const tab = context.createMessageSounds(button, nodes['sound-icon'], 'room-1');
+  hooks.keydown();
+  tab.receive([message(10, '旧消息')]);
+  receive([message(11, '新消息')]);
+  tab.receive([message(11, '新消息')]);
+  assert.equal(notes.length, 6);
 });

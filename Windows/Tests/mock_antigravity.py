@@ -85,8 +85,9 @@ class LocalAntigravity:
             if model not in self.models.values():
                 return None
             self.deliveries.append(req)
+            reply = self.reply(req['items'][0]['text']) if callable(self.reply) else self.reply
             steps.extend([dict(userInput=dict(clientMessageId=req['clientMessageId'], items=req['items'])),
-                          dict(plannerResponse=dict(response=self.reply),
+                          dict(plannerResponse=dict(response=reply),
                                metadata=dict(generatorModel=self.actual_model or model))])
             return {}
         return None

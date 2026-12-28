@@ -96,6 +96,10 @@ const roomWorkspaces = (() => {
   function task(name) {
     const actor = findMember(name);
     const machine = actor && findMachine(actor.machine);
+    const toggle = $('task-write');
+    if (!actor?.can_write_task || toggle.dataset.binding !== actor.binding) toggle.checked = false;
+    toggle.dataset.binding = actor?.binding || '';
+    $('task-write-label').hidden = !actor?.can_write_task;
     if (!machine) return preview('task-workspace');
     preview('task-workspace', caption(machine) + ' · ' + (actor.mode === 'custom' ? '单独设置' : '工作目录'),
       effective(actor, machine), actor.cwd || '沿用原对话');

@@ -37,13 +37,17 @@ namespace AgentRoom
         List<Map> Speakers()
         {
             if (link == null) return new List<Map>();
-            return db.Query(@"SELECT c.*,coalesce(i.job_id,0) AS membership FROM room_channels c
-                LEFT JOIN room_introductions i ON i.reader=c.reader ORDER BY c.rowid").Where(Available).ToList();
+            return db.Query(@"SELECT c.*,coalesce(i.job_id,0) AS membership,
+                CASE WHEN j.category='invite' AND j.client='codex' AND j.mode='new' AND j.stage='joined'
+                     THEN 1 ELSE 0 END AS created_here FROM room_channels c
+                LEFT JOIN room_introductions i ON i.reader=c.reader
+                LEFT JOIN room_jobs j ON j.id=i.job_id ORDER BY c.rowid").Where(Available).ToList();
         }
 
         // Addressing the user message and allowing peer contact are separate.
         // A private assignment has one initial recipient even when discussion is on.
-        void StartDiscussion(Map message, Map req, Map result, List<Map> taskRecipients = null, int taskId = 0)
+        void StartDiscussion(Map message, Map req, Map result, List<Map> taskRecipients = null, int taskId = 0,
+            string writeRoot = null)
         {
             object roster;
             var selection = req.TryGetValue("speakers", out roster) ? roster as IList : null;
@@ -90,6 +94,7 @@ namespace AgentRoom
                     session.Parent = parent;
                     session.Addressees = direct;
                     session.WorkDirectories = directories;
+                    session.WriteRoot = writeRoot;
                     session.Scope = scope;
                     if (message.Text("kind") == "task")
                     {
@@ -364,11 +369,23 @@ namespace AgentRoom
                     lock (sync) if (!IsCurrent(session, ticket) || !Active(job, pinned)) return;
                     string clientId = Guid.NewGuid().ToString();
                     rpc.Cancelled = () => session.Cancelled;
-                    rpc.Deliver(target, clientId, prompt, MemberId.Parse(profile), false);
+                    if (session.WriteRoot != null)
+                    {
+                        lock (sync)
+                        {
+                            if (!IsCurrent(session, ticket) || !Active(job, pinned)) return;
+                            var actor = session.Speaker;
+                            if (!session.FromCard || session.Peer || session.TaskId == 0 ||
+                                !Paths.Same(EditablePrimary(actor, EffectiveWorkPaths(actor)), session.WriteRoot))
+                                throw new InvalidOperationException("工作目录已变化，请重新核对任务的写入范围。");
+                        }
+                        rpc.DeliverWorkspaceTask(target, clientId, prompt, MemberId.Parse(profile), session.WriteRoot);
+                    }
+                    else rpc.Deliver(target, clientId, prompt, MemberId.Parse(profile), false);
                     lock (sync)
                     {
                         if (!IsCurrent(session, ticket) || !Active(job, pinned)) return;
-                        if (rpc.QueueConfirmed) MarkSent(session);
+                        if (rpc.QueueConfirmed || session.WriteRoot != null) MarkSent(session);
                     }
                     bool reminded = false;
                     for (int i = 0; ; i++)

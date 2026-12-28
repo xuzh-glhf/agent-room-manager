@@ -15,6 +15,7 @@ namespace AgentRoom
             public List<Map> Members;
             public List<Map> Addressees, FilePlans;
             public Dictionary<string, string[]> WorkDirectories;
+            public string WriteRoot;
             public bool Optional, Skipped, Sent, FromCard;
             public bool Alignment { get { return Mode == "align_share" || Mode == "align_join"; } }
             public bool Synchronizing { get { return Mode == "task_sync"; } }

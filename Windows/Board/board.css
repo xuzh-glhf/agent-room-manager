@@ -533,7 +533,8 @@ dialog input, dialog textarea { display: block; margin-top: 6px; width: 100%; re
 /* The message feed takes the remaining window height after the real header
    and warnings, so a maximized window does not need a second page scrollbar. */
 #search-form { margin-inline-start: auto }
-#toggle-summary { width: 32px; height: 32px; padding: 0; color: #596585; flex: none }
+#toggle-sound, #toggle-summary { width: 32px; height: 32px; padding: 0; color: #596585; flex: none }
+#toggle-sound[aria-pressed="true"] { color: var(--brand); background: var(--tint); border-color: #dce0fb }
 #toggle-summary[aria-expanded="false"] { color: var(--brand); background: var(--tint); border-color: #dce0fb }
 #toggle-summary[aria-expanded="false"] svg { transform: scaleX(-1) }
 #messages.summary-collapsed { grid-template-columns: minmax(0,1fr) }
