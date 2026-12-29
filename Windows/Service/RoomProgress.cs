@@ -56,7 +56,7 @@ namespace AgentRoom
             db.Query(@"INSERT INTO room_task_progress(task_id,job_id,reader,state,note,created_at)
                 SELECT d.task_id,d.job_id,'RoomAdmin','blocked',?2,?3 FROM room_dispatches d
                 JOIN room_jobs j ON j.id=d.job_id JOIN tasks t ON t.id=d.task_id
-                WHERE (?1=0 AND j.ended=0 OR d.job_id=?1) AND d.result IS NULL AND t.state IN ('todo','doing')",
+                WHERE (?1=0 AND j.ended=0 AND j.inbox IS NULL OR d.job_id=?1) AND d.result IS NULL AND t.state IN ('todo','doing')",
                 job, Short(reason, 220), Shared.Now);
         }
 

@@ -59,6 +59,8 @@ namespace AgentRoom
                 db.Query("ALTER TABLE room_jobs ADD COLUMN peer_message INTEGER");
             if (!db.Query("PRAGMA table_info(room_jobs)").Any(c => c.Text("name") == "answer_id"))
                 db.Query("ALTER TABLE room_jobs ADD COLUMN answer_id INTEGER");
+            if (!db.Query("PRAGMA table_info(room_jobs)").Any(c => c.Text("name") == "inbox"))
+                db.Query("ALTER TABLE room_jobs ADD COLUMN inbox TEXT");
             db.Query("CREATE INDEX IF NOT EXISTS room_jobs_peer ON room_jobs(peer_message) WHERE peer_message IS NOT NULL");
             db.Query(@"CREATE TABLE IF NOT EXISTS room_mcp_events (
                 id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL, client TEXT NOT NULL, tool TEXT NOT NULL,
@@ -71,19 +73,11 @@ namespace AgentRoom
             InitializeExchanges();
             InitializeDecisions();
             InitializeBoardAccess();
-            ReloadBinding("房间已重启，未重复投递。请确认原对话后再试。");
+            ReloadBinding("房间已重启，未重复投递。请确认原对话后再试。", true);
         }
 
-        void ReloadBinding(string reason)
+        void ReloadBinding(string reason, bool startup = false)
         {
-            InterruptedProgress(0, reason);
-            db.Query(@"UPDATE tasks SET state='blocked',updated_at=? WHERE state IN ('todo','doing') AND id IN
-                (SELECT d.task_id FROM room_dispatches d JOIN room_jobs j ON j.id=d.job_id WHERE j.ended=0 AND d.result IS NULL)",
-                Shared.Now);
-            db.Query(@"UPDATE room_jobs SET stage='cancelled',detail=?,ended=1,ticket=NULL,updated_at=?,
-                note=CASE WHEN category='members' THEN '' ELSE note END,
-                target=CASE WHEN mode='new' OR category='discussion' THEN '' ELSE target END WHERE ended=0",
-                reason, Shared.Now);
             foreach (var delivery in Deliveries()) delivery.Cancelled = true;
             waitingForPeers.Clear();
             activeDiscussions.Clear();
@@ -104,6 +98,18 @@ namespace AgentRoom
             ClearCatalog();
             try { link = CodexLink.Load(room); }
             catch (Exception) { bindingError = "本机管理对话配置不可用，请重新绑定。"; }
+            Atomic(() => {
+                if (startup && link != null) RestoreInbox();
+                else db.Query("UPDATE room_jobs SET inbox=NULL WHERE inbox IS NOT NULL");
+                InterruptedProgress(0, reason);
+                db.Query(@"UPDATE tasks SET state='blocked',updated_at=? WHERE state IN ('todo','doing') AND id IN
+                    (SELECT d.task_id FROM room_dispatches d JOIN room_jobs j ON j.id=d.job_id
+                    WHERE j.ended=0 AND j.inbox IS NULL AND d.result IS NULL)", Shared.Now);
+                db.Query(@"UPDATE room_jobs SET stage='cancelled',detail=?,ended=1,ticket=NULL,updated_at=?,
+                    note=CASE WHEN category='members' THEN '' ELSE note END,
+                    target=CASE WHEN mode='new' OR category='discussion' THEN '' ELSE target END
+                    WHERE ended=0 AND inbox IS NULL", reason, Shared.Now);
+            });
             revision++;
         }
 
@@ -111,23 +117,9 @@ namespace AgentRoom
         {
             long now = Shared.Now;
             ExpireAdminHealth(now);
-            // A peer can be behind a long, actively renewed turn. Only an
-            // acknowledgement for the exact destination extends that wait.
-            foreach (var queued in db.Query(@"SELECT * FROM room_jobs WHERE category='discussion' AND mode IN ('ask','discuss')
-                AND ended=0 AND stage='talk_queued' AND updated_at<?", now - RequestLifetime))
-            {
-                var pending = queuedDiscussions.FirstOrDefault(q => q.Id == queued.Number("id"));
-                if (pending == null) continue; // an earlier completion started this job
-                if (now - (long)queued["created_at"] < MaxActiveTime && db.One(@"SELECT id FROM room_jobs
-                    WHERE category='discussion' AND ended=0 AND stage='talk_read' AND target=? AND updated_at>=?",
-                    pending.Speaker.Text("target"), now - RequestLifetime) != null)
-                {
-                    db.Query("UPDATE room_jobs SET updated_at=? WHERE id=? AND ended=0 AND stage='talk_queued'", now, queued["id"]);
-                    continue;
-                }
-                Finish(queued, "failed", "目标会话持续忙碌或失联，未接收问题。");
-            }
-            foreach (var job in db.Query(@"SELECT * FROM room_jobs WHERE ended=0 AND stage NOT IN ('talk_queued','peer_wait') AND
+            // A cached input has no delivery deadline. A submitted request
+            // without any further evidence still has the normal timeout.
+            foreach (var job in db.Query(@"SELECT * FROM room_jobs WHERE ended=0 AND stage NOT IN ('talk_queued','talk_busy','peer_wait') AND
                 (CASE WHEN category IN ('discussion','invite') THEN updated_at ELSE created_at END) < ?", now - RequestLifetime))
                 Finish(job, "failed", "等待超时。请先核对目标对话，房间不会重复投递。");
         }
@@ -291,7 +283,8 @@ namespace AgentRoom
         void Stage(Map job, string stage, string detail, string token = null)
         {
             ResetSignal(job.Number("id"));
-            db.Query(@"UPDATE room_jobs SET stage=?,detail=?,updated_at=?,ticket=? WHERE id=? AND ended=0",
+            db.Query(@"UPDATE room_jobs SET stage=?,detail=?,updated_at=?,ticket=?,
+                inbox=CASE WHEN ?1='talk_read' THEN NULL ELSE inbox END WHERE id=?5 AND ended=0",
                 stage, detail, Shared.Now, token == null ? null : Shared.Digest(token), job.Number("id"));
             revision++;
         }
@@ -307,7 +300,7 @@ namespace AgentRoom
             if (db.One("SELECT id FROM room_jobs WHERE id=? AND ended=0", job["id"]) == null) return;
             ResetSignal(job.Number("id"));
             pendingReviews.Remove(job.Number("id"));
-            db.Query(@"UPDATE room_jobs SET stage=?,detail=?,updated_at=?,ticket=NULL,ended=1,
+            db.Query(@"UPDATE room_jobs SET stage=?,detail=?,updated_at=?,ticket=NULL,ended=1,inbox=NULL,
                 note=CASE WHEN category='members' THEN '' ELSE note END,
                 target=CASE WHEN category='discussion' OR (mode='new' AND (client<>'antigravity' OR ?<>'failed'))
                     THEN '' ELSE target END WHERE id=? AND ended=0",

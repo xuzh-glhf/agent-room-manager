@@ -221,6 +221,103 @@ test('stored messages are unread while queued, even when that reader is thinking
   assert.equal(row(5).state, 'read');
 });
 
+test('terminal pickup failures and cancellations are distinct from queued messages and later context reads', () => {
+  const { context } = fixture();
+  const row = values => {
+    context.entry = { reader: 'reviewer', state: 'sent', stage: 'failed', stopped_at: 80, ...values };
+    return vm.runInContext('state.progress.set(88, [entry]); receiptRows(88, "author")[0]', context);
+  };
+  assert.equal(row({}).state, 'undelivered');
+  assert.equal(row({ delivered_at: 42 }).state, 'unconfirmed');
+  assert.equal(row({ stage: 'cancelled' }).state, 'cancelled');
+  assert.equal(row({ state: 'read', read_at: 41 }).hint, '处理未完成');
+  const later = row({ state: 'read', read_at: 96 });
+  assert.equal(later.state, 'read');
+  assert.equal(later.hint, '后续已读');
+  assert.equal(later.response_id, undefined);
+  assert.equal(row({ state: 'read', skipped: true }).state, 'read');
+  assert.equal(row({ state: 'read', synchronized: true }).state, 'read');
+  assert.equal(row({ stage: 'talk_wait', native_queued: true }).hint, '排队中');
+  assert.equal(row({ stage: 'talk_busy' }).hint, '排队中');
+  assert.equal(row({ state: 'read', answered_at: 91 }).state, 'read');
+  assert.equal(row({ state: 'read', read: true, replied: true, response_id: 96, answered_at: 94 }).state, 'replied');
+  assert.equal(vm.runInContext('receiptLabels.replied', context), '已回执');
+});
+
+function reminderBoard(seen = []) {
+  const f = fixture();
+  const { nodes, context } = f;
+  context.document.hasFocus = () => true;
+  context.document.querySelector = () => null;
+  context.snapshot = {
+    ping: { name: 'test' }, seen_mentions: seen, messages: [
+      { id: 1, agent: 'peer', body: '@用户 请确认' },
+      { id: 2, agent: 'peer', body: '＠所有人 提醒' },
+      { id: 3, agent: 'web', body: '@所有人 本人发送' },
+      { id: 4, agent: 'peer', body: '@所有智能体 同伴消息' },
+      { id: 5, agent: 'peer', body: '> @所有人 引用' },
+      { id: 6, agent: 'peer', body: '`@全员`' },
+    ],
+  };
+  vm.runInContext('state.snapshot = snapshot; renderActivity(state.snapshot)', context);
+  f.buttons = () => nodes.attention.children[0].children.slice(2);
+  return f;
+}
+
+test('reading one mention survives reopen, leaves other reminders and new mentions, and clears title and count', async () => {
+  const { context, calls, nodes, buttons } = reminderBoard();
+  assert.equal(buttons()[1].textContent, '全部已读');
+  context.switchView = () => {};
+  context.showOriginal = id => { context.selected = id; };
+  buttons()[0].onclick();
+  assert.equal(context.selected, 2);
+  assert.deepEqual(calls, [{ ids: [2], op: 'mention.read' }]);
+  assert.equal(nodes['attention-count'].hidden, false);
+  const another = reminderBoard([2]);
+  assert.equal(another.buttons()[1].textContent, '标为已读');
+  await another.buttons()[1].onclick();
+  assert.deepEqual(another.calls, [{ ids: [1], op: 'mention.read' }]);
+  assert.equal(another.nodes.attention.hidden, true);
+  assert.equal(another.nodes['attention-count'].hidden, true);
+  assert.equal(another.context.document.title, 'test · Agent Room');
+  const fresh = reminderBoard([1, 2]);
+  assert.equal(fresh.nodes.attention.hidden, true);
+  fresh.context.snapshot.messages.push({ id: 7, agent: 'peer', body: '@ALL 这条是新的' });
+  fresh.context.renderActivity(fresh.context.snapshot);
+  assert.equal(fresh.nodes.attention.hidden, false);
+  await fresh.buttons()[1].onclick();
+  assert.deepEqual(fresh.calls, [{ ids: [7], op: 'mention.read' }]);
+});
+
+test('only settled foreground mentions visible inside the conversation count as read', () => {
+  const { context: c, nodes, calls } = reminderBoard();
+  let pending, focused = true, dialog = false;
+  c.setTimeout = (fn, ms) => { assert.equal(ms, 1000); pending = fn; return 1; };
+  c.clearTimeout = () => { pending = null; };
+  c.document.hasFocus = () => focused;
+  c.document.querySelector = () => dialog;
+  Object.assign(c.window, { innerHeight: 600, innerWidth: 800 });
+  nodes.feed.getBoundingClientRect = () => ({ top: 60, bottom: 500, left: 0, right: 600 });
+  nodes.conversation.querySelectorAll = selector => [{
+    closest: () => null,
+    getBoundingClientRect: () => ({ top: 90, bottom: selector.includes('"2"') ? 550 : 110,
+      height: 20, left: 20, right: 70 }),
+  }];
+  const tick = () => { c.watchMentions(); pending?.(); };
+  c.document.hidden = true; tick();
+  c.document.hidden = false; focused = false; tick();
+  focused = true; dialog = true; tick();
+  dialog = false;
+  vm.runInContext("state.view='tasks'", c); tick();
+  vm.runInContext("state.view='messages'; state.query='a'", c); tick();
+  vm.runInContext("state.query=''", c);
+  c.watchMentions(); c.document.hidden = true; pending();
+  assert.equal(calls.length, 0);
+  c.document.hidden = false; tick(); tick();
+  assert.deepEqual(calls, [{ ids: [1], op: 'mention.read' }]);
+  assert.equal(nodes.attention.hidden, false);
+});
+
 test('user mentions exclude group addresses, replies to agents, quotes, code and mail addresses', () => {
   const { context } = fixture();
   for (const body of ['@用户 请核对', '提醒＠用户，', '@WEB!', '@网页用户。'])

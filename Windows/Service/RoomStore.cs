@@ -141,6 +141,7 @@ namespace AgentRoom
                     request.Text("alias_version") != AliasVersion(AliasTargets()))
                     throw new InvalidOperationException("成员或别名已在其他窗口变更，消息未发送。请重新核对收件人。");
                 var result = new Map();
+                string historyReader = null;
                 if (op == "board" || op == "agent.list" || op == "admin.status") ExpireActivity();
                 if (op == "board" || op == "admin.status") MonitorCodex();
                 if (op == "board" || op == "request.cancel" || op == "invite.add" || op == "post" || op.StartsWith("task.") ||
@@ -155,6 +156,10 @@ namespace AgentRoom
                     case "status":
                         result["ping"] = ping;
                         result["stats"] = Stats();
+                        break;
+                    case "mention.read":
+                        if (!browser) throw new ArgumentException("仅供本机用户操作。");
+                        ReadMentions(request);
                         break;
                     case "board":
                         result["revision"] = revision;
@@ -172,6 +177,7 @@ namespace AgentRoom
                         result["tasks"] = Tasks(browser ? "*" : "");
                         if (browser)
                         {
+                            result["seen_mentions"] = SeenMentions();
                             result["task_sync"] = TaskDeliveryStatus();
                             result["board_history"] = HistorySummary();
                             result["admin_policy"] = AdminPolicy();
@@ -259,7 +265,10 @@ namespace AgentRoom
                     case "message":
                         if (request.Number("id") <= 0) throw new ArgumentException("需要消息编号。");
                         if (!browser && request.ContainsKey("agent"))
-                            LimitMemberLookup(Identify(request, false), request.Number("id"));
+                        {
+                            historyReader = Identify(request, false);
+                            LimitMemberLookup(historyReader, request.Number("id"));
+                        }
                         result["messages"] = db.Query("SELECT * FROM messages WHERE id=?", request.Number("id"));
                         break;
                     case "task.context":
@@ -360,6 +369,15 @@ namespace AgentRoom
                     if (!browser && (op == "tail" || op == "search")) LimitHistory(messages, true);
                     AttachSources(messages);
                     WithAttachments(messages);
+                    if (!browser && request.ContainsKey("agent") && (op == "tail" || op == "search"))
+                        historyReader = Identify(request, false);
+                    if (historyReader != null && !request.Flag("peek"))
+                    {
+                        // Only complete originals returned to this member count.
+                        // No cursor advancement, implicit ancestors or thinking.
+                        foreach (var message in messages)
+                            if (!Paths.Same(message.Text("agent"), historyReader)) MarkRead(message.Number("id"), historyReader, context: true);
+                    }
                     if (browser) AttachCardFeedback(messages);
                     if (browser)
                     {
@@ -448,7 +466,7 @@ namespace AgentRoom
                     if (!Paths.Same(message.Text("agent"), agent))
                     {
                         int id = message.Number("id");
-                        MarkRead(id, agent);
+                        MarkRead(id, agent, context: true);
                         if (req.Flag("thinking"))
                         {
                             MarkProcessing(id, agent);

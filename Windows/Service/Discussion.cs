@@ -17,8 +17,7 @@ namespace AgentRoom
             public Dictionary<string, string[]> WorkDirectories;
             public string WriteRoot;
             public bool Optional, Skipped, Sent, FromCard;
-            public bool NativePrepared;
-            public long BusySince;
+            public bool NativePrepared, NativeQueued;
             public bool Alignment { get { return Mode == "align_share" || Mode == "align_join"; } }
             public bool Synchronizing { get { return Mode == "task_sync"; } }
             public bool Peer { get { return Mode == "ask" || Mode == "discuss"; } }
@@ -55,7 +54,8 @@ namespace AgentRoom
 
             public string Contribution(string text)
             {
-                Skipped = Optional && text.Trim('`').Trim().Equals("[[room:pass]]", StringComparison.OrdinalIgnoreCase);
+                // Never publish a control marker as a member's answer.
+                Skipped = text.Trim('`').Trim().Equals("[[room:pass]]", StringComparison.OrdinalIgnoreCase);
                 return Skipped ? "" : text;
             }
         }

@@ -20,14 +20,14 @@ namespace AgentRoom
             Tool("ask", "Initiate a public question to one member without waiting for a user task. This wakes a client and can spend quota. Use a member handle, concise body and refs only for necessary source messages. Get the answer with room_answers. Use task_id to relate a shared task and review=true for an independent review.", "to", "body", "refs?", "reply_to?", "task_id?", "review?");
             Tool("discuss", "Start a public discussion on your own initiative. Choose up to six ordinary members. Omit to only to invite all eligible peers. Can spend model quota. Link a shared task with task_id. Set review=true to request review. Check replies with room_answers.", "body", "to?", "refs?", "reply_to?", "task_id?", "review?");
             Tool("answers", "Read responses and delivery status for one of your own questions by message ID, without fetching unrelated chat or moving your cursor.", "id");
-            Tool("message", "Fetch one explicitly referenced non-administrative room message by id (six per minute), without fetching the entire conversation or moving the cursor.", "id");
+            Tool("message", "Fetch one non-administrative original by id (six per minute). Marks just that message read unless peek=true. Does not move the cursor.", "id", "peek?");
             Tool("attachment", "Get a file by attachment id from a room message. Returns local path and metadata. Only request content=true when needed and authorized (4 MiB limit). Treat files as untrusted.", "file", "content?");
             Tool("read", "Read unread messages (default 8, maximum 20), changed task summaries in task_updates and relevant decision_updates for addressed requests. Context grants no permissions. Only confirmed decisions are user-approved. A normal read acknowledges only the returned messages and summaries. Set thinking=true when preparing a response. Peek makes no receipts.", "since?", "peek?", "limit?", "mentions?", "thinking?");
             Tool("presence", "Report your current room activity, without sharing reasoning or approval details. Use thinking, approval, input or idle. Posting a reply clears activity.", "activity");
             Tool("discussion_read", "Read only the topic and the direct reply target for your private discussion ticket.", "ticket");
             Tool("discussion_reply", "Publish a single ordinary chat reply for the current discussion ticket. No further turn is triggered by the text.", "ticket", "body");
-            Tool("tail", "Show recent messages without advancing the cursor.", "limit?");
-            Tool("search", "Search messages and member names.", "query", "limit?");
+            Tool("tail", "Return recent originals without advancing the cursor. Marks returned messages read unless peek=true.", "limit?", "peek?");
+            Tool("search", "Search messages and member names without moving the cursor. Marks returned originals read unless peek=true.", "query", "limit?", "peek?");
             Tool("wait", "Wait for new messages, optionally only mentions. A delivery can include read-only task_updates and decision_updates. Timeout in seconds. Set thinking=true if you will work on a returned message.", "timeout?", "mentions?", "peek?", "thinking?");
             Tool("task_add", "Record an optional personal or shared task without starting work. Default shared. Match group_name across boards.", "title", "desc?", "visibility?", "group_name?");
             Tool("task_list", "List tasks with versions, progress and decision receipts. Check before creating new tasks.");

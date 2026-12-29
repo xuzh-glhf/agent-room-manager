@@ -31,7 +31,7 @@ namespace AgentRoom
                     if (source.Text("body").Length > remaining) { row["fetch_required"] = true; continue; }
                     remaining -= source.Text("body").Length;
                     row["original"] = source;
-                    MarkRead(row.Number("answer"), reader);
+                    MarkRead(row.Number("answer"), reader, context: true);
                 }
                 result["answers"] = rows;
                 result["pending"] = rows.Any(row => row.Text("stage").StartsWith("talk_") || row.Text("stage") == "peer_wait");

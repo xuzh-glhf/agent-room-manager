@@ -126,6 +126,7 @@ namespace AgentRoom
                 child.References = refs;
                 child.Addressees = child.Members;
                 child.WorkDirectories = directories;
+                if (sender == null) SaveInbox(child);
                 if (sender != null) sender.Outstanding.Add(child.Id);
                 queuedDiscussions.Add(child);
             }

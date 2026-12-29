@@ -36,6 +36,9 @@ namespace AgentRoom
                 message_id INTEGER NOT NULL, reader TEXT COLLATE NOCASE NOT NULL, read_at INTEGER NOT NULL,
                 PRIMARY KEY(message_id,reader))");
             db.Query("CREATE INDEX IF NOT EXISTS room_receipts_by_reader ON room_receipts(reader,message_id)");
+            // The local user's attention list is independent of member
+            // receipts. Reading a banner must never acknowledge an agent job.
+            db.Query("CREATE TABLE IF NOT EXISTS room_web_mentions(message_id INTEGER PRIMARY KEY)");
             // An accepted outbound submission is not a read. Keep it out of
             // room_receipts, which also drives the per-member read position.
             db.Query(@"CREATE TABLE IF NOT EXISTS room_message_delivery (
@@ -53,6 +56,8 @@ namespace AgentRoom
                     ((e.client='antigravity' AND e.tool='room_admin_inbox') OR
                     (e.client='codex' AND e.tool='room_admin_route'))");
             var existing = new HashSet<string>(db.Query("PRAGMA table_info(room_receipts)").Select(r => r.Text("name")));
+            if (!existing.Contains("context_at"))
+                db.Query("ALTER TABLE room_receipts ADD COLUMN context_at INTEGER");
             if (!existing.Contains("response_id"))
                 Atomic(() => {
                     db.Query("ALTER TABLE room_receipts ADD COLUMN processing_at INTEGER");
@@ -84,10 +89,44 @@ namespace AgentRoom
             session.Sent = true;
         }
 
-        void MarkRead(int id, string name)
+        int[] SeenMentions()
         {
-            db.Query("INSERT OR IGNORE INTO room_receipts(message_id,reader,read_at) VALUES(?,?,?)", id, name, Shared.Now);
+            // The banner is built from the most recent board page, including
+            // on incremental polls. A direct reply is also proof of viewing.
+            return db.Query(@"SELECT m.id FROM (SELECT id FROM messages ORDER BY id DESC LIMIT 80) m
+                WHERE EXISTS(SELECT 1 FROM room_web_mentions w WHERE w.message_id=m.id)
+                   OR EXISTS(SELECT 1 FROM messages r WHERE r.reply_to=m.id AND r.agent='web')")
+                .Select(row => row.Number("id")).ToArray();
+        }
+
+        void ReadMentions(Map request)
+        {
+            object raw;
+            var ids = request.TryGetValue("ids", out raw) ? raw as IList : null;
+            if (ids == null || ids.Count == 0 || ids.Count > 80 ||
+                ids.Cast<object>().Any(i => !(i is int) || (int)i < 1))
+                throw new ArgumentException("请指定 1–80 条消息。");
+            // Validate and write the whole batch in one statement. No shared
+            // high-water mark: viewing a later mention must not clear another.
+            string parameters = string.Join(",", Enumerable.Repeat("?", ids.Count));
+            db.Query(@"INSERT OR IGNORE INTO room_web_mentions(message_id)
+                SELECT id FROM messages WHERE agent<>'web' AND id IN (" + parameters + ")",
+                ids.Cast<object>().ToArray());
             if (db.One("SELECT changes() AS n").Number("n") != 0) revision++;
+        }
+
+        void MarkRead(int id, string name, bool context = false)
+        {
+            long now = Shared.Now;
+            db.Query("INSERT OR IGNORE INTO room_receipts(message_id,reader,read_at,context_at) VALUES(?,?,?,?)",
+                id, name, now, context ? (object)now : null);
+            if (db.One("SELECT changes() AS n").Number("n") != 0) revision++;
+            else if (context)
+            {
+                db.Query("UPDATE room_receipts SET context_at=? WHERE message_id=? AND reader=? AND context_at IS NULL",
+                    now, id, name);
+                if (db.One("SELECT changes() AS n").Number("n") != 0) revision++;
+            }
         }
 
         void MarkProcessing(int id, string name)
@@ -209,18 +248,25 @@ namespace AgentRoom
         // timestamp and the presence of a reply never keep the spinner alive.
         static string ReceiptState(Map item)
         {
-            if (item.Text("read_at") != "")
-                return item.Text("activity") == "thinking" ? "thinking" : "read";
-            if (item.Flag("skipped") || item.Flag("synchronized") || item.Number("response_id") > 0) return "read";
+            if (item.Flag("read"))
+                return item.Text("activity") == "thinking" && !item.Flag("replied") &&
+                    !item.Flag("skipped") && !item.Flag("synchronized") ? "thinking" : "read";
             // Every row here is already committed. A busy or unreachable client
             // affects pickup, never the sender's successful append to history.
             return "sent";
         }
 
-        static void ReceiptStage(Map item, Map job)
+        bool NativeQueued(int id)
+        {
+            Discussion session;
+            return activeDiscussions.TryGetValue(id, out session) && session.NativeQueued;
+        }
+
+        void ReceiptStage(Map item, Map job)
         {
             string stage = job.Text("stage");
             item["stage"] = stage;
+            if (stage == "talk_wait" && NativeQueued(job.Number("id"))) item["native_queued"] = true;
             if (stage == "failed" || stage == "cancelled") item["stopped_at"] = job["updated_at"];
             if (job.Text("mode") == "task_sync" && stage == "done") item["synchronized"] = true;
             if (stage == "failed" || stage == "cancelled" || stage == "peer_wait" || stage == "talk_queued" ||
@@ -255,7 +301,7 @@ namespace AgentRoom
                 var live = memberSignals.Values.Concat(jobSignals.Values)
                     .Where(s => s.Messages != null && s.Until > now && (s.ObservedUntil == 0 || s.ObservedUntil > now))
                     .SelectMany(s => s.Messages.Select(id => new { id, s.Reader, s.State })).ToLookup(s => s.id);
-                var progress = db.Query(@"SELECT r.message_id,r.reader,r.read_at,r.processing_at,
+                var progress = db.Query(@"SELECT r.message_id,r.reader,r.read_at,r.context_at,r.processing_at,
                     CASE WHEN r.response_id IS NULL THEN r.answered_at END AS completed_at,m.id AS response_id,m.created_at AS answered_at
                     FROM room_receipts r LEFT JOIN messages m ON m.id=r.response_id
                         AND m.reply_to=r.message_id AND m.agent=r.reader AND m.kind NOT IN ('status','greeting')
@@ -263,10 +309,10 @@ namespace AgentRoom
                     .ToLookup(r => r.Number("message_id"));
                 var deliveries = db.Query(@"SELECT message_id,reader,sent_at,skipped_at FROM room_message_delivery
                     WHERE message_id IN " + parameters, values).ToLookup(r => r.Number("message_id"));
-                var exchanges = db.Query(@"SELECT peer_message,profile,stage,detail,updated_at FROM room_jobs
+                var exchanges = db.Query(@"SELECT id,peer_message,profile,stage,detail,updated_at FROM room_jobs
                     WHERE stage<>'done' AND peer_message IN " + parameters + " ORDER BY id", values)
                     .ToLookup(r => r.Number("peer_message"));
-                var jobs = db.Query(@"SELECT source,category,mode,profile,stage,detail,note,updated_at FROM room_jobs
+                var jobs = db.Query(@"SELECT id,source,category,mode,profile,stage,detail,note,updated_at FROM room_jobs
                     WHERE category IN ('discussion','mention','members') AND source IN " + parameters + " ORDER BY id", values)
                     .ToLookup(r => r.Number("source"));
                 foreach (var row in db.Query(@"SELECT m.id,m.agent,m.kind,m.body,m.created_at,p.agent AS reply_author,
@@ -312,6 +358,12 @@ namespace AgentRoom
                     }
                     if (targets != null)
                     {
+                        // A later handoff can introduce an actual reader who was
+                        // not on the first roster. Keep admin-only receipts scoped.
+                        if (row.Text("agent") != CodexLink.Admin && row.Text("agent") != "AntigravityRoomAdmin" &&
+                            !targets.Contains(CodexLink.Admin))
+                            foreach (var receipt in rows.Values)
+                                if (receipt.Text("context_at") != "") targets.Add(receipt.Text("reader"));
                         // A quoted participant may join the exchange later.
                         // Only include them after actually receiving the topic.
                         foreach (var job in jobs[row.Number("id")])
@@ -358,6 +410,11 @@ namespace AgentRoom
                             item["skipped"] = true;
                         item.Remove("completed_at");
                         item["sent_at"] = row["created_at"];
+                        // Receipt of a validated reply is separate from pickup.
+                        // A pass, a status update and a sync ACK are not answers.
+                        item["replied"] = item.Number("response_id") > 0 && item.Text("answered_at") != "";
+                        item["read"] = item.Text("read_at") != "" || item.Flag("skipped") ||
+                            item.Flag("synchronized") || item.Flag("replied");
                         item["state"] = ReceiptState(item);
                     }
                     receiptProgress[key] = visible;
@@ -504,7 +561,7 @@ namespace AgentRoom
             foreach (var key in jobSignals.Where(p => p.Value.Until < now).Select(p => p.Key).ToList())
                 if (jobSignals.Remove(key)) revision++;
             foreach (var row in db.Query("SELECT id FROM room_jobs WHERE ended=0 AND stage NOT IN ('talk_queued','talk_busy','peer_wait','queued','talk_read','review_read','ag_read','await_user') AND updated_at <= ?", now - ReminderDelay))
-                if (delayed.Add(row.Number("id"))) revision++;
+                if (!NativeQueued(row.Number("id")) && delayed.Add(row.Number("id"))) revision++;
         }
 
         List<Map> Activity()
@@ -530,7 +587,7 @@ namespace AgentRoom
                     job.Text("category") == "directory" || (job.Text("category") == "members" && job.Text("mode") == "lookup"));
                 if (ag && !online) state = "offline";
                 else if (stage == "approved" && job.Text("review") == "auto" && !supportsAuto) state = "upgrade";
-                else if (!desktop && delayed.Contains(id) && (!observed || state == "idle")) state = "delayed";
+                else if (!desktop && delayed.Contains(id) && !NativeQueued(id) && (!observed || state == "idle")) state = "delayed";
                 if (state == "idle") state = "waiting";
                 var activity = new Map { { "name", actor }, { "state", state }, { "job", id }, { "source", job["source"] },
                     { "client", ag ? "Antigravity" : "Codex" }, { "stage", stage } };

@@ -23,7 +23,7 @@ def annotate(prompt, body='', **actions):
 class CollaborationTests:
     def bind_team(self, reviewer=False):
         self.setup_admin()
-        self.listen()
+        stop_listener = self.listen()
         if reviewer:
             catalog = self.board('invite.catalog')
             job = self.board('invite.add', mode='existing', client='codex', model='gpt-6.3-astra',
@@ -38,6 +38,7 @@ class CollaborationTests:
         self.mcp_admin('antigravity', 'receipt', ticket=ticket, decision='approve')
         self.finished(job['request']['id'], 'joined')
         self.assertIn('Agent Room 2.0', self.native.deliveries[0]['items'][0]['text'])
+        return stop_listener
 
     def test_peer_review_fetch_and_resume(self):
         self.bind_team(reviewer=True)
@@ -83,6 +84,9 @@ class CollaborationTests:
         self.assertEqual(inboxes[2][0]['state'], 'unavailable')
         self.assertNotIn('个人验证笔记', str(calls) + peer)
         board = self.board()
+        self.assertIn(REVIEWER, board['read_by'][str(selected['id'])])
+        self.assertIn(WRITER, board['read_by'][str(missing['id'])])
+        self.assertNotIn(REVIEWER, board['read_by'][str(original['id'])])
         self.assertEqual(len(board['tasks']), 1)
         card = board['tasks'][0]
         self.assertEqual((card['owner'], card['state'], card['result_id']),
@@ -122,13 +126,12 @@ class CollaborationTests:
             self.assertFalse(receipt.get('delivered_at'))
             self.assertNotIn(REVIEWER, board['read_by'][str(ask['id'])])
             self.assertIn(board['receipt_progress'][first][0]['state'], ('thinking', 'read'))
-            # Move the queued question past the normal 15-minute delivery
-            # window. Its recipient is still acknowledged on the first turn.
+            # A peer waiting on another turn can outlive even a day.
             db = sqlite3.connect(self.home / 'room.db')
             try:
                 with db:
-                    changed = db.execute("""UPDATE room_jobs SET created_at=created_at-960000,
-                        updated_at=updated_at-960000 WHERE stage='talk_queued' AND source=?""", (ask['id'],))
+                    changed = db.execute("""UPDATE room_jobs SET created_at=created_at-90000000,
+                        updated_at=updated_at-90000000 WHERE stage='talk_queued' AND source=?""", (ask['id'],))
                     self.assertEqual(changed.rowcount, 1)
                 waiting = self.board()['receipt_progress'][str(ask['id'])][0]
                 self.assertEqual((waiting['state'], waiting['stage']), ('sent', 'talk_queued'))
@@ -144,7 +147,7 @@ class CollaborationTests:
         self.assertTrue(final['response_id'])
 
     def test_busy_native_turn_waits_before_single_delivery(self):
-        self.bind_team()
+        self.bind_team(reviewer=True)
         self.assertTrue(self.board()['admin']['ag_turn_outcome'])
         self.native.running.add(GUEST)
         busy = self.board('post', body='@' + WRITER + ' 请复核。', speakers=[WRITER])
@@ -159,18 +162,257 @@ class CollaborationTests:
         self.assertEqual(row['state'], 'sent')
         self.assertFalse(row.get('read_at') or row.get('delivered_at'))
         self.assertEqual(len(self.native.deliveries), 1)  # invitation only
+        others = [self.board('post', body='@' + WRITER + f' 后续 {i}', speakers=[WRITER]) for i in range(3)]
+        self.board('request.cancel', id=others[1]['request']['id'])
+        self.finished(others[1]['request']['id'], 'cancelled')
+        with sqlite3.connect(self.home / 'room.db') as db:
+            db.execute("""UPDATE room_jobs SET created_at=created_at-90000000,
+                          updated_at=updated_at-90000000 WHERE id=? AND stage='talk_busy'""", (job,))
+        db.close()
+        independent = self.board('post', body='@' + REVIEWER + ' 独立接收。', speakers=[REVIEWER])
+        self.finished(independent['request']['id'], 'done')
+        self.eventually(lambda: waiting(mid))
+        snapshot = self.board()
+        for index in (0, 2):
+            pending, = snapshot['receipt_progress'][str(others[index]['item']['id'])]
+            self.assertEqual(pending['stage'], 'talk_queued')
+            self.assertFalse(pending['read'] or pending['replied'])
+        self.assertEqual(len(self.native.deliveries), 1)
         with self.native.lock:
             self.native.running.remove(GUEST)
             self.native.reply = '已复核。'
         self.finished(job, 'done')
-        self.assertEqual(len(self.native.deliveries), 2)
+        for index in (0, 2):
+            self.finished(others[index]['request']['id'], 'done')
+        receipts = [payload(d['items'][0]['text'])['user_request']['id'] for d in self.native.deliveries[1:]]
+        self.assertEqual(receipts, [int(mid), others[0]['item']['id'], others[2]['item']['id']])
         self.assertEqual(self.board()['receipt_progress'][mid][0]['state'], 'read')
         self.native.running.add(GUEST)
         second = self.board('post', body='@' + WRITER + ' 可取消。', speakers=[WRITER])
         self.eventually(lambda: waiting(str(second['item']['id'])))
         self.board('request.cancel', id=second['request']['id'])
         self.finished(second['request']['id'], 'cancelled')
+        self.assertEqual(len(self.native.deliveries), 4)
+
+    def bind_codex_inbox(self):
+        self.setup_admin()
+        job = self.board('invite.add', mode='existing', client='codex', model='gpt-6.3-astra',
+                         effort='ultra', target=MEMBER, session=self.board('invite.catalog')['session'])
+        self.judge(self.pickup()[0])
+        self.finished(job['request']['id'], 'joined')
+        (self.root / 'member-reply.txt').write_text('已处理。', encoding='utf-8')
+
+    def reopen_inbox(self):
+        self.port = self.call(self.home, 'daemon', 'start')['ping']['web_port']
+        self.session = re.search(r'name="room-session" content="([^"]+)"', self.http(None).decode())[1]
+
+    def test_busy_peer_survives_restart_ahead_of_direct_input(self):
+        stop_listener = self.bind_team(reviewer=True)
+        self.env.pop('ANTIGRAVITY_CONVERSATION_ID', None)
+        self.env['CODEX_THREAD_ID'] = MEMBER  # the mock reviewer's native address
+        self.native.running.add(GUEST)
+        origin = self.board('post', body='仅交接这一条材料。')['item']
+        question = self.call(self.home, 'ask', WRITER, '请按引用独立复核。', '--review',
+                             '--as', REVIEWER, '--refs', str(origin['id']))['item']
+
+        def busy():
+            row, = self.board()['receipt_progress'][str(question['id'])]
+            return row['stage'] == 'talk_busy' and not row['read'] and not row['replied']
+
+        def checks():
+            return sum(1 for method, req in list(self.native.calls)
+                       if method == 'GetConversation' and req.get('conversationId') == GUEST)
+
+        self.eventually(busy, seconds=16)
+        later = self.board('post', body='@' + WRITER + ' 独立的新任务。', speakers=[WRITER])
+        self.assertEqual(later['queued_count'], 1)
+        count = checks()
+        self.eventually(lambda: checks() > count and busy(), seconds=21)
+        self.assertEqual(len(self.native.deliveries), 1)
+        stop_listener()
+        self.call(self.home, 'daemon', 'stop')
+        with self.native.lock:
+            self.native.running.remove(GUEST)
+            self.native.reply = '确认本次对照条件。'
+        self.reopen_inbox()
+        self.listen()
+        self.finished(later['request']['id'], 'done')
+        self.assertEqual(len(self.native.deliveries), 3)
+        first, second = [payload(row['items'][0]['text']) for row in self.native.deliveries[1:]]
+        self.assertEqual(first['peer_request']['id'], question['id'])
+        self.assertIn(origin['body'], str(first))
+        self.assertEqual(second['user_request']['id'], later['item']['id'])
+        self.assertNotIn(origin['body'], str(second))
+        answers = self.call(self.home, 'answers', str(question['id']), '--as', REVIEWER)
+        self.assertFalse(answers['pending'])
+        self.assertEqual(answers['answers'][0]['original']['body'], '确认本次对照条件。')
+
+    def test_dual_handoff_separates_read_and_answer(self):
+        self.bind_team(reviewer=True)
+        old = self.call(self.home, 'post', '--as', REVIEWER, '@' + WRITER + ' 请复核旧材料')['item']
+        selected = [self.board('post', body=word)['item'] for word in ('筛查条件，仅供复核', '对照组定义')]
+        hidden = self.board('post', body='这一条没有指定，不应泄露')['item']
+        snapshot = self.board()
+        self.native.running.add(GUEST)
+        self.native.reply = '[[room:pass]]'
+        (self.root / 'member-reply.txt').write_text('第一人明确答复。', encoding='utf-8')
+        start = self.board('post', body=f'@{REVIEWER} @{WRITER} 继续上次协作。', kind='msg', discussion='allow',
+                           speakers=[REVIEWER, WRITER], reply_to=old['id'], refs=[s['id'] for s in selected],
+                           work_bindings={m['name']: m['binding'] for m in snapshot['workspaces']['members']})
+        mid = str(start['item']['id'])
+
+        def receipts():
+            return {r['reader']: r for r in self.board()['receipt_progress'][mid]}
+
+        self.eventually(lambda: receipts()[WRITER]['stage'] == 'talk_busy' and receipts()[REVIEWER]['replied'],
+                        seconds=18)
+        self.assertFalse(receipts()[WRITER]['read'])
+        with self.native.lock:
+            self.native.running.remove(GUEST)
+        self.eventually(lambda: receipts()[WRITER]['stage'] == 'done', seconds=20)
+        after = receipts()
+        self.assertTrue(after[WRITER]['read'] and not after[WRITER]['replied'])
+        self.assertTrue(after[REVIEWER]['read'] and after[REVIEWER]['replied'])
+        parent = self.board()['receipt_progress'][str(old['id'])]
+        self.assertTrue(next(r for r in parent if r['reader'] == WRITER)['read'])
         self.assertEqual(len(self.native.deliveries), 2)
+        calls = (self.root / 'codex.jsonl').read_text(encoding='utf-8').splitlines()
+        turns = [t['input'][0]['text'] for t in map(json.loads, calls)
+                 if t['threadId'] == MEMBER and '"user_request":' in t['input'][0]['text']]
+        self.assertEqual(len(turns), 1)
+        for prompt in (self.native.deliveries[-1]['items'][0]['text'], turns[0]):
+            data = payload(prompt)
+            self.assertEqual(data['reference']['text'], old['body'])
+            self.assertEqual([s['id'] for s in data['board']['collaboration']['references']], [s['id'] for s in selected])
+            self.assertNotIn(hidden['body'], prompt)
+
+    def test_restore_only_unsent_inputs_on_restart(self):
+        self.bind_codex_inbox()
+        gate = self.root / 'member-thinking.flag'
+        gate.touch()
+        original = self.board('post', body='已交付的原文，不重复启动。', speakers=[REVIEWER])
+        first = original['item']['id']
+        self.eventually(lambda: self.board()['receipt_progress'][str(first)][0]['read'])
+        evidence = self.board('post', body='保留这条原文。')['item']
+        second = self.board('post', body='第二条', speakers=[REVIEWER], reply_to=first, refs=[evidence['id']])
+        third = self.board('post', body='第三条', speakers=[REVIEWER], kind='task', discussion='none')
+        invalid = self.board('post', body='失效的目标', speakers=[REVIEWER])
+        archive = self.board('board.archive')['archive']
+        with sqlite3.connect(self.home / 'archives' / archive['folder'] / 'room.db') as backup:
+            self.assertEqual(backup.execute("SELECT count(inbox) FROM room_jobs").fetchone(), (0,))
+            self.assertEqual(backup.execute("SELECT count(*) FROM room_jobs WHERE ended=0").fetchone(), (4,))
+        backup.close()
+        self.call(self.home, 'daemon', 'stop')
+        with sqlite3.connect(self.home / 'room.db') as db:
+            rows = db.execute("SELECT id,inbox FROM room_jobs WHERE ended=0 ORDER BY id").fetchall()
+            self.assertEqual([bool(r[1]) for r in rows], [False, True, True, True])
+            changed = json.loads(rows[-1][1])
+            changed['contact'] = 'a different conversation'
+            db.execute('UPDATE room_jobs SET inbox=? WHERE id=?', (json.dumps(changed), rows[-1][0]))
+        db.close()
+        gate.unlink()
+        self.reopen_inbox()
+        self.finished(original['request']['id'], 'cancelled')
+        self.finished(invalid['request']['id'], 'cancelled')
+        self.finished(second['request']['id'], 'done')
+        self.finished(third['request']['id'], 'done')
+        calls = (self.root / 'codex.jsonl').read_text(encoding='utf-8').splitlines()[2:]
+        requests = [payload(json.loads(c)['input'][0]['text']) for c in calls]
+        self.assertEqual([r['user_request']['id'] for r in requests], [first, second['item']['id'], third['item']['id']])
+        self.assertEqual(requests[1]['reference']['text'], original['item']['body'])
+        self.assertIn(evidence['body'], str(requests[1]))
+        self.assertNotIn(evidence['body'], str(requests[2]))
+        history = self.board()['receipt_progress']
+        self.assertTrue(history[str(first)][0]['read'])
+        self.assertFalse(history[str(first)][0]['replied'])
+        self.assertFalse(history[str(invalid['item']['id'])][0]['read'])
+
+    def test_native_queue_renews_without_resubmitting_or_reading(self):
+        self.bind_codex_inbox()
+        gate = self.root / 'member-queued.flag'
+        gate.touch()
+        request = self.board('post', body='请排队。', speakers=[REVIEWER])
+        mid, job = str(request['item']['id']), request['request']['id']
+        self.eventually(lambda: self.board()['receipt_progress'][mid][0].get('delivered_at'))
+        with sqlite3.connect(self.home / 'room.db') as db:
+            db.execute('UPDATE room_jobs SET created_at=created_at-90000000,updated_at=updated_at-100000 WHERE id=?', (job,))
+            stamp, = db.execute('SELECT updated_at FROM room_jobs WHERE id=?', (job,)).fetchone()
+        try:
+            self.eventually(lambda: db.execute('SELECT updated_at FROM room_jobs WHERE id=?', (job,)).fetchone()[0] > stamp,
+                            seconds=16)
+            row, = self.board()['receipt_progress'][mid]
+            self.assertEqual((row['state'], row['read'], row['replied']), ('sent', False, False))
+            self.assertTrue(row['native_queued'])
+            self.assertFalse(any(a['state'] == 'delayed' and a.get('source') == int(mid) for a in self.board()['activity']))
+        finally:
+            db.close()
+            gate.unlink()
+        self.finished(job, 'done')
+        self.assertTrue(self.board()['receipt_progress'][mid][0]['replied'])
+        self.assertEqual(len((self.root / 'codex.jsonl').read_text(encoding='utf-8').splitlines()), 3)
+        (self.root / 'mixed-input.flag').touch()
+        mixed = self.board('post', body='这一条与另一条外部输入在同一回合。', speakers=[REVIEWER])
+        self.finished(mixed['request']['id'], 'failed')
+        final = self.board()
+        receipt, = final['receipt_progress'][str(mixed['item']['id'])]
+        self.assertEqual((receipt['state'], receipt['read'], receipt['replied']), ('read', True, False))
+        self.assertNotIn('unrelated-private-output', str(final))
+
+    def test_busy_inbox_preserves_large_bursts(self):
+        self.bind_codex_inbox()
+        (self.root / 'member-thinking.flag').touch()
+        head = self.board('post', body='先完成这一项。', speakers=[REVIEWER])
+        self.eventually(lambda: self.board()['receipt_progress'][str(head['item']['id'])][0]['read'])
+        ids = [self.board('post', body=f'逐条保存第 {i} 条', speakers=[REVIEWER])['item']['id'] for i in range(52)]
+        snapshot = self.board()
+        self.assertEqual([m['id'] for m in snapshot['messages'] if m['id'] in ids], ids)
+        for mid in ids:
+            row, = snapshot['receipt_progress'][str(mid)]
+            self.assertEqual((row['stage'], row['read'], row['replied']), ('talk_queued', False, False))
+        with sqlite3.connect(self.home / 'room.db') as db:
+            cached = db.execute("SELECT source FROM room_jobs WHERE ended=0 AND inbox IS NOT NULL ORDER BY id")
+            self.assertEqual([r[0] for r in cached], ids)
+        db.close()
+        self.assertEqual(len((self.root / 'codex.jsonl').read_text(encoding='utf-8').splitlines()), 3)
+
+    def test_context_recovers_failed_pickup_without_replaying_it(self):
+        self.bind_team()
+        earlier = self.board('post', body='不要隐式补读上一级。')['item']
+        reference = self.board('post', body='显式附上这条证据。')['item']
+        # A different project is a definite refusal, never a busy retry.
+        project = self.native.project
+        self.native.project = '00000000-0000-4000-8000-000000000333'
+        failed = self.board('post', body='@' + WRITER + ' 第一次请复核。', speakers=[WRITER],
+                            reply_to=earlier['id'])
+        mid = failed['item']['id']
+        self.finished(failed['request']['id'], 'failed')
+        before = self.board()['receipt_progress'][str(mid)][0]
+        self.assertEqual(before['stage'], 'failed')
+        self.assertFalse(before.get('read_at'))
+        self.board('post', 400, body='@' + WRITER + ' 重复引用', speakers=[WRITER],
+                   reply_to=mid, refs=[mid])
+        with self.native.lock:
+            self.native.project = project
+            self.native.reply = '此次仅答复新的续接要求。'
+        post = self.board('post', body='@' + WRITER + ' 请继续上次的工作。', speakers=[WRITER],
+                          reply_to=mid, refs=[reference['id']])
+        self.eventually(lambda: self.board()['receipt_progress'][str(mid)][0].get('read_at'))
+        now = self.board()
+        row, = now['receipt_progress'][str(mid)]
+        self.assertEqual((row['state'], row['stage']), ('read', 'failed'))
+        self.assertEqual(row['context_at'], row['read_at'])
+        self.assertTrue(row['read'])
+        self.assertFalse(row['replied'])
+        self.assertGreater(row['read_at'], row['stopped_at'])
+        self.assertFalse(row.get('response_id'))
+        self.assertIn(WRITER, now['read_by'][str(reference['id'])])
+        self.assertNotIn(WRITER, now['read_by'][str(earlier['id'])])
+        self.finished(post['request']['id'], 'done')
+        self.assertEqual(len(self.native.deliveries), 2)  # invitation + continuation
+        data = payload(self.native.deliveries[-1]['items'][0]['text'])
+        self.assertEqual(data['reference']['text'], failed['item']['body'])
+        self.assertEqual(data['board']['collaboration']['references'][0]['body'], reference['body'])
+        self.assertNotIn(earlier['body'], str(data))
 
     def test_recoverable_step_error_keeps_observing_same_turn(self):
         self.bind_team()
@@ -262,7 +504,12 @@ class CollaborationTests:
         self.assertFalse(self.board()['tasks'])
         args['work_binding'] = member['binding']
         (self.root / 'fresh-reply.txt').write_text('完成。', encoding='utf-8')
+        gate = self.root / 'workspace-busy.flag'
+        gate.touch()
         item = self.board('task.add', **args)
+        self.eventually(lambda: self.board()['receipt_progress'][str(item['message_id'])][0]['stage'] == 'talk_busy')
+        self.assertFalse((self.root / 'restore.jsonl').exists())
+        gate.unlink()
         self.finished(item['request']['id'], 'done')
         turn = self.delivered('codex', 2)
         self.assertEqual(turn['permissions'], ':workspace')

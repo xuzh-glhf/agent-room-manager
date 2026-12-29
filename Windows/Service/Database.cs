@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
@@ -58,6 +59,10 @@ namespace AgentRoom
                 int rc;
                 try { rc = sqlite3_backup_step(handle, -1); }
                 finally { copy.Check(sqlite3_backup_finish(handle)); }
+                // Restoring a historical board must never deliver work that
+                // might already have run since the archive was made.
+                if (rc == Done && copy.Query("PRAGMA table_info(room_jobs)").Any(c => c.Text("name") == "inbox"))
+                    copy.Query("UPDATE room_jobs SET inbox=NULL WHERE inbox IS NOT NULL");
                 if (rc != Done || copy.One("PRAGMA application_id").Number("application_id") != ApplicationId ||
                     copy.One("PRAGMA quick_check(1)").Text("quick_check") != "ok")
                     throw new IOException("房间快照校验未完成，已保留原始数据。");

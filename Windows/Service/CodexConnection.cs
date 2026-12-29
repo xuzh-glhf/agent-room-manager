@@ -81,6 +81,7 @@ namespace AgentRoom
         string queuedId, queuedThread, queuedClientId, queuedProfile;
         object restoreTaskSettings;
         public bool QueueConfirmed { get { return queuedId != null; } }
+        public bool WaitingInQueue { get; private set; }
         public bool TurnRunning { get; private set; }
         public string Executable { get; private set; }
         public Func<bool> Cancelled { private get; set; }
@@ -382,7 +383,7 @@ namespace AgentRoom
         // Scoped edits use a dedicated local process. A persisted queue item
         // could be consumed by another client, in a different permission mode.
         // Never attach a write request to an admin, remote or busy conversation.
-        public void DeliverWorkspaceTask(string threadId, string requestId, string prompt, MemberId profile, string primary)
+        public bool TryDeliverWorkspaceTask(string threadId, string requestId, string prompt, MemberId profile, string primary)
         {
             if (workspace.Remote || desktopOnly || Paths.Same(threadId, link.thread) || Paths.Same(threadId, link.ag_thread) ||
                 !workspace.Matches(primary) || !Directory.Exists(primary))
@@ -398,11 +399,13 @@ namespace AgentRoom
             if (Describe(threadId).Text("profile") != profile.Name)
                 throw new InvalidOperationException("对话模型或强度已变化，请重新核对。");
             var queue = Request("thread/queue/list", new { threadId, limit = 1 });
-            if (!queue.ContainsKey("data") || !(queue["data"] is System.Collections.IList) ||
-                ((System.Collections.IList)queue["data"]).Count != 0)
-                throw new InvalidOperationException("Codex 会话还有排队中的输入，请在队列清空后重新派发。");
+            if (!queue.ContainsKey("data") || !(queue["data"] is System.Collections.IList))
+                throw new InvalidOperationException("无法核对 Codex 的输入队列，未启动写入任务。");
+            if (((System.Collections.IList)queue["data"]).Count != 0) return false;
             var resumed = Request("thread/resume", new { threadId, excludeTurns = true });
             var thread = resumed.Child("thread");
+            if (Paths.Same(thread.Text("id"), threadId) && thread.Child("status").Text("type") == "active")
+                return false;
             var previous = resumed.Child("activePermissionProfile").Text("id");
             var environments = thread.Rows("environments").ToList();
             var env = environments.Count == 1 ? environments[0] : new Map();
@@ -426,6 +429,7 @@ namespace AgentRoom
                 input = new[] { new { type = "text", text = prompt, text_elements = new object[0] } },
                 permissions = ":workspace", runtimeWorkspaceRoots = new[] { primary },
                 model = profile.Model, effort = profile.Effort });
+            return true;
         }
 
         void RestoreTaskProfile()
@@ -451,12 +455,15 @@ namespace AgentRoom
         // configuration, and consume the original item by ID if still idle.
         public void StartPending(Func<bool> active)
         {
+            WaitingInQueue = false;
             // The standalone app-server cannot supply Codex Desktop's host tools.
             if (desktopOnly || queuedId == null || Shared.Now < nextAttempt || !active()) return;
             nextAttempt = Shared.Now + 8000;
             try
             {
-                if (!OwnsHead(QueueHead())) return;
+                var queue = Request("thread/queue/list", new { threadId = queuedThread, limit = 100 }).Rows("data").ToArray();
+                WaitingInQueue = queue.Any(OwnsHead);
+                if (!OwnsHead(queue.FirstOrDefault())) return;
                 var thread = Request("thread/read", new { threadId = queuedThread, includeTurns = false }).Child("thread");
                 if (!Paths.Same(thread.Text("id"), queuedThread) || Describe(thread).Text("profile") != queuedProfile) return;
                 string state = thread.Child("status").Text("type");
@@ -472,6 +479,7 @@ namespace AgentRoom
                 if (state != "idle" || !OwnsHead(QueueHead()) || !active()) return;
                 Request("thread/queue/start", new { threadId = queuedThread, queuedSubmissionId = queuedId });
                 queuedId = null;
+                WaitingInQueue = false;
             }
             catch (InvalidOperationException)
             {
@@ -512,11 +520,13 @@ namespace AgentRoom
             {
                 var items = turn.Rows("items").ToList();
                 if (!items.Any(m => m.Text("type") == "userMessage" && m.Text("clientId") == requestId)) continue;
-                if (items.Any(m => m.Text("type") == "userMessage" && m.Text("clientId") != requestId))
-                    throw new InvalidOperationException("该回合还包含其他用户输入，为保护会话内容，结果仅保留在 Codex。");
                 read = true;
                 queuedId = null;
                 queuedAt = 0;
+                // Context membership can be proved even where the output
+                // cannot safely be correlated to this room's input alone.
+                if (items.Any(m => m.Text("type") == "userMessage" && m.Text("clientId") != requestId))
+                    throw new InvalidOperationException("该回合还包含其他用户输入，为保护会话内容，结果仅保留在 Codex。");
                 if (observe != null) observe(turn);
                 if (turn.Text("status") == "inProgress") { TurnRunning = true; return null; }
                 var answer = items.LastOrDefault(m => m.Text("type") == "agentMessage" &&

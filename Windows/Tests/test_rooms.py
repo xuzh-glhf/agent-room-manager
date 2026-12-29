@@ -397,6 +397,71 @@ class RoomTests(CollaborationTests, AdminTests, unittest.TestCase):
         self.assertEqual(self.call(room, 'read', '--as', 'gpt-6.3-astra-high', '--mentions')['messages'], [])
         self.assertTrue(self.call(room, 'probe')['ok'])
 
+    def test_web_mentions_persist_individually_without_member_receipts(self):
+        def connect(room):
+            self.port = self.call(room, 'status')['ping']['web_port']
+            page = BoardMarkup()
+            page.feed(self.http(None).decode())
+            self.session = page.session
+
+        room, _ = self.create('reminders')
+        connect(room)
+        for body in ('@用户 第一项', '@所有人 第二项'):
+            self.call(room, 'post', '--as', WRITER, body)
+        self.board('message', id=1)
+        self.board('search', query='第二项')
+        before = self.board(visible=[1, 2])
+        self.assertEqual(before['seen_mentions'], [])
+        self.board('mention.read', 400, ids=[1, '2'])
+        self.board('mention.read', 400, ids=list(range(1, 82)))
+        self.assertEqual(self.board()['seen_mentions'], [])
+        self.board('mention.read', ids=[2, 2, 99])
+        changed = self.board(after=2, revision=before['revision'])
+        self.assertEqual(changed['seen_mentions'], [2])
+        self.assertEqual(changed['messages'], [])
+        self.board('mention.read', ids=[2])
+        self.assertNotIn('ping', self.board(revision=changed['revision']))
+        self.call(room, 'daemon', 'stop')
+        connect(room)
+        self.call(room, 'post', '--as', WRITER, '@全员 新消息')
+        board = self.board()
+        self.assertEqual(board['seen_mentions'], [2])
+        self.assertEqual(board['read_by']['2'], [])
+        self.assertEqual([a['name'] for a in board['agents']], [WRITER])
+        self.board('post', reply_to=3, body='看过了')
+        self.assertEqual(set(self.board()['seen_mentions']), {2, 3})
+        other, _ = self.create('other-reminders')
+        connect(other)
+        self.call(other, 'post', '--as', WRITER, '@用户 另一间房')
+        self.call(other, 'post', '--as', WRITER, '@所有人 也有第二条')
+        self.assertEqual(self.board()['seen_mentions'], [])
+
+    def test_member_context_reads_returned_originals_only_without_moving_cursor(self):
+        room, status = self.create('context')
+        self.port = status['ping']['web_port']
+        page = BoardMarkup()
+        page.feed(self.http(None).decode())
+        self.session = page.session
+        for text in ['未选中的历史', '按号取件', '搜索词', '搜索词', '最近一条']:
+            self.call(room, 'post', '--as', WRITER, text)
+        self.call(room, 'tail', 5)
+        self.call(room, 'message', 1)
+        self.call(room, 'search', '搜索词', '--as', FIRST, '--peek')
+        self.call(room, 'message', 1, '--as', FIRST, '--peek')
+        self.assertFalse(any(self.board()['read_by'].values()))
+        self.call(room, 'message', 2, '--as', FIRST)
+        self.call(room, 'search', '搜索词', '--as', FIRST, '--limit', 1)
+        self.call(room, 'tail', 1, '--as', FIRST)
+        board = self.board()
+        self.assertEqual({mid for mid, readers in board['read_by'].items() if FIRST in readers}, {'2', '4', '5'})
+        self.assertFalse(board['seen_mentions'])
+        for mid in ('2', '4', '5'):
+            row, = board['receipt_progress'][mid]
+            self.assertEqual(row['state'], 'read')
+            self.assertTrue(row['read_at'])
+            self.assertFalse(row.get('response_id'))
+        self.assertEqual(self.call(room, 'read', '--as', FIRST, '--peek')['cursor'], 0)
+
     def test_mcp_protocol_and_room_identity(self):
         room, _ = self.create('mcp-room', '--no-start')
         messages = [

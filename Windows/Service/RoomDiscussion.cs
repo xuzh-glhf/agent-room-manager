@@ -58,6 +58,18 @@ namespace AgentRoom
             if (mentions.Any(name => Paths.Same(name, CodexLink.Admin)) || req.Flag("manage") || req.Flag("decide"))
                 throw new ArgumentException("请将管理请求和成员消息分开发送。");
             int parent = message.Number("reply_to");
+            // A caller can explicitly attach originals to a direct handoff.
+            // A bare number in the prose never expands into history.
+            int[] refs = taskRecipients == null ? SourceIds(req, "refs") : new int[0];
+            if (refs.Length > 0)
+            {
+                int id = message.Number("id");
+                if (refs.Any(r => r >= id || r == parent) || parent > 0 &&
+                    (refs.Length >= ReferenceLimit || refs.Concat(new[] { parent }).Sum(r => SourceRecord(r).Text("body").Length) > ReferenceChars))
+                    throw new ArgumentException("请引用不重复的原文，含回复目标最多 3 条、32000 字。");
+                foreach (int source in refs)
+                    db.Query("INSERT INTO room_peer_sources(message_id,source) VALUES(?,?)", id, source);
+            }
             if (mentions.Count == 0 && parent > 0)
             {
                 string author = db.One("SELECT agent FROM messages WHERE id=?", parent).Text("agent");
@@ -74,7 +86,9 @@ namespace AgentRoom
             string mode = req.Text("discussion", "allow");
             if ((mode != "none" && mode != "allow") || req.Number("rounds") != 0)
                 throw new InvalidOperationException("讨论设置已更新，请刷新房间。");
-            CheckRoomCapacity(direct.Count);
+            // Direct messages are already addressed and written to the room.
+            // A busy recipient must not exhaust another conversation's inbox.
+            if (syncTasks) CheckRoomCapacity(direct.Count);
             var directories = syncTasks ? null : direct.ToDictionary(TaskContact, EffectiveWorkPaths);
             if (!syncTasks && req.ContainsKey("work_bindings"))
             {
@@ -92,6 +106,7 @@ namespace AgentRoom
                     var session = Delivery(actor, message.Number("id"), syncTasks ? "task_sync" : "direct");
                     session.Optional = optional;
                     session.Parent = parent;
+                    session.References = refs;
                     session.Addressees = direct;
                     session.WorkDirectories = directories;
                     session.WriteRoot = writeRoot;
@@ -103,6 +118,7 @@ namespace AgentRoom
                         ProgressEntry(session.TaskId, session.Id, "web", "queued", "已派发，等待成员接收", session.Topic);
                     }
                     if (syncTasks) session.TaskUpdates = (List<Map>)session.Speaker["pending_tasks"];
+                    if (!syncTasks && session.WriteRoot == null) SaveInbox(session);
                     added.Add(session);
                 }
                 queuedDiscussions.AddRange(added);
@@ -121,7 +137,7 @@ namespace AgentRoom
 
         void CheckRoomCapacity(int count)
         {
-            if (count + activeDiscussions.Count + queuedDiscussions.Count + waitingForPeers.Count > 48)
+            if (count + Deliveries().Count(d => d.Mode != "direct") > 48)
                 throw new InvalidOperationException("等待处理的请求过多，请等待或取消已有请求。");
         }
 
@@ -150,6 +166,8 @@ namespace AgentRoom
                     .Select(m => m.Text("target")), StringComparer.OrdinalIgnoreCase);
                 foreach (var next in queuedDiscussions.ToArray())
                 {
+                    if (activeDiscussions.Count >= 48) break;
+                    if (next.Members.Any(m => occupied.Contains(m.Text("target")))) continue;
                     var job = db.One("SELECT * FROM room_jobs WHERE id=? AND ended=0 AND stage='talk_queued'", next.Id);
                     if (job == null) { queuedDiscussions.Remove(next); continue; }
                     if (next.Alignment && !CurrentMember(next.Speaker))
@@ -165,7 +183,6 @@ namespace AgentRoom
                         Finish(job, "cancelled", "讨论已关闭或发起人已离开。");
                         continue;
                     }
-                    if (next.Members.Any(m => occupied.Contains(m.Text("target")))) continue;
                     queuedDiscussions.Remove(next);
                     activeDiscussions.Add(next.Id, next);
                     try { NextSpeaker(next); }
@@ -233,8 +250,9 @@ namespace AgentRoom
         void Acknowledge(Discussion session, Map job)
         {
             if (job.Text("stage") != "talk_wait") return;
+            session.NativeQueued = false;
             var actor = session.Speaker.Text("reader");
-            if (session.FullSync == null) MarkRead(session.Topic, actor);
+            MarkRead(session.Topic, actor);
             if (session.Alignment) ReadGreetings(session.Brief, actor);
             if (!session.Synchronizing && session.TaskUpdates != null)
                 ReceivedTasks(actor, TaskContact(session.Speaker), session.TaskUpdates);
@@ -243,7 +261,7 @@ namespace AgentRoom
             AcknowledgeContext(session, actor);
             int parent = session.Parent;
             if (parent > 0 && !Paths.Same(db.One("SELECT agent FROM messages WHERE id=?", parent).Text("agent"), actor))
-                MarkRead(parent, actor);
+                MarkRead(parent, actor, context: true);
             db.Query("UPDATE agents SET last_seen=? WHERE name=?", Shared.Now, actor);
             ReceivedDecisions(session);
             if (session.Index == 0) StartCard(session);
@@ -299,6 +317,8 @@ namespace AgentRoom
             else
             {
                 MarkSkipped(session.ReplyTo, agent);
+                if (session.TaskId > 0)
+                    throw new InvalidOperationException("成员已读但没有返回任务结果，任务已标为受阻。");
                 if (result != null) result["skipped"] = true;
             }
             db.Query("UPDATE agents SET last_seen=? WHERE name=?", Shared.Now, agent);
@@ -333,7 +353,7 @@ namespace AgentRoom
             session.Ticket = Guid.NewGuid().ToString("N");
             session.Sent = false;
             session.NativePrepared = false;
-            session.BusySince = 0;
+            session.NativeQueued = false;
             session.BoardMarker = null;
             session.FilePlans = null;
             if (actor.Text("client") == "antigravity")
@@ -381,15 +401,28 @@ namespace AgentRoom
                                 !Paths.Same(EditablePrimary(actor, EffectiveWorkPaths(actor)), session.WriteRoot))
                                 throw new InvalidOperationException("工作目录已变化，请重新核对任务的写入范围。");
                         }
-                        rpc.DeliverWorkspaceTask(target, clientId, prompt, MemberId.Parse(profile), session.WriteRoot);
+                        if (!rpc.TryDeliverWorkspaceTask(target, clientId, prompt, MemberId.Parse(profile), session.WriteRoot))
+                        {
+                            lock (sync)
+                            {
+                                if (IsCurrent(session, ticket) && Active(job, pinned))
+                                    WaitForWorkspace(session, job);
+                            }
+                            return;
+                        }
                     }
                     else rpc.Deliver(target, clientId, prompt, MemberId.Parse(profile), false);
                     lock (sync)
                     {
                         if (!IsCurrent(session, ticket) || !Active(job, pinned)) return;
                         if (rpc.QueueConfirmed || session.WriteRoot != null) MarkSent(session);
+                        if (rpc.QueueConfirmed)
+                        {
+                            session.NativeQueued = true;
+                            PickupReminder(job, "已进入 Codex 队列，自动等候原会话接收。");
+                        }
                     }
-                    bool reminded = false;
+                    bool reminded = false, acknowledged = false;
                     for (int i = 0; ; i++)
                     {
                         Thread.Sleep(i < 5 ? 1200 : 3200);
@@ -399,9 +432,21 @@ namespace AgentRoom
                             ExpireRequests();
                             if (!Active(job, pinned)) return;
                         }
-                        bool read;
+                        bool read = false;
                         Map turn = null;
-                        string answer = rpc.Reply(target, clientId, out read, observed => turn = observed);
+                        string answer;
+                        try { answer = rpc.Reply(target, clientId, out read, observed => turn = observed); }
+                        finally
+                        {
+                            if (read && !acknowledged) lock (sync)
+                            {
+                                if (IsCurrent(session, ticket) && Active(job, pinned))
+                                {
+                                    Acknowledge(session, db.One("SELECT * FROM room_jobs WHERE id=?", session.Id));
+                                    acknowledged = true;
+                                }
+                            }
+                        }
                         string activity = null;
                         if (!read)
                             rpc.StartPending(() => { lock (sync) return IsCurrent(session, ticket) && Active(job, pinned); });
@@ -416,12 +461,11 @@ namespace AgentRoom
                             var current = db.One("SELECT * FROM room_jobs WHERE id=? AND ended=0", session.Id);
                             if (read)
                             {
-                                Acknowledge(session, current);
                                 if (turn != null)
                                     ObserveProgress(session, turn.Rows("items").Where(item => item.Text("type") == "agentMessage" &&
                                         item.Text("phase") == "commentary").Select(item => item.Text("text")));
                             }
-                            else if (!reminded && rpc.PickupDelayed)
+                            else if (!reminded && !session.NativeQueued && rpc.PickupDelayed)
                             {
                                 PickupReminder(current);
                                 reminded = true;
@@ -433,7 +477,7 @@ namespace AgentRoom
                             }
                             if (rpc.TurnRunning && (activity == null || activity == "idle")) activity = "thinking";
                             if (activity != null) JobActivity(session.Id, current.Text("stage"), activity);
-                            if (read) ExtendTask(current);
+                            if (read || rpc.WaitingInQueue) ExtendTask(current);
                         }
                     }
                 }
@@ -449,15 +493,30 @@ namespace AgentRoom
             }
         }
 
-        const long MaxActiveTime = 24 * 60 * 60 * 1000;
+        const int BusyRetryDelay = 5000;
+
+        // Only reached when Codex confirmed busy before turn/start. Release
+        // the client between attempts. Keep the same position in this inbox.
+        void WaitForWorkspace(Discussion session, Map job)
+        {
+            string token = session.Ticket = Guid.NewGuid().ToString("N");
+            Stage(job, "talk_busy", "目标会话忙碌，等待空闲后重新核对工作目录。");
+            System.Threading.Tasks.Task.Delay(BusyRetryDelay).ContinueWith(_ => {
+                lock (sync)
+                {
+                    if (closed || !IsCurrent(session, token)) return;
+                    try { NextSpeaker(session); }
+                    catch (Exception ex) { Finish(job, "failed", Short(ex.Message, 240)); }
+                }
+            });
+        }
 
         void ExtendTask(Map job)
         {
-            // Active work may outlive the delivery timeout. Renew only when
-            // the specific turn is still present, up to a full workday.
+            // Renew only with fresh evidence for this exact queue item/turn.
             long now = Shared.Now;
-            if (now - (long)job["updated_at"] > 60000 && now - (long)job["created_at"] < MaxActiveTime)
-                db.Query("UPDATE room_jobs SET updated_at=? WHERE id=? AND ended=0 AND stage='talk_read'", now, job["id"]);
+            if (now - (long)job["updated_at"] > 60000)
+                db.Query("UPDATE room_jobs SET updated_at=? WHERE id=? AND ended=0 AND stage IN ('talk_wait','talk_read')", now, job["id"]);
         }
 
         // The listener reports busy only before preparing a native input.
@@ -470,9 +529,6 @@ namespace AgentRoom
                 job.Text("stage") != "talk_wait" || !activeDiscussions.TryGetValue(job.Number("id"), out session) ||
                 !IsCurrent(session, request.Text("code")) || session.NativePrepared || session.Sent ||
                 !CurrentMember(session.Speaker)) return false;
-            long now = Shared.Now;
-            if (session.BusySince == 0) session.BusySince = now;
-            if (now - session.BusySince >= RequestLifetime) return false;
             session.Ticket = Guid.NewGuid().ToString("N");
             Stage(job, "talk_busy", "目标会话忙碌，空闲后自动接收。");
             return true;
@@ -481,15 +537,14 @@ namespace AgentRoom
         Map TakeDiscussion()
         {
             if (ListenerNeedsUpdate || !listenerReady) return null;
-            var job = db.One(@"SELECT * FROM room_jobs WHERE ended=0 AND
-                (stage='talk_ready' OR (stage='talk_busy' AND updated_at<=?)) ORDER BY id LIMIT 1", Shared.Now - 5000);
+            var job = db.One(@"SELECT * FROM room_jobs WHERE ended=0 AND client='antigravity' AND
+                (stage='talk_ready' OR (stage='talk_busy' AND updated_at<=?)) ORDER BY updated_at,id LIMIT 1", Shared.Now - BusyRetryDelay);
             Discussion session;
             if (job == null || !activeDiscussions.TryGetValue(job.Number("id"), out session) ||
                 session.Speaker.Text("client") != "antigravity") return null;
-            if (job.Text("stage") == "talk_busy" && (!CurrentMember(session.Speaker) ||
-                Shared.Now - session.BusySince >= RequestLifetime))
+            if (!CurrentMember(session.Speaker))
             {
-                Finish(job, "failed", "目标会话已变更或持续忙碌，未投递到客户端。");
+                Finish(job, "cancelled", "目标会话已变更，未投递到客户端。");
                 return null;
             }
             if (session.Speaker.Text("workspace") != "" && !ProjectListener)

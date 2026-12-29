@@ -116,8 +116,11 @@ h3 { font-size: 15px }
 .receipt-icon.sending, .receipt-icon.thinking { color: var(--brand); stroke-width: 3 }
 .receipt-status.sent { color: #4b55be }
 .receipt-status.read { color: #1665ac }
+.receipt-status.replied { color: #127254 }
 .receipt-status.thinking { color: #214cad }
-.receipt-status.failed { color: #bc293d }
+.receipt-status.failed, .receipt-status.undelivered { color: #bc293d }
+.receipt-status.unconfirmed { color: #905110 }
+.receipt-status.cancelled { color: #646a7c }
 .receipt-hint { color: var(--muted) }
 @media (prefers-reduced-motion: no-preference) {
   .receipt-icon.sending, .receipt-icon.thinking { animation: receipt-spin .85s linear infinite }

@@ -216,9 +216,6 @@ namespace AgentRoom
                 {
                     ReceivedTasks(reader, TaskContact(session.Speaker),
                         plan.Pages.SelectMany(p => p).Where(t => t.Text("card") == "task"));
-                    MarkRead(session.Topic, reader);
-                    foreach (var row in plan.References)
-                        if (!Paths.Same(row.Text("author"), names.Display(reader))) MarkRead(row.Number("id"), reader);
                 }
             };
             if (result == null) Atomic(acknowledge); else acknowledge();

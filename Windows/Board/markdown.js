@@ -4,7 +4,7 @@
 // Keep the source string intact for copy, replies, search and model input.
 const RoomMarkdown = (() => {
   let parser;
-  const mention = /(?<![a-zA-Z0-9_.-])([@＠](?:所有智能体|所有人|全员|[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*))/g;
+  const mention = /(?<![a-zA-Z0-9_.-])([@＠](?:所有智能体|所有人|全员|(?:网页)?用户(?![\p{L}\p{N}_-]|\.\w)|[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*))/gu;
   const tags = new Set(['p', 'strong', 'em', 's', 'blockquote', 'ul', 'ol', 'li',
     'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'table', 'thead', 'tbody', 'tr', 'th', 'td']);
   const maxFormula = 5000;
@@ -127,8 +127,9 @@ const RoomMarkdown = (() => {
     }
     for (const [i, part] of text.split(mention).entries()) {
       if (!(i % 2)) { parent.append(part); continue; }
-      const label = memberLabel(part.slice(1));
+      const label = memberLabel(/^[@＠](?:网页用户|用户|web)$/i.test(part) ? 'web' : part.slice(1));
       const tag = el('span', 'mention', '@' + label.title);
+      if (mentionsUser(part, true)) tag.dataset.forUser = '1';
       tag.title = part + (label.effort ? ' · ' + label.effort : '');
       parent.append(tag);
     }

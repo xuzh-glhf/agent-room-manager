@@ -80,6 +80,7 @@ namespace AgentRoom
                         var row = db.One("SELECT * FROM room_jobs WHERE id=? AND ended=0", job["id"]);
                         if (row == null) return null;
                         if (!invitation && state != "pending") MarkSent(session);
+                        if (!invitation && state == "queued") { session.NativeQueued = true; ExtendTask(row); }
                         if (!invitation && read && state != "pending")
                         {
                             Acknowledge(session, row);

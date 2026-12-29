@@ -137,11 +137,18 @@ namespace AgentRoom
         void AcknowledgeContext(Discussion session, string actor)
         {
             var sent = session.Received.Where(i => !i.Flag("fetch_required")).Select(i => i.Number("answer"));
-            if (session.Index == 0) sent = sent.Concat(session.References);
+            if (session.Index == 0)
+            {
+                sent = sent.Concat(session.References);
+                // Originals are present on the first page. Later acknowledgements
+                // certify the sync, not the time these messages entered context.
+                if (session.FullSync != null)
+                    sent = sent.Concat(session.FullSync.References.Select(row => row.Number("id")));
+            }
             foreach (int id in sent.Where(i => i > 0).Distinct())
             {
                 var row = db.One("SELECT agent FROM messages WHERE id=?", id);
-                if (row != null && !Paths.Same(row.Text("agent"), actor)) MarkRead(id, actor);
+                if (row != null && !Paths.Same(row.Text("agent"), actor)) MarkRead(id, actor, context: true);
             }
         }
     }

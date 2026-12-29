@@ -2,11 +2,12 @@
 
 // Only the author's own text can address the user. A quote in a message or a
 // code sample is different from a reply link to a message written by the user.
-function mentionsUser(body) {
+function mentionsUser(body, includeEveryone = false) {
   if (!/[@＠]/.test(body)) return false;
   const text = body.replace(/^(?: {0,3})(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[ \t]*$|(?![\s\S]))/gm, ' ')
     .replace(/^\s*>.*$/gm, ' ').replace(/`+[^`\n]*`+/g, ' ');
-  return /(?<![\w.@＠\\-])[@＠](?:用户|网页用户|web)(?![\p{L}\p{N}_-]|\.\w)/iu.test(text);
+  return /(?<![\w.@＠\\-])[@＠](?:用户|网页用户|web)(?![\p{L}\p{N}_-]|\.\w)/iu.test(text) ||
+    (includeEveryone && /(?<![\w.@＠\\-])[@＠](?:所有人|全员|all(?![\w-]|\.\w))/i.test(text));
 }
 
 function createMessageSounds(button, icon, identity) {

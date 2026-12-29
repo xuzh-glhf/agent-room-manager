@@ -52,6 +52,11 @@ static class MockClient
             case "permissionProfile/list":
                 return new { data = new[] { new { id = ":workspace", allowed = true } } };
             case "thread/queue/list":
+                if (queuedThread == Member && File.Exists("member-queued.flag"))
+                    return new { data = new[] { new { id = "other", clientUserMessageId = "first" },
+                        new { id = "pending", clientUserMessageId = clientId } } };
+                if (File.Exists("workspace-busy.flag"))
+                    return new { data = new[] { new { id = "outside" } } };
                 return new { data = new object[0] };
             case "thread/resume":
                 return new { thread = new { id = args["threadId"], name = "本房间创建", cwd = Environment.CurrentDirectory,
@@ -68,10 +73,18 @@ static class MockClient
                 clientId = (string)args["clientUserMessageId"];
                 queuedThread = (string)args["threadId"];
                 Record("codex.jsonl", args);
+                if (queuedThread == Member && File.Exists("member-queued.flag"))
+                    return new { queuedSubmission = new { id = "pending", clientUserMessageId = clientId } };
                 return new {};
             case "thread/turns/list":
+                if (queuedThread == Member && File.Exists("member-queued.flag"))
+                    return new { data = new object[0] };
                 var file = "reply-" + clientId + ".txt";
                 var user = new { type = "userMessage", clientId };
+                if (queuedThread == Member && File.Exists("mixed-input.flag"))
+                    return new { data = new[] { new { status = "completed", items = new object[] { user,
+                        new { type = "userMessage", clientId = "other-client" },
+                        new { type = "agentMessage", phase = "final_answer", text = "unrelated-private-output" } } } } };
                 if (queuedThread == Member && File.Exists("member-thinking.flag"))
                     return new { data = new[] { new { items = new[] { user }, status = "inProgress" } } };
                 if (queuedThread == Primary && !File.Exists(file))

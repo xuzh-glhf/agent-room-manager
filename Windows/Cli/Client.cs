@@ -51,7 +51,8 @@ namespace AgentRoom
         {
             string op = input.Text("op");
             bool identify = op != "tail" && op != "search" && op != "status" && op != "attachment" && op != "message" && !op.EndsWith(".list") ||
-                (op == "task.list" || op == "decision.list" || op == "message") && !string.IsNullOrEmpty(agent);
+                (op == "task.list" || op == "decision.list" || op == "message" || op == "tail" || op == "search") &&
+                !string.IsNullOrEmpty(agent);
             if (identify) agent = MemberId.Parse(agent).Name;
             var room = Catalog.Load(Paths.Current);
             Map status = Lifecycle.Probe(room) ?? Start(room);

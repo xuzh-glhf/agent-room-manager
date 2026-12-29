@@ -35,6 +35,7 @@ async function reconnectBoard() {
 async function api(op, data = {}, reconnect = true) {
   const response = await fetch('/api', {
     method: 'POST',
+    keepalive: op === 'mention.read',
     headers: { 'Content-Type': 'application/json', 'X-Room-Session': session },
     body: JSON.stringify({ ...data, op }),
   });
@@ -436,7 +437,50 @@ const activityLabels = {
 };
 const activityPriority = ['approval', 'input', 'failed', 'upgrade', 'offline', 'delayed', 'mention', 'thinking', 'waiting'];
 const dismissed = new Set();
-let seenMention = 0;
+const seenMentions = new Set();
+let unreadMentions = [], mentionTimer;
+
+async function readMentions(ids) {
+  const fresh = ids.filter(id => !seenMentions.has(id));
+  if (!fresh.length) return;
+  for (const id of fresh) seenMentions.add(id);
+  renderActivity(state.snapshot);
+  try {
+    await api('mention.read', { ids: fresh });
+  } catch {
+    // A failed write must not silently discard a reminder.
+    for (const id of fresh) seenMentions.delete(id);
+    state.revision = -1;
+    notify('未能保存提醒的已读状态，恢复连接后请再查看。');
+  }
+}
+
+function readingChat() {
+  return !document.hidden && document.hasFocus() && state.view === 'messages' &&
+    !state.query && !document.querySelector('dialog[open]');
+}
+
+// Polling, opening the task board and scrolling past a long post do not
+// prove the user saw the actual @mention. Only count a settled foreground view.
+function watchMentions() {
+  clearTimeout(mentionTimer);
+  if (!unreadMentions.length || !readingChat()) return;
+  mentionTimer = setTimeout(() => {
+    if (!readingChat()) return;
+    const feed = $('feed').getBoundingClientRect();
+    const visible = unreadMentions.filter(id => {
+      const tags = $('conversation').querySelectorAll('article[data-id="' + id + '"] .mention[data-for-user]');
+      return Array.from(tags).some(tag => {
+        if (tag.closest('blockquote')) return false;
+        const rect = tag.getBoundingClientRect();
+        return rect.height > 0 && rect.top >= Math.max(feed.top, 0) &&
+          rect.bottom <= Math.min(feed.bottom, window.innerHeight) &&
+          rect.left >= Math.max(feed.left, 0) && rect.right <= Math.min(feed.right, window.innerWidth);
+      });
+    });
+    if (visible.length) readMentions(visible);
+  }, 1000);
+}
 
 function activityFor(name) {
   return state.snapshot?.activity?.filter(s => s.name === name)
@@ -477,6 +521,7 @@ function showRequest(id) {
 }
 
 function renderActivity(snapshot) {
+  for (const id of snapshot.seen_mentions || []) seenMentions.add(id);
   const signals = (snapshot.activity || []).slice();
   for (const job of snapshot.requests || []) {
     if (job.category === 'connector' && snapshot.admin?.ag_ready && snapshot.admin?.ag_turn_outcome) continue;
@@ -486,9 +531,10 @@ function renderActivity(snapshot) {
         Date.now() - job.updated_at < 900000 && !dismissed.has(job.id))
       signals.push({ name: job.category === 'connector' ? 'AntigravityRoomAdmin' : job.profile, state: 'failed', job: job.id, detail: job.detail });
   }
-  const mention = snapshot.messages.slice().reverse().find(m => m.agent !== 'web' && m.id > seenMention &&
-    (mentionsUser(m.body) || /(?<![a-z0-9_.-])[@＠](?:所有人|全员|all(?![a-z0-9_-]|\.[a-z0-9_-]))/i.test(m.body)));
-  if (mention) signals.push({ name: mention.agent, state: 'mention', source: mention.id });
+  const mentions = snapshot.messages.filter(m => m.agent !== 'web' && !seenMentions.has(m.id) && mentionsUser(m.body, true));
+  unreadMentions = mentions.map(m => m.id);
+  const mention = mentions.at(-1);
+  if (mention) signals.push({ name: mention.agent, state: 'mention', source: mention.id, count: mentions.length });
   signals.sort((a, b) => activityPriority.indexOf(a.state) - activityPriority.indexOf(b.state));
   const needsAction = signals.filter(s => !['waiting', 'thinking'].includes(s.state));
   const live = signals.filter(s => s.state === 'thinking' || s.state === 'waiting');
@@ -517,21 +563,22 @@ function renderActivity(snapshot) {
       offline: '请在 Antigravity 管理对话中恢复房间连接。',
       upgrade: '等待新版监听接管。可在成员页复制连接命令，交给 Antigravity 管理对话运行。',
       failed: signal.detail,
-      mention: '有一条给你或全体成员的消息。',
+      mention: '有 ' + signal.count + ' 条给你或全体成员的未读消息。',
     };
     const message = el('div', 'attention-text');
     const ref = signal.source ? ' · 消息 #' + signal.source : signal.job ? ' · 请求 #' + signal.job : '';
     message.append(el('strong', '', activityName(signal.name) + ref), el('span', '', instructions[signal.state]));
     node.append(activityBadge(signal.state), message);
     if (signal.job) node.append(action('查看', () => showRequest(signal.job)));
-    if (signal.state === 'mention') node.append(action('查看消息', () => {
-      seenMention = signal.source;
-      $('query').value = state.query = '';
-      ++state.searchVersion;
-      switchView('messages');
-      renderActivity(state.snapshot);
-      showOriginal(signal.source);
-    }));
+    if (signal.state === 'mention') {
+      node.append(action('查看消息', () => {
+        $('query').value = state.query = '';
+        ++state.searchVersion;
+        switchView('messages');
+        readMentions([signal.source]);
+        showOriginal(signal.source);
+      }), action(signal.count > 1 ? '全部已读' : '标为已读', () => readMentions(unreadMentions)));
+    }
     if (signal.state === 'failed') node.append(action('收起', () => {
       dismissed.add(signal.job);
       renderActivity(state.snapshot);
@@ -578,7 +625,8 @@ function visibleMessageIds() {
   return ids;
 }
 
-const receiptLabels = { failed: '发送失败', sending: '发送中', sent: '未读', read: '已读', thinking: '思考中' };
+const receiptLabels = { failed: '发送失败', undelivered: '接收失败', unconfirmed: '接收未确认', cancelled: '已取消',
+  sending: '发送中', sent: '未读', thinking: '思考中', read: '已读', replied: '已回执' };
 
 function receiptRows(id, author) {
   const progress = state.progress.get(id) || [];
@@ -596,12 +644,20 @@ function receiptRows(id, author) {
   return Array.from(entries.values(), item => {
     // Only keep an animation from the current board snapshot. During a
     // reconnect or view change a past thinking signal still proves a read.
-    const status = item.state === 'thinking' && !state.freshReceipts.has(id) ? 'read' : item.state;
+    let status = item.state === 'thinking' && !state.freshReceipts.has(id) ? 'read' : item.state;
+    if (item.replied && item.response_id) status = 'replied';
+    else if (status === 'sent' && (item.read || item.read_at)) status = 'read';
+    // 'sent' records a successful append, including when pickup later
+    // failed. A subsequent quotation may supply the missing read receipt.
+    if (status === 'sent' && item.stage === 'failed') status = item.delivered_at ? 'unconfirmed' : 'undelivered';
+    if (status === 'sent' && item.stage === 'cancelled') status = 'cancelled';
+    const laterRead = item.stopped_at && item.read_at > item.stopped_at;
     const activity = item.activity || (!item.read_at &&
       state.snapshot.activity?.find(a => a.source === id && a.name === item.reader)?.state);
-    const hint = status === 'thinking' ? '' : item.skipped ? '无需回复' : item.synchronized ? '已同步' :
-      item.stage === 'cancelled' ? '已取消' : item.stage === 'failed' ? (status === 'read' ? '处理未完成' : '接收失败') :
-      item.stage === 'talk_queued' || item.stage === 'talk_busy' || item.stage === 'queued' ? '排队中' :
+    const hint = status === 'thinking' || status === 'replied' ? '' : item.skipped ? '无需回复' : item.synchronized ? '已同步' :
+      laterRead ? '后续已读' : item.stage === 'cancelled' ? (status === 'read' ? '处理已取消' : '') :
+      item.stage === 'failed' ? (status === 'read' ? '处理未完成' : '') :
+      item.stage === 'talk_queued' || item.stage === 'talk_busy' || item.stage === 'queued' || item.native_queued ? '排队中' :
       ['offline', 'approval', 'input', 'upgrade', 'delayed'].includes(activity) ? activityLabels[activity] :
       item.stage === 'talk_ready' || item.stage === 'forwarded' ? '等待连接' : '';
     return { ...item, state: status, hint };
@@ -621,11 +677,15 @@ function receiptIcon(status) {
 function receiptBadge(row, title) {
   const badge = el('span', 'receipt-status ' + row.state);
   if (row.state === 'sent') badge.title = '发送成功，消息已写入房间，成员尚未读取。';
+  if (row.state === 'read') badge.title = '成员已收到这条原文，尚无对应答复。';
+  if (row.state === 'replied') badge.title = '已收到该成员针对这条消息的答复。';
+  if (row.state === 'undelivered' || row.state === 'unconfirmed' || row.state === 'cancelled')
+    badge.title = '消息已写入房间。' + (row.detail || '请查看各成员的回执详情。');
   if (title) badge.append(el('span', 'receipt-member', title));
   const mark = el('span', 'receipt-mark');
   mark.append(receiptIcon(row.state), receiptLabels[row.state]);
   badge.append(mark);
-  if (!title && row.hint) badge.append(el('span', 'receipt-hint', '· ' + row.hint));
+  if (row.hint && (!title || row.hint === '排队中')) badge.append(el('span', 'receipt-hint', '· ' + row.hint));
   return badge;
 }
 
@@ -660,13 +720,20 @@ function refreshReceipt(details, id, author) {
     const line = el('div', 'reader-group');
     const header = el('div', 'reader-head');
     header.append(el('strong', '', activityName(row.reader)), receiptBadge(row));
-    if (row.response_id) header.append(action('查看回复 #' + row.response_id, () => showOriginal(row.response_id)));
+    if (row.replied && row.response_id) header.append(action('查看回复 #' + row.response_id, () => showOriginal(row.response_id)));
     line.append(header);
-    const milestones = [['发送成功', row.sent_at || submitted], ['交给客户端', row.delivered_at], [receiptLabels.read, row.read_at],
-      [row.stage === 'cancelled' ? '取消' : row.state === 'sent' ? '接收失败' : '处理中断', row.stopped_at]];
+    const recovered = row.stopped_at && row.read_at > row.stopped_at;
+    const stopped = row.stage === 'cancelled' ? '取消' : row.read_at && !recovered ? '处理中断' :
+      row.delivered_at ? '接收未确认' : '接收失败';
+    const milestones = [['发送成功', row.sent_at || submitted], ['交给客户端', row.delivered_at],
+      [row.context_at === row.read_at ? '原文已读' : receiptLabels.read, row.read_at],
+      [receiptLabels.replied, row.replied && row.answered_at],
+      [stopped, row.stopped_at]];
     line.append(el('div', 'receipt-times', milestones.filter(([, at]) => at)
+      .sort((a, b) => a[1] - b[1])
       .map(([label, at]) => label + ' ' + receiptTime(at)).join('  ·  ')));
-    if (row.detail && !row.response_id) line.append(el('div', 'receipt-note', row.detail));
+    if (recovered) line.append(el('div', 'receipt-note', '早先的投递已结束，成员后来已收到这条原文。'));
+    else if (row.detail && !row.response_id) line.append(el('div', 'receipt-note', row.detail));
     else if (row.synchronized) line.append(el('div', 'receipt-note', '已确认收到任务板摘要，未派发新任务。'));
     else if (row.skipped) line.append(el('div', 'receipt-note', '成员已查看这条消息，判断无需回复。'));
     list.append(line);
@@ -879,6 +946,7 @@ function renderFeed(messages, { bottom = false, prepend = false, search = false 
     feed.scrollTop = feed.scrollHeight;
     $('latest').hidden = true;
   } else $('latest').hidden = false;
+  watchMentions();
 }
 
 function renderSummary(snapshot) {
@@ -1278,11 +1346,16 @@ $('latest').onclick = () => { $('feed').scrollTop = $('feed').scrollHeight; $('l
 $('feed').onscroll = () => {
   const feed = $('feed');
   if (feed.scrollHeight - feed.scrollTop - feed.clientHeight < 40) $('latest').hidden = true;
+  watchMentions();
 };
 $('search-form').onsubmit = event => { event.preventDefault(); runSearch(); };
 let searchTimer;
 $('query').oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 250); };
-document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+document.addEventListener('visibilitychange', () => { watchMentions(); if (!document.hidden) refresh(); });
+document.addEventListener('close', watchMentions, true);
+window.addEventListener('focus', watchMentions);
+window.addEventListener('blur', () => clearTimeout(mentionTimer));
+window.addEventListener('resize', watchMentions);
 window.addEventListener('hashchange', () => switchView(location.hash.slice(1)));
 setupUploads();
 roomAliases.setup();

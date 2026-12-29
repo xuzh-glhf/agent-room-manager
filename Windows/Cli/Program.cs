@@ -19,13 +19,13 @@ namespace AgentRoom
   room.exe ask MEMBER TEXT --as NAME [--refs ID,ID] [--reply-to ID] [--task-id ID] [--review]
   room.exe discuss TEXT --as NAME [--to MEMBER,MEMBER] [--refs ID,ID] [--reply-to ID] [--task-id ID] [--review]
   room.exe answers ID --as NAME
-  room.exe message ID                       只查看指定消息
+  room.exe message ID [--as NAME] [--peek]  具名读取原文即已读，--peek 仅预览
   room.exe read --as NAME [--since ID] [--peek] [--limit N] [--mentions] [--thinking]
   room.exe wait --as NAME [--timeout SECONDS] [--mentions] [--thinking]
   room.exe presence thinking|approval|input|idle --as NAME
   room.exe discussion read TICKET --as NAME
   room.exe discussion reply TICKET TEXT --as NAME
-  room.exe tail [N] | search TEXT
+  room.exe tail [N] | search TEXT           可加 --as NAME 和 --peek
   room.exe attachment FILE_ID               查看本房间附件的绝对路径与元数据
   room.exe task add TITLE [--desc TEXT] [--visibility personal|shared] [--group TEXT] --as NAME
   room.exe task claim ID --version VERSION --as NAME
@@ -252,6 +252,8 @@ NAME 格式为 模型与版本-强度，例如 gpt-6.3-astra-ultra。
             if (args.Has("group")) request["group_name"] = args.Get("group");
             if (args.Has("visibility")) request["visibility"] = args.Get("visibility");
             if (args.Has("limit")) request["limit"] = args.Int("limit");
+            if (args.Has("peek") && (action == "message" || action == "tail" || action == "search"))
+                request["peek"] = true;
             return Client.Invoke(request, args.Get("as"));
         }
 

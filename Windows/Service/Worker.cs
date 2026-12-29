@@ -74,6 +74,7 @@ namespace AgentRoom
                     Shared.Write(room.FileAt("roomd.port"), board.Port.ToString());
                     Shared.Write(pidFile, pid.ToString());
                     Log("已启动，PID " + pid + "，看板端口 " + board.Port);
+                    store.StartInbox();
                     Listen(store, archive);
                 }
                 finally

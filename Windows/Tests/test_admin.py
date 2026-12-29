@@ -164,6 +164,7 @@ class AdminTests:
             proc.wait(timeout=6)
         self.addCleanup(stop)
         self.eventually(lambda: self.board()['admin']['ag_ready'], seconds=18)
+        return stop
 
     def test_two_roomadmins_use_mcp(self):
         self.setup_admin()
@@ -465,11 +466,15 @@ class AdminTests:
         self.assertEqual([m['agent'] for m in board['messages'] if m.get('reply_to') == topic], [new])
         progress = {r['reader']: r for r in board['receipt_progress'][str(topic)]}
         self.assertTrue(progress[old]['skipped'])
+        self.assertTrue(progress[old]['read'])
+        self.assertFalse(progress[old]['replied'])
         self.assertEqual(progress[old]['state'], 'read')
         self.assertIsNotNone(progress[old]['read_at'])
         self.assertIsNone(progress[old].get('answered_at'))
         self.assertIsNone(progress[old].get('response_id'))
         self.assertEqual(progress[new]['state'], 'read')
+        self.assertTrue(progress[new]['read'] and progress[new]['replied'])
+        self.assertGreaterEqual(progress[new]['answered_at'], progress[new]['read_at'])
         self.assertEqual(progress[new]['response_id'], board['messages'][-1]['id'])
         self.assertEqual(sum(r['category'] == 'alignment' for r in board['requests']), 1)
 
