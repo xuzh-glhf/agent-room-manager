@@ -241,11 +241,16 @@ namespace AgentRoom
 
         public string Activity(string id)
         {
-            if (projectTurn != null) return projectTurn.Read ? "thinking" : null;
+            if (projectTurn != null)
+                return projectTurn.Parent == id && projectTurn.Read ? projectTurn.Activity : null;
             var thread = Request("thread/read", new { threadId = id, includeTurns = false }).Child("thread");
             if (!Paths.Same(id, thread.Text("id")) || !workspace.Matches(thread.Text("cwd")) ||
                 (!string.IsNullOrEmpty(workspace.ProjectId) && workspace.ProjectId != thread.Text("projectId"))) return null;
-            var status = thread.Child("status");
+            return ThreadActivity(thread.Child("status"));
+        }
+
+        static string ThreadActivity(Map status)
+        {
             if (status.Text("type") == "idle") return "idle";
             if (status.Text("type") != "active") return null;
             object flags;

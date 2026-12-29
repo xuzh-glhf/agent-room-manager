@@ -834,6 +834,42 @@ class CollaborationTests:
         self.finished(ordinary['request']['id'], 'done')
         self.assertEqual(self.delivered('codex', 5)['threadId'], MEMBER)
 
+    def test_project_branch_reports_actual_client_activity(self):
+        primary = self.project_fixture()
+        self.board('workspaces.access', **self.project_settings(primary))
+        settings = self.project_settings(primary, False)
+        gate = self.root / 'project-activity.txt'
+        gate.write_text('active', encoding='utf-8')
+        try:
+            post = self.board('post', body='@' + REVIEWER + ' 核对本次交付。', speakers=[REVIEWER],
+                              work_bindings={REVIEWER: settings['binding']})
+            job, source = post['request']['id'], post['item']['id']
+
+            def observed():
+                data = self.board()
+                event = next((a for a in data['activity'] if a.get('job') == job and
+                              a.get('stage') == 'talk_read' and a['state'] == expected), None)
+                if event:
+                    return event, data['receipt_progress'][str(source)][0]
+
+            for flag, expected in [('active', 'thinking'), ('waitingOnApproval', 'approval'),
+                                   ('waitingOnUserInput', 'input'), ('idle', 'waiting'),
+                                   ('active', 'thinking'), ('notLoaded', 'waiting')]:
+                temp = gate.with_suffix('.next')
+                temp.write_text(flag, encoding='utf-8')
+                temp.replace(gate)
+                event, receipt = self.eventually(observed)
+                self.assertEqual(receipt['state'], 'thinking' if expected == 'thinking' else 'read')
+                self.assertFalse(receipt['replied'])
+                self.assertTrue(event.get('project_branch'))
+                self.assertNotIn(primary, json.dumps(event, ensure_ascii=False))
+        finally:
+            gate.unlink(missing_ok=True)
+        self.finished(job, 'done')
+        data = self.board()
+        self.assertFalse(any(a.get('job') == job for a in data['activity']))
+        self.assertTrue(data['receipt_progress'][str(source)][0]['replied'])
+
     def test_member_project_access_checks_pending_and_refuses_expansion(self):
         primary = self.project_fixture()
         self.board('workspaces.access', **self.project_settings(primary))

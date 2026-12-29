@@ -17,6 +17,7 @@ static class MockClient
     static readonly Encoding Utf8 = new UTF8Encoding(false);
     static string clientId = "";
     static string queuedThread = "";
+    static bool pendingProject;
 
     static object Thread(string id)
     {
@@ -42,7 +43,17 @@ static class MockClient
                 roots = new[] { new { path = Path.GetTempPath() } } } } };
             case "thread/read":
                 if ((string)args["threadId"] == Project)
+                {
+                    if (pendingProject && File.Exists("project-activity.txt"))
+                    {
+                        string flag = File.ReadAllText("project-activity.txt", Utf8);
+                        return new { thread = new { id = Project, ephemeral = true,
+                            status = new { type = flag == "idle" || flag == "notLoaded" ? flag : "active",
+                                activeFlags = flag.StartsWith("waiting") ? new[] { flag } : new string[0] } } };
+                    }
+                    if (pendingProject) CompleteProject();
                     return new { thread = new { id = Project, ephemeral = true, status = new { type = "idle" } } };
+                }
                 return new { thread = Thread((string)args["threadId"]) };
             case "thread/fork":
                 Record("project.jsonl", args);
@@ -92,9 +103,8 @@ static class MockClient
                 {
                     ProjectNotice(new { type = "userMessage", clientId });
                     if (File.Exists("mixed-input.flag")) ProjectNotice(new { type = "userMessage", clientId = "other" });
-                    ProjectNotice(new { type = "agentMessage", phase = "final_answer", text = "项目工作已完成。" });
-                    Console.WriteLine(Json.Serialize(new { method = "turn/completed",
-                        @params = new { threadId = Project, turn = new { id = "one-turn", status = "completed" } } }));
+                    pendingProject = File.Exists("project-activity.txt");
+                    if (!pendingProject) CompleteProject();
                     return new { turn = new { id = "one-turn" } };
                 }
                 if (queuedThread == Member && File.Exists("member-queued.flag"))
@@ -125,6 +135,14 @@ static class MockClient
                 return new { data = new[] { new { items, status = "completed" } } };
             default: return new {};
         }
+    }
+
+    static void CompleteProject()
+    {
+        pendingProject = false;
+        ProjectNotice(new { type = "agentMessage", phase = "final_answer", text = "项目工作已完成。" });
+        Console.WriteLine(Json.Serialize(new { method = "turn/completed",
+            @params = new { threadId = Project, turn = new { id = "one-turn", status = "completed" } } }));
     }
 
     static void ProjectNotice(object item)

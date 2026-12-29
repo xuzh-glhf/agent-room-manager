@@ -530,6 +530,7 @@ const activityLabels = {
   waiting: '等待响应', offline: '等待连接', upgrade: '请更新连接器', failed: '未完成', mention: '提到你',
 };
 const activityPriority = ['approval', 'input', 'failed', 'upgrade', 'offline', 'delayed', 'mention', 'thinking', 'waiting'];
+const projectBranchNote = '本次工作在 Codex 临时工作分支中处理，原窗口可能显示空闲。进度和答复会发到这里。';
 const dismissed = new Set();
 const seenMentions = new Set();
 let unreadMentions = [], mentionTimer;
@@ -730,8 +731,10 @@ function renderActivity(snapshot) {
     const node = el('div', 'attention-row ' + signal.state);
     const place = signal.client || '对应客户端';
     const instructions = {
-      approval: '请到' + place + '核对并处理审核请求。',
-      input: '请到' + place + '中的对应对话补充信息。',
+      approval: signal.project_branch ? '临时工作分支正在等待 Codex 审核。房间不会代为批准。' :
+        '请到' + place + '核对并处理审核请求。',
+      input: signal.project_branch ? '临时工作分支需要补充信息，请查看对应消息的后续提示。' :
+        '请到' + place + '中的对应对话补充信息。',
       delayed: signal.client === 'Codex' ? '仍在等 Codex 接收。请打开原会话查看队列，无需重发。' :
         '仍在等 ' + place + ' 接收，请查看连接或原会话，无需重发。',
       offline: '请在 Antigravity 管理对话中恢复房间连接。',
@@ -765,9 +768,9 @@ function renderActivity(snapshot) {
     const node = el('span', 'live-member');
     node.append(el('span', 'live-name', activityName(signal.name)), activityBadge(signal.state));
     if (signal.source) node.append(el('small', '', '#' + signal.source));
-    if (signal.detail) {
-      const detail = el('small', 'live-detail', signal.detail);
-      detail.title = signal.detail;
+    if (signal.project_branch || signal.detail) {
+      const detail = el('small', 'live-detail', signal.project_branch ? '临时工作分支' : signal.detail);
+      detail.title = signal.project_branch ? projectBranchNote : signal.detail;
       node.append(detail);
     }
     if (signal.stage?.startsWith('talk_')) node.append(action('讨论进度', () => showRequest(signal.job)));
@@ -828,8 +831,8 @@ function receiptRows(id, author) {
     if (status === 'sent' && item.stage === 'failed') status = item.delivered_at ? 'unconfirmed' : 'undelivered';
     if (status === 'sent' && item.stage === 'cancelled') status = 'cancelled';
     const laterRead = item.stopped_at && item.read_at > item.stopped_at;
-    const activity = item.activity || (!item.read_at &&
-      state.snapshot.activity?.find(a => a.source === id && a.name === item.reader)?.state);
+    const signal = state.snapshot.activity?.find(a => a.source === id && a.name === item.reader);
+    const activity = item.activity || (!item.read_at && signal?.state);
     const hint = status === 'thinking' || status === 'replied' ? '' : item.skipped ? '无需回复' : item.synchronized ? '已同步' :
       laterRead ? '后续已读' : item.stage === 'cancelled' ? (status === 'read' ? '处理已取消' : '') :
       item.stage === 'failed' ? (status === 'read' ? '处理未完成' : '') :
@@ -837,7 +840,7 @@ function receiptRows(id, author) {
       item.stage === 'talk_queued' || item.stage === 'talk_busy' || item.stage === 'queued' || item.native_queued ? '排队中' :
       ['offline', 'approval', 'input', 'upgrade', 'delayed'].includes(activity) ? activityLabels[activity] :
       item.stage === 'talk_ready' || item.stage === 'forwarded' ? '等待连接' : '';
-    return { ...item, state: status, hint };
+    return { ...item, state: status, hint, projectBranch: !!signal?.project_branch };
   }).sort((a, b) => a.reader.localeCompare(b.reader));
 }
 
@@ -902,6 +905,7 @@ function refreshReceipt(details, id, author) {
     if (row.replied && row.response_id) header.append(action('查看回复 #' + row.response_id, () => showOriginal(row.response_id)));
     else if (row.retry_job && !row.skipped) header.append(retryButton(row.retry_job));
     line.append(header);
+    if (row.projectBranch) line.append(el('div', 'receipt-note', projectBranchNote));
     if (row.retry_of) line.append(el('div', 'receipt-note', '原请求 #' + row.retry_of + ' · 重试请求 #' + row.attempt_id));
     const recovered = row.stopped_at && row.read_at > row.stopped_at;
     const stopped = row.stage === 'cancelled' ? '取消' : row.read_at && !recovered ? '处理中断' :

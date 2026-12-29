@@ -93,6 +93,29 @@
       'Missing retry after dismissal');
     verify(calls.filter(op => op === 'request.retry.preview').length === 1 && !calls.includes('request.retry'),
       'Preview or cancellation submitted an attempt');
+    const branch = { job: 70, name: job.profile, client: 'Codex', state: 'thinking',
+      source: 23, stage: 'talk_read', project_branch: true };
+    snapshot.requests = [];
+    snapshot.activity = [branch];
+    snapshot.receipt_progress['23'] = [{ reader: job.profile, state: 'thinking', stage: 'talk_read', read_at: Date.now() }];
+    snapshot.revision++;
+    await refresh();
+    const live = root('live-activity');
+    const receipt = () => root('conversation').querySelector('.message[data-id="23"] .receipt');
+    verify(live.textContent.includes('临时工作分支') && live.scrollWidth <= live.clientWidth + 1 &&
+      receipt().textContent.includes('原窗口可能显示空闲'), 'Missing temporary branch context');
+    branch.state = 'approval';
+    snapshot.receipt_progress['23'][0].state = 'read';
+    snapshot.receipt_progress['23'][0].activity = 'approval';
+    snapshot.revision++;
+    await refresh();
+    verify(bar.textContent.includes('临时工作分支') && !bar.textContent.includes('对应对话') &&
+      !receipt().querySelector('.thinking'), 'Branch approval still shows thinking');
+    snapshot.activity = [];
+    delete snapshot.receipt_progress['23'][0].activity;
+    snapshot.revision++;
+    await refresh();
+    verify(live.hidden && bar.hidden && !receipt().textContent.includes('临时工作分支'), 'Stale branch signal');
     snapshot.admin = { ...snapshot.admin, bound: true, profile: 'gpt-6.3-astra-high', codex_online: true };
     snapshot.admin_policy = { version: 3, tasks: true, decisions: false, settings: true, dispatch: true, invite: false, remove: false };
     snapshot.revision++;

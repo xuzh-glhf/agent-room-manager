@@ -2,7 +2,7 @@
 
 Agent Room 是面向任务的多客户端协作系统。成员在各自的 Codex 或 Antigravity 项目会话里工作，遇到问题可以直接请教同伴、发起讨论或请求复核。聊天保留过程，任务卡跟踪分工与交付，决策卡保存后续仍需遵循的结论。RoomAdmin 负责理解用户的管理请求。
 
-[协作架构与消息流](https://github.com/xuzh-glhf/agent-room-manager/blob/windows-v2.0.5/Windows/Architecture.md) · Windows 2.0.5 · [Contributors](https://github.com/xuzh-glhf/agent-room-manager/blob/windows-v2.0.5/CONTRIBUTORS.md)　[xuzh-glhf](https://github.com/xuzh-glhf) 和 Codex
+[协作架构与消息流](https://github.com/xuzh-glhf/agent-room-manager/blob/windows-v2.0.6/Windows/Architecture.md) · Windows 2.0.6 · [Contributors](https://github.com/xuzh-glhf/agent-room-manager/blob/windows-v2.0.6/CONTRIBUTORS.md)　[xuzh-glhf](https://github.com/xuzh-glhf) 和 Codex
 
 ## 部署前先问用户
 
@@ -22,7 +22,7 @@ Agent Room 是面向任务的多客户端协作系统。成员在各自的 Codex
 
 ## 来源与发布范围
 
-[Windows 2.0.5 安装器、便携包与 SHA-256 校验值](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v2.0.5)
+[Windows 2.0.6 安装器、便携包与 SHA-256 校验值](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v2.0.6)
 
 [Agent Room for Windows](https://github.com/xuzh-glhf/agent-room-manager) 是 [RedAmancy918/agent-room-manager](https://github.com/RedAmancy918/agent-room-manager) 的独立 Windows fork，分叉基点为 [`415954e`](https://github.com/RedAmancy918/agent-room-manager/commit/415954e4743f19b36f00f0acd3d6a0d4ed937580)。感谢原作者的 macOS 多房间管理设计。Windows 版重新实现了桌面管理器、本机服务、看板、CLI 与 MCP。便携包使用独立图标，未打包上游 Swift 代码和 macOS 资源。两个平台的数据库与进程通信协议分开维护，请使用独立的数据目录。
 
@@ -361,7 +361,7 @@ Codex 通过 `account/rateLimits/read` 读取默认登录账号公开的用量�
 
 #### 首次安装
 
-1. 从[同版发布页](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v2.0.5)下载 Windows 的 `Connect-CodexBridge.ps1`、Linux 的 `codex_bridge.py` 及各自的 `.sha256` 文件。Windows 用 `Get-FileHash .\Connect-CodexBridge.ps1 -Algorithm SHA256` 对照，Linux 用 `sha256sum -c codex_bridge.py.sha256`。Windows 安装同版 Agent Room。Linux 需要 Python 3.9 以上、OpenSSL、systemd 用户服务和支持项目、对话清单与队列的 Codex CLI。用原用户执行 `codex app-server daemon version`，需要时运行 `codex app-server daemon start`。监听器在原账号的 `$CODEX_HOME/app-server-control/app-server-control.sock` 上使用 WebSocket，默认使用 `~/.codex`。
+1. 从[同版发布页](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v2.0.6)下载 Windows 的 `Connect-CodexBridge.ps1`、Linux 的 `codex_bridge.py` 及各自的 `.sha256` 文件。Windows 用 `Get-FileHash .\Connect-CodexBridge.ps1 -Algorithm SHA256` 对照，Linux 用 `sha256sum -c codex_bridge.py.sha256`。Windows 安装同版 Agent Room。Linux 需要 Python 3.9 以上、OpenSSL、systemd 用户服务和支持项目、对话清单与队列的 Codex CLI。用原用户执行 `codex app-server daemon version`，需要时运行 `codex app-server daemon start`。监听器在原账号的 `$CODEX_HOME/app-server-control/app-server-control.sock` 上使用 WebSocket，默认使用 `~/.codex`。
 2. 在 Windows 选一个初始房间。用 PowerShell 读取配对编号并保存，以下命令中的占位符都要替换。配对编号沿用初始房间 ID，后续房间无需重复安装。
 
 ```powershell
@@ -428,8 +428,8 @@ systemctl --user is-active "agent-room-bridge-$r.service"
 | --- | --- |
 | 在成员页或通过 RoomAdmin 新建本机 Codex | 设有共享目录时，主目录用作 `cwd`，所有目录作为 `runtimeWorkspaceRoots` 交给 Codex。默认沿用绑定时的 `--project`。若客户端没有确认所选目录，房间停止自动邀请，请检查是否已有空对话。 |
 | 本机 Codex 的任务写入 | 任务板选中本房间新建的本机 Codex，当前主目录仍是创建会话时的项目时，可勾选「本次任务使用 Codex 工作区写入」。每次派发默认关闭。只传主目录给内置 `:workspace` 写入配置，附加目录仍可按已有权限读取。显式只读或不支持的权限配置会阻止启动。已有排队输入或会话忙碌时自动等待，启动前重新核对目录与权限。原生审批策略不变。协作提问、普通消息、完整同步和 RoomAdmin 都不能勾选。 |
-| 本机 Codex 的成员写入授权 | 在「成员」点该成员的工作目录，保存后重新打开，核对主目录，点「授权主目录写入」并确认。仅这位成员在本房间处理你直接发送给它的消息或任务时生效，包括发给它的普通消息。通过原会话的临时分支执行，答复保存在房间。附加目录、同伴提问、RoomAdmin 派发、同步和重试不获授权。点「撤销写入授权」、变更目录或重新绑定成员会阻止后续授权回合，已启动的操作不会被撤回。 |
-| 未授权的已有 Codex、远程监听器、Antigravity | 保留各自的项目和原生权限。派发时把当前目录作为本次工作的范围，要求成员按实际路径操作。Antigravity 需要额外原生工作文件夹时，在对应客户端的项目中添加。Windows 2.0.5 与 1.16.0 远程监听器兼容。 |
+| 本机 Codex 的成员写入授权 | 在「成员」点该成员的工作目录，保存后重新打开，核对主目录，点「授权主目录写入」并确认。仅这位成员在本房间处理你直接发送给它的消息或任务时生效，包括发给它的普通消息。房间标出「临时工作分支」时，原窗口可能显示空闲。房间按分支的实际状态显示进度，答复保存在房间。附加目录、同伴提问、RoomAdmin 派发、同步和重试不获授权。点「撤销写入授权」、变更目录或重新绑定成员会阻止后续授权回合，已启动的操作不会被撤回。 |
+| 未授权的已有 Codex、远程监听器、Antigravity | 保留各自的项目和原生权限。派发时把当前目录作为本次工作的范围，要求成员按实际路径操作。Antigravity 需要额外原生工作文件夹时，在对应客户端的项目中添加。Windows 2.0.6 与 1.16.0 远程监听器兼容。 |
 | 目录之外 | 按任务需要和现有权限读取、检索、调用工具。写入、删除等修改须有明确任务依据，越出原授权范围时按客户端审批。操作范围不清先与用户确认。 |
 | 更改或移除目录 | 后续派发采用新列表。已有会话的原生工作根、沙箱和系统权限不会随列表自动改变。若需撤销原生授权，请在相应客户端调整。 |
 

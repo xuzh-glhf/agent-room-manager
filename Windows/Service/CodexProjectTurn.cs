@@ -98,7 +98,7 @@ namespace AgentRoom
         // notifications matching the verified branch, turn AND client input.
         sealed class ProjectTurn
         {
-            public string Parent, Thread, Client, Turn, Final, Status;
+            public string Parent, Thread, Client, Turn, Final, Status, Activity;
             public bool Read, Blocked;
             public long IdleSince;
             public readonly List<Map> Progress = new List<Map>();
@@ -154,7 +154,11 @@ namespace AgentRoom
                 var thread = Request("thread/read", new { threadId = current.Thread, includeTurns = false }).Child("thread");
                 if (thread.Text("id") != current.Thread || !thread.Flag("ephemeral"))
                     throw new InvalidOperationException("临时工作会话已失去关联，未重复派发。");
-                if (thread.Child("status").Text("type") == "idle" && current.IdleSince == 0) current.IdleSince = Shared.Now;
+                // The parent may be idle while the temporary branch is working.
+                // A userMessage proves delivery, never ongoing computation.
+                current.Activity = ThreadActivity(thread.Child("status")) ?? "idle";
+                if (current.Activity != "idle") current.IdleSince = 0;
+                else if (current.IdleSince == 0) current.IdleSince = Shared.Now;
             }
             read = current.Read;
             if (read && observe != null && current.Progress.Count > 0)
@@ -164,7 +168,7 @@ namespace AgentRoom
             }
             if (current.Status == null && (current.IdleSince == 0 || Shared.Now - current.IdleSince < 12000))
             {
-                TurnRunning = read;
+                TurnRunning = read && current.Activity == "thinking";
                 return null;
             }
             if (current.Status != "completed" || !read || string.IsNullOrWhiteSpace(current.Final))

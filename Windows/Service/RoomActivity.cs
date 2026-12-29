@@ -609,6 +609,9 @@ namespace AgentRoom
                 if (state == "idle") state = "waiting";
                 var activity = new Map { { "name", actor }, { "state", state }, { "job", id }, { "source", job["source"] },
                     { "client", ag ? "Antigravity" : "Codex" }, { "stage", stage } };
+                Discussion session;
+                if (stage == "talk_read" && activeDiscussions.TryGetValue(id, out session) && session.ProjectGrant != null)
+                    activity["project_branch"] = true;
                 if (desktop && state == "waiting") activity["detail"] = job.Text("detail");
                 rows.Add(activity);
             }
