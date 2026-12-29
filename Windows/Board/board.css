@@ -473,6 +473,15 @@ button.card-feedback:hover { text-decoration: underline }
 .workspace-preview details .workspace-path { padding-left: 14px; color: var(--muted) }
 .workspace-preview small { display: block; margin-top: 3px }
 #workspace-dialog { width: min(620px,94vw); max-height: 92dvh; padding: clamp(15px,3vw,24px); overflow-y: auto }
+#workbench-dialog { width: min(540px,94vw); max-height: 90dvh; overflow-y: auto; padding: clamp(16px,3vw,24px) }
+#workbench-dialog .heading { margin-bottom: 10px }
+#workbench-list > div { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; padding: 8px 0; border-top: 1px solid var(--line) }
+#workbench-list strong { min-width: min(140px,100%); flex: 1; overflow-wrap: anywhere; font-size: 13px }
+#workbench-list .link { font-size: 13px }
+#workbench-sender, #workbench-error { overflow-wrap: anywhere; font-size: 13px }
+#workbench-error { color: #a83940 }
+#workbench-choice { margin-top: 10px }
+#workbench-target { width: 100%; min-width: 0; margin: 5px 0 12px; text-overflow: ellipsis }
 #workspace-close { color: var(--muted); padding: 5px }
 .workspace-who { margin: 16px 0; padding: 12px; border-radius: 12px; background: #f6f7fc; overflow-wrap: anywhere }
 #workspace-symbol { background: white; border: 1px solid var(--line) }
@@ -498,6 +507,15 @@ button.card-feedback:hover { text-decoration: underline }
 #workspace-input { flex: 1; min-width: 0; margin: 0; padding: 8px 10px; font-size: 13px }
 #workspace-feedback:not(:empty), #workspace-error:not(:empty) { margin: 9px 0; font-size: 13px; color: #27654f; overflow-wrap: anywhere }
 #workspace-error:not(:empty) { color: #a83940 }
+#project-access { margin-top: 14px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; font-size: 13px }
+#project-access .heading { gap: 8px; margin-bottom: 7px; flex-wrap: wrap }
+#project-access-state, .workspace-grant { padding: 2px 8px; border-radius: 10px; font-size: 12px; font-weight: 600;
+  color: var(--muted); background: #f1f2f8; white-space: nowrap }
+#project-access[data-enabled=true] #project-access-state, .workspace-grant { color: #146a54; background: #e2f5eb }
+#project-access-path { overflow-wrap: anywhere; unicode-bidi: isolate; font-weight: 600 }
+#project-access-note { margin: 6px 0 0; color: var(--muted); line-height: 1.6 }
+#project-access-toggle { margin-top: 10px; font-size: 13px; color: var(--brand); font-weight: 600 }
+#project-access[data-enabled=true] #project-access-toggle { color: #a83940 }
 .workspace-policy { padding: 12px; border-radius: 10px; background: #f6f7fc; color: #555e77; font-size: 12.5px; margin-block: 15px }
 .workspace-policy strong { color: var(--ink) }
 .workspace-policy p + p { margin-top: 5px }

@@ -248,6 +248,22 @@
       </div>
     </form>
   </dialog>
+  <dialog id="workbench-dialog" aria-labelledby="workbench-title">
+    <div class="heading"><h2 id="workbench-title">联系工作台</h2>
+      <button type="button" id="workbench-close" class="link">关闭</button></div>
+    <p id="workbench-sender"></p>
+    <div id="workbench-list"></div>
+    <p class="workspace-policy">工作台只接收这位成员定向发送的内容，通过同一台服务器的 Codex 监听器原路回信。它不会加入房间，也不会接收群聊、广播和看板。联系本身不授予执行权限。</p>
+    <button type="button" id="workbench-load">选择同机 Codex 对话</button>
+    <div id="workbench-choice" hidden>
+      <label for="workbench-target">目标工作台</label>
+      <select id="workbench-target"></select>
+      <button type="button" id="workbench-link" class="primary" disabled>确认关联并验证</button>
+    </div>
+    <p class="workspace-note">首次关联会发送登记请求和双向核对消息，最多使用 4 次模型回复。结果见成员页请求记录。</p>
+    <p id="workbench-error" role="alert"></p>
+  </dialog>
+
   <dialog id="workspace-dialog" aria-labelledby="workspace-title">
     <form id="workspace-form">
       <div class="heading"><h2 id="workspace-title">工作目录</h2>
@@ -271,6 +287,15 @@
         <div id="workspace-hint" class="workspace-note"></div>
       </div>
       <div id="workspace-feedback" role="status"></div>
+      <section id="project-access" aria-labelledby="project-access-title" hidden>
+        <div class="heading">
+          <strong id="project-access-title">Codex 项目写入</strong>
+          <span id="project-access-state"></span>
+        </div>
+        <p id="project-access-path" dir="ltr"></p>
+        <p id="project-access-note"></p>
+        <button type="button" id="project-access-toggle" aria-describedby="project-access-path project-access-note"></button>
+      </section>
       <div class="workspace-policy">
         <p><strong>工作目录</strong>　默认从主目录开始。主目录和附加目录都可在客户端权限内读写和构建。</p>
         <p><strong>其他目录</strong>　可按需读取和检索。修改须符合任务要求，遇到权限限制时按客户端规则审批。</p>

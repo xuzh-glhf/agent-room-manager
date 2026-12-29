@@ -98,7 +98,7 @@ namespace AgentRoom
                 throw new InvalidOperationException("本卡已派发，请等待这次处理结束或取消后再派发。");
             var actor = TaskRecipient(request.Text("assignee"), request.Text("contact"));
             var paths = EffectiveWorkPaths(actor);
-            if (edit || request.ContainsKey("work_binding"))
+            if (edit || request.ContainsKey("work_binding") || (fromPanel && ProjectAccess(actor, paths) != ""))
                 RequireWorkBinding(actor, paths, request.Text("work_binding"));
             string writeRoot = null;
             if (edit)
@@ -130,7 +130,7 @@ namespace AgentRoom
             if (request.ContainsKey("discussion")) post["discussion"] = request["discussion"];
             if (reference > 0) post["reply_to"] = reference;
             var message = Update("post", post, "web");
-            StartDiscussion(message, post, result, new List<Map> { actor }, id, writeRoot);
+            StartDiscussion(message, post, result, new List<Map> { actor }, id, writeRoot, fromPanel);
             result["item"] = db.One(TaskColumns + "WHERE t.id=?", id);
             result["message_id"] = message["id"];
         }

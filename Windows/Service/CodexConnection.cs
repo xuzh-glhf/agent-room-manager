@@ -139,10 +139,12 @@ namespace AgentRoom
             stream.Flush();
         }
 
-        public Map Request(string method, object args)
+        public Map Request(string method, object args, Action<Action> submit = null)
         {
             int id = ++sequence;
-            Send(new { jsonrpc = "2.0", id = id, method = method, @params = args });
+            var envelope = new { jsonrpc = "2.0", id = id, method = method, @params = args };
+            if (submit == null) Send(envelope);
+            else submit(() => Send(envelope));
             var watch = Stopwatch.StartNew();
             while (watch.ElapsedMilliseconds < 18000)
             {
@@ -155,6 +157,7 @@ namespace AgentRoom
                 var msg = Map.Parse(line.Result);
                 if (msg.ContainsKey("method"))
                 {
+                    if (projectTurn != null) projectTurn.Receive(msg);
                     // No approvals, external actions or tool requests are granted by this client.
                     if (msg.ContainsKey("id")) Send(new { jsonrpc = "2.0", id = msg["id"],
                         error = new { code = -32601, message = "Agent Room does not handle tool or approval requests." } });
@@ -238,6 +241,7 @@ namespace AgentRoom
 
         public string Activity(string id)
         {
+            if (projectTurn != null) return projectTurn.Read ? "thinking" : null;
             var thread = Request("thread/read", new { threadId = id, includeTurns = false }).Child("thread");
             if (!Paths.Same(id, thread.Text("id")) || !workspace.Matches(thread.Text("cwd")) ||
                 (!string.IsNullOrEmpty(workspace.ProjectId) && workspace.ProjectId != thread.Text("projectId"))) return null;
@@ -383,25 +387,19 @@ namespace AgentRoom
         // Scoped edits use a dedicated local process. A persisted queue item
         // could be consumed by another client, in a different permission mode.
         // Never attach a write request to an admin, remote or busy conversation.
-        public bool TryDeliverWorkspaceTask(string threadId, string requestId, string prompt, MemberId profile, string primary)
+        public bool TryDeliverWorkspaceTask(string threadId, string requestId, string prompt, MemberId profile, string primary,
+            bool personal, Action<Action> submit)
         {
             if (workspace.Remote || desktopOnly || Paths.Same(threadId, link.thread) || Paths.Same(threadId, link.ag_thread) ||
-                !workspace.Matches(primary) || !Directory.Exists(primary))
+                (!personal && !workspace.Matches(primary)) || !Directory.Exists(primary))
                 throw new InvalidOperationException("任务主目录和本机 Codex 会话不匹配。");
             Paths.NoLinks(primary);
-            var config = Request("config/read", new { cwd = primary }).Child("config");
-            string mode = config.Text("sandbox_mode"), permissions = config.Text("default_permissions");
-            if (config.Count == 0 || (mode != "" && mode != "workspace-write") ||
-                (permissions != "" && permissions != ":workspace") ||
-                !Request("permissionProfile/list", new { cwd = primary }).Rows("data")
-                    .Any(r => r.Text("id") == ":workspace" && r.Flag("allowed")))
-                throw new InvalidOperationException("Codex 当前配置未允许使用内置工作区写入。保留原权限，未启动任务。");
+            RequireWorkspaceProfile(primary);
+            if (personal && !workspace.Matches(primary)) RequireWorkspaceProfile(workspace.Root);
             if (Describe(threadId).Text("profile") != profile.Name)
                 throw new InvalidOperationException("对话模型或强度已变化，请重新核对。");
-            var queue = Request("thread/queue/list", new { threadId, limit = 1 });
-            if (!queue.ContainsKey("data") || !(queue["data"] is System.Collections.IList))
-                throw new InvalidOperationException("无法核对 Codex 的输入队列，未启动写入任务。");
-            if (((System.Collections.IList)queue["data"]).Count != 0) return false;
+            if (!EmptyQueue(threadId)) return false;
+            if (personal) return StartProjectTurn(threadId, requestId, prompt, profile, primary, submit);
             var resumed = Request("thread/resume", new { threadId, excludeTurns = true });
             var thread = resumed.Child("thread");
             if (Paths.Same(thread.Text("id"), threadId) && thread.Child("status").Text("type") == "active")
@@ -428,7 +426,7 @@ namespace AgentRoom
             Request("turn/start", new { threadId, clientUserMessageId = requestId,
                 input = new[] { new { type = "text", text = prompt, text_elements = new object[0] } },
                 permissions = ":workspace", runtimeWorkspaceRoots = new[] { primary },
-                model = profile.Model, effort = profile.Effort });
+                model = profile.Model, effort = profile.Effort }, submit);
             return true;
         }
 
@@ -512,6 +510,7 @@ namespace AgentRoom
         {
             read = false;
             TurnRunning = false;
+            if (projectTurn != null) return ReadProjectTurn(threadId, requestId, out read, observe);
             Func<Map> fetch = () => Request("thread/turns/list", new { threadId = threadId, limit = 6, itemsView = "full",
                 deferImages = true, sortDirection = "desc" });
             var page = desktopOnly ? ProbeDesktop(fetch) : fetch();

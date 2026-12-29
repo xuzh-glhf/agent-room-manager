@@ -23,6 +23,7 @@ flowchart TB
     Q <-->|本机 app-server| L
     Q <-->|本机监听器| N
     Q <-->|双向 TLS 监听器| R
+    R <-->|当轮定向请求与回信| W["已验证的同机工作台 · 不入群"]
     Q <-.->|手动接入| P["成员 MCP 或 CLI · 本人身份"]
     Q <-->|提问、讨论、复核和原会话续接| E["成员协作 · 关联问题与答复编号"]
     D --> S[("各房间独立 SQLite")]
@@ -37,7 +38,11 @@ flowchart TB
 
 **位置与权限。** 同机成员可以共享多个工作目录，文件占用是协作提示。每个模型的实际文件权限仍由它所在的客户端和操作系统决定。跨机只传递约定与可共享的资料。双方在聊天里先明确源、目标、方式和校验，再按各自已获授权的工具传输。
 
-用户在任务板可为本房间新建的本机 Codex 成员单次选择工作区写入。服务核对邀请来源、会话、主目录和目录版本，只在空闲会话中用客户端允许的 `:workspace` 处理本任务。主目录必须和建会话时一致。附加目录不会获得新的写入授权。普通发言、管理员、引用和同伴请求都不能指定此权限。
+用户在任务板可为本房间新建的本机 Codex 成员单次选择工作区写入。服务核对邀请来源、会话、主目录和目录版本，只在空闲会话中用客户端允许的 `:workspace` 处理本任务。主目录必须和建会话时一致。附加目录不会获得新的写入授权。这项单次授权不适用于聊天消息。
+
+**成员写入授权**　用户可在本机面板为指定本机 Codex 成员授权一个已保存的主目录。授权绑定房间、成员身份、原项目和目录版本。只在用户直接派发时附带，启动时重新核对。服务用 `thread/fork` 创建临时分支，核实工作区、模型、写入范围和沙箱后才提交输入。回执同时匹配分支、回合和客户端输入。房间保留结果，原会话的默认权限不变。更换目录、成员或撤销授权会阻止后续写入回合。
+
+**同机工作台**　面板从已配对监听器目录选定一个会话。接受登记、发信、回信、核实四步完成后，房间才把该地址提供给绑定成员。允许讨论时，成员可用本轮标记提交 `workbench` 请求。服务只发送定向正文和路由信息，在等待期释放发信会话。回信仅进入这项工作的 `board.collaboration.inbox`。联系不写入房间成员列表，解除后旧地址失效。只有同一请求仍有排队或执行证据时才续期，连接中断后核对原请求，避免重复发送。
 
 **消息与回执。** 发送在消息写入房间历史时完成。每个收件人按消息编号独立记录投递、读取和答复。只有该成员正在处理该条消息时才显示思考中。选择不回复或等同伴复核时恢复已读。真实答复写入房间、作者与回复目标都匹配后才记已回执。进度、系统报错、问候和同步确认不算答复。对齐由管理员独立发起，后续成员回复指向这条对齐消息。
 
@@ -161,4 +166,4 @@ flowchart LR
 | 普通协作 | [投递队列](Service/RoomDiscussion.cs) · [提问与续接](Service/RoomPeers.cs) · [任务关联](Service/RoomExchanges.cs) · [上下文](Service/RoomMessageContext.cs) · [手动 MCP](Cli/Mcp.cs) |
 | 看板 | [权限与协作](Service/RoomBoardAccess.cs) · [进度](Service/RoomProgress.cs) · [决策](Service/RoomDecisions.cs) · [派发选取](Service/RoomDecisionContext.cs) |
 | 同步与归档 | [迁移归档](Service/RoomHistory.cs) · [增量](Service/RoomTaskSync.cs) · [全量](Service/RoomFullSync.cs) · [差异复核](Service/RoomSyncReview.cs) |
-| 传输 | [本机 Codex](Service/CodexConnection.cs) · [Antigravity](Service/AntigravityRouting.cs) · [双向 TLS](Service/CodexBridge.cs) · [Linux 监听器](../Remote/codex_bridge.py) · [桌面转交](Service/CodexDesktopRelay.cs) |
+| 传输 | [本机 Codex](Service/CodexConnection.cs) · [限目录临时分支](Service/CodexProjectTurn.cs) · [工作台](Service/RoomWorkbenches.cs) · [Antigravity](Service/AntigravityRouting.cs) · [双向 TLS](Service/CodexBridge.cs) · [Linux 监听器](../Remote/codex_bridge.py) · [桌面转交](Service/CodexDesktopRelay.cs) |

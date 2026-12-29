@@ -128,6 +128,49 @@
     input.value = '';
     input.dispatchEvent(new Event('input', { bubbles: true }));
     verify(root('admin-options').hidden && !calls.includes('post'), 'Closing admin options');
+
+    const primary = 'C:\\例子\\' + '长项目目录'.repeat(12);
+    const local = { id: 'writer', machine: 'local', client: 'codex', name: 'gpt-6.3-astra-ultra',
+      mode: 'inherit', can_write_user: true, project: '本机', version: '1', paths: [] };
+    const remote = { id: 'relay', machine: 'peer', client: 'codex', name: 'gpt-6.3-astra-high',
+      mode: 'inherit', can_contact: true, project: '远程协作', version: '1', paths: [],
+      workbenches: [{ title: '已配对的工作台', work_target: 'known', online: true, verified: true }] };
+    snapshot.workspaces = { limit: 12, members: [local, remote], machines: [
+      { id: 'local', paths: [primary], version: '2' }, { id: 'peer', remote: true, paths: [], label: '示例服务器' }] };
+    snapshot.agents = [local, remote].map(({ name }) => ({ ...snapshot.agents[0], name }));
+    snapshot.speakers = [local, remote];
+    const target = { id: 'available-123456', title: '待选择的工作台', bridge: true, work_scope: 'peer', project: '项目' };
+    snapshot.other_threads = [target, { ...target, in_room: true }, { ...target, work_target: 'known' },
+      { ...target, work_scope: 'other' }, { ...target, bridge: false }];
+    snapshot.revision++;
+    await refresh();
+    const open = () => Array.from(document.querySelectorAll('button.workspace-member'));
+    verify(open().length === 3, 'Unexpected workspace actions');
+    open()[0].click();
+    const access = root('project-access-toggle');
+    verify(root('workspace-dialog').open && !root('project-access').hidden && !access.disabled &&
+      root('project-access-path').textContent === primary, 'Grant scope');
+    access.click();
+    verify(access.textContent.includes('确认授权') && !calls.includes('workspaces.access'), 'Grant confirmation');
+    root('workspace-cancel').click();
+    await pause();
+    open()[1].click();
+    verify(root('project-access').hidden, 'Local project grant on remote member');
+    root('workspace-close').click();
+    await pause();
+    open()[2].click();
+    root('workbench-load').click();
+    await pause();
+    const picker = root('workbench-target'), connect = root('workbench-link');
+    verify(root('workbench-dialog').open && root('workbench-list').textContent.includes('已验证') &&
+      picker.options.length === 2 && connect.disabled, 'Scoped workbench options');
+    picker.value = '1';
+    picker.dispatchEvent(new Event('change'));
+    verify(!connect.disabled && picker.selectedOptions[0].textContent.includes('123456'), 'Workbench selection');
+    const workbench = root('workbench-dialog');
+    verify(workbench.scrollWidth <= workbench.clientWidth + 1, 'Workbench overflows dialog');
+    root('workbench-close').click();
+    verify(!calls.some(op => op.startsWith('workbench.') || op === 'workspaces.access'), 'Dialog changed settings');
   }
 
   window.addEventListener('load', async () => {

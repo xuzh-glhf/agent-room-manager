@@ -16,7 +16,8 @@ namespace AgentRoom
         static readonly string[] Allowed = { "board", "tail", "message", "search", "post", "task.add", "task.claim", "task.update", "task.dispatch", "task.sync", "task.context", "decision.add", "decision.review",
             "invite.catalog", "invite.add", "invite.verify", "request.cancel", "admin.upgrade", "room.settings", "card.group", "usage.read",
             "request.retry.preview", "request.retry",
-            "admin.policy", "admin.confirm", "admin.directory", "member.alias", "workspaces.save", "workspaces.pick",
+            "workbench.link", "workbench.unlink", "workbench.check",
+            "admin.policy", "admin.confirm", "admin.directory", "member.alias", "workspaces.save", "workspaces.pick", "workspaces.access",
             "board.archive", "board.preview", "board.sync", "board.review", "mention.read" };
         readonly string session = Shared.Secret();
         readonly Action<string> log;

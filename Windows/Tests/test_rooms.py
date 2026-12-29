@@ -15,6 +15,7 @@ import time
 import unittest
 from test_admin import AdminTests
 from test_collaboration import CollaborationTests
+from test_workbenches import WorkbenchTests
 
 try:
     import tomllib
@@ -50,7 +51,7 @@ class BoardMarkup(HTMLParser):
             self.session = attr['content']
 
 
-class RoomTests(CollaborationTests, AdminTests, unittest.TestCase):
+class RoomTests(WorkbenchTests, CollaborationTests, AdminTests, unittest.TestCase):
     room_bin = BIN
 
     def setUp(self):
@@ -79,7 +80,7 @@ class RoomTests(CollaborationTests, AdminTests, unittest.TestCase):
         if home is not None:
             self.homes.add(home)
         process = subprocess.run(
-            [BIN, *map(str, args), '--json'], cwd=self.root, capture_output=True,
+            [self.room_bin, *map(str, args), '--json'], cwd=self.root, capture_output=True,
             encoding='utf-8', timeout=25,
             env={**self.env, **({'ROOM_HOME': str(home)} if home else {}), **(env or {})},
         )

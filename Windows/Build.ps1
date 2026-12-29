@@ -93,6 +93,13 @@ Copy-Item -LiteralPath 'Windows\README.md' -Destination (Join-Path $outDir 'READ
 $setup = @('Windows\Setup\*.cs', '/r:Microsoft.CSharp.dll', '/r:System.Core.dll')
 foreach ($file in $payload) { $setup += "/resource:$outDir\$file,$file" }
 if ($Tests) {
+    # Only the certificate source is replaced. Exercise the real TLS,
+    # enrollment, catalog, routing and continuation code on loopback.
+    $fixture = Join-Path $outDir 'test-bridge'
+    [void][IO.Directory]::CreateDirectory($fixture)
+    $sources = Get-ChildItem -LiteralPath 'Windows\Service' -Filter '*.cs' -File |
+        Where-Object { $_.Name -ne 'CodexBridgeIdentity.cs' } | Select-Object -ExpandProperty FullName
+    Invoke-RoomCompiler 'room' (@($service -ne 'Windows\Service\*.cs') + $sources + 'Windows\Tests\MockBridgeIdentity.cs') $fixture
     $testOptions = @('/target:exe','/main:AgentRoom.DesktopTests','Windows\Tests\DesktopTests.cs') + $desktop[1..($desktop.Length - 1)] + $setup
     Invoke-RoomCompiler 'DesktopTests' $testOptions
 } else {

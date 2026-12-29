@@ -104,13 +104,20 @@ namespace AgentRoom
                 items.Add(item);
             }
             var result = new Map { { "enabled", CanDiscuss(session) } };
+            session.ContactRoutes.Clear();
             if (result.Flag("enabled"))
+            {
                 IncludeRows(result, "peers", PeerDirectory(session.Scope, session.Speaker.Text("reader")));
+                var routes = WorkbenchList(session.Speaker, false);
+                foreach (var route in routes) session.ContactRoutes.Add(route.Text("route"));
+                IncludeRows(result, "workbenches", routes);
+            }
             if (session.Index == 0)
                 IncludeRows(result, "references", session.References.Select(SourceRecord).ToList());
             else if (session.References.Length > 0)
                 result["previous_refs"] = session.References;
-            if (session.Index > 0 && session.InterleavedTopics.Count >= ResumeAfterMessages)
+            if (session.Index > 0 && (session.InterleavedTopics.Count >= ResumeAfterMessages ||
+                session.ProjectGrant != null && session.RecentPeerRefs.Length > 0))
             {
                 // Only this work's anchor IDs. Do not expose intervening
                 // messages, parent tasks of a peer, or synthetic read events.

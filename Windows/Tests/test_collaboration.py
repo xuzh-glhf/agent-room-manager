@@ -769,6 +769,104 @@ class CollaborationTests:
         self.assertEqual(retry['user_request']['id'], empty['item']['id'])
         self.assertNotIn('[[room:board:', str(self.board()['messages']))
 
+    def project_fixture(self):
+        self.bind_codex_inbox()
+        primary, extra = self.root / '另一个项目', self.root / 'readable'
+        primary.mkdir()
+        extra.mkdir()
+        self.board('workspaces.save', id='local', mode='custom', paths=[str(primary), str(extra)], version='0')
+        return str(primary)
+
+    def project_settings(self, primary, enabled=True):
+        work = self.board()['workspaces']
+        member = next(a for a in work['members'] if a['name'] == REVIEWER)
+        machine = next(m for m in work['machines'] if m['id'] == 'local')
+        self.assertTrue(member['can_write_user'])
+        self.assertNotIn('user_write_seal', member)
+        return dict(id=member['id'], version=member['version'], binding=member['binding'],
+                    primary=primary, machine_version=machine['version'], enabled=enabled)
+
+    def test_member_project_access_is_scoped_and_revocable(self):
+        primary = self.project_fixture()
+        off = self.project_settings(primary)
+        self.board('workspaces.access', 409, **{**off, 'primary': str(self.root)})
+        self.board('workspaces.access', 409, **{**off, 'enabled': 'true'})
+        self.board('workspaces.access', 409, **{**off, 'id': 'local'})
+        self.assertTrue(self.board('workspaces.access', **off)['user_write'])
+        self.board('workspaces.access', 409, **off)
+        enabled = self.project_settings(primary, False)
+        self.assertNotEqual(off['binding'], enabled['binding'])
+        post = dict(body='请核对并更新本地交付。', speakers=[REVIEWER], discussion='allow')
+        self.board('post', 409, **post, work_bindings={REVIEWER: off['binding']})
+        self.board('post', 409, **post)
+        start = self.board('post', **post, work_bindings={REVIEWER: enabled['binding']})
+        self.finished(start['request']['id'], 'done')
+        self.assertTrue(self.board()['receipt_progress'][str(start['item']['id'])][0]['replied'])
+        branch = self.delivered('project')
+        self.assertTrue(branch['ephemeral'] and branch['excludeTurns'])
+        self.assertEqual(branch['threadId'], MEMBER)
+        self.assertEqual(branch['permissions'], ':workspace')
+        self.assertEqual(branch['cwd'], primary)
+        self.assertEqual(branch['runtimeWorkspaceRoots'], [primary])
+        self.assertNotIn('approvalPolicy', branch)
+        self.assertNotIn('sandboxPolicy', branch)
+        turn = self.delivered('codex', 2)
+        self.assertNotEqual(turn['threadId'], MEMBER)
+        self.assertNotIn('permissions', turn)
+        workspace = payload(turn['input'][0]['text'])['board']['workspace']
+        self.assertEqual(workspace['primary'], primary)
+        self.assertIn('授权', workspace['edit'])
+        self.assertFalse((self.root / 'restore.jsonl').exists())
+        card = self.board('task.add', title='整理当前交付', assignee=REVIEWER,
+                          contact=self.board()['task_sync'][0]['contact'], work_binding=enabled['binding'])
+        self.finished(card['request']['id'], 'done')
+        self.assertEqual(self.delivered('project', 1)['cwd'], primary)
+        after = self.board('post', **{**post, 'body': '继续。'}, work_bindings={REVIEWER: enabled['binding']})
+        self.finished(after['request']['id'], 'done')
+        continuation = payload(self.delivered('codex', 4)['input'][0]['text'])
+        self.assertEqual(continuation['previous_exchange']['request_id'], card['message_id'])
+        self.assertGreater(continuation['previous_exchange']['reply_id'], card['message_id'])
+        self.assertEqual(len(continuation['previous_exchange']), 2)
+        self.assertNotIn(post['body'], json.dumps(continuation, ensure_ascii=False))
+        self.assertFalse(self.board('workspaces.access', **enabled)['user_write'])
+        self.board('post', 409, **post, work_bindings={REVIEWER: enabled['binding']})
+        ordinary = self.board('post', **post)
+        self.finished(ordinary['request']['id'], 'done')
+        self.assertEqual(self.delivered('codex', 5)['threadId'], MEMBER)
+
+    def test_member_project_access_checks_pending_and_refuses_expansion(self):
+        primary = self.project_fixture()
+        self.board('workspaces.access', **self.project_settings(primary))
+        settings = self.project_settings(primary, False)
+        gate = self.root / 'workspace-busy.flag'
+        gate.touch()
+        post = dict(body='@' + REVIEWER + ' 请继续。', speakers=[REVIEWER],
+                    work_bindings={REVIEWER: settings['binding']})
+        item = self.board('post', **post)
+        self.eventually(lambda: self.board()['receipt_progress'][str(item['item']['id'])][0]['stage'] == 'talk_busy')
+        self.board('workspaces.access', **settings)
+        self.board('workspaces.access', **self.project_settings(primary))
+        gate.unlink()
+        self.finished(item['request']['id'], 'failed')
+        self.assertFalse((self.root / 'project.jsonl').exists())
+        access = self.project_settings(primary, False)
+        post['work_bindings'] = {REVIEWER: access['binding']}
+        for name in ('readonly.flag', 'wrong-roots.flag', 'mixed-input.flag'):
+            flag = self.root / name
+            flag.touch()
+            item = self.board('post', **post)
+            self.finished(item['request']['id'], 'failed')
+            flag.unlink()
+            if name != 'mixed-input.flag':
+                self.assertEqual(len((self.root / 'codex.jsonl').read_text(encoding='utf-8').splitlines()), 2)
+        self.assertFalse(any(row['body'] == '项目工作已完成。' for row in self.board()['messages']))
+        for first in (str(self.root), primary):
+            current = self.project_settings(primary)
+            self.board('workspaces.save', id='local', version=current['machine_version'], mode='custom',
+                       paths=[first, str(self.root / 'readable')])
+            self.assertFalse(self.board()['workspaces']['members'][0]['user_write'])
+        self.board('workspaces.access', 409, **access)
+
     def test_scoped_codex_task_write(self):
         self.setup_admin()
         extra = self.root / 'data'

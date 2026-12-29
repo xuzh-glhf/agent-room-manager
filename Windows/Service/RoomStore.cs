@@ -215,6 +215,14 @@ namespace AgentRoom
                     case "workspaces.save":
                         if (!browser) throw new ArgumentException("仅本机用户可从看板设置工作目录。");
                         return SaveWorkDirectories(request);
+                    case "workspaces.access":
+                        if (!browser) throw new ArgumentException("仅本机用户可从成员页调整项目写入授权。");
+                        return SetProjectAccess(request);
+                    case "workbench.link":
+                    case "workbench.unlink":
+                    case "workbench.check":
+                        if (!browser) throw new ArgumentException("请在本机成员页管理工作台联系。");
+                        return ConfigureWorkbench(op, request);
                     case "admin.directory":
                         if (!browser) throw new ArgumentException("请从房间看板确认同步。");
                         result["request"] = RequestDirectorySync(request);
@@ -354,7 +362,7 @@ namespace AgentRoom
                                 {
                                     var selection = request.ContainsKey("speakers") ? request["speakers"] as System.Collections.IList : null;
                                     if (request.Text("discussion", "none") != "none" || request.Number("rounds") != 0 ||
-                                        (selection != null && selection.Count > 0)) StartDiscussion(item, request, result);
+                                        (selection != null && selection.Count > 0)) StartDiscussion(item, request, result, fromPanel: true);
                                     else RouteMention(item, request, result);
                                 }
                                 revision++;

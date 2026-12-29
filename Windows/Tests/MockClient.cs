@@ -12,6 +12,7 @@ static class MockClient
     const string Primary = "00000000-0000-4000-8000-000000000001";
     const string Member = "00000000-0000-4000-8000-000000000002";
     const string Fresh = "00000000-0000-4000-8000-000000000003";
+    const string Project = "00000000-0000-4000-8000-000000000005";
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
     static readonly Encoding Utf8 = new UTF8Encoding(false);
     static string clientId = "";
@@ -21,7 +22,8 @@ static class MockClient
     {
         return new { id, name = id == Primary ? "Admin" : "已保存的对话",
             cwd = id == "00000000-0000-4000-8000-000000000099" ? Path.GetTempPath() : Environment.CurrentDirectory,
-            ephemeral = false, model = "gpt-6.3-astra", reasoningEffort = id == Member ? "ultra" : "high" };
+            ephemeral = false, model = "gpt-6.3-astra", reasoningEffort = id == Member ? "ultra" : "high",
+            status = new { type = "notLoaded" } };
     }
 
     static void Record(string file, object value)
@@ -38,7 +40,20 @@ static class MockClient
                     new { reasoningEffort = "high" }, new { reasoningEffort = "ultra" }, new { reasoningEffort = "persistent" } } } } };
             case "project/list": return new { data = new[] { new { id = "fixture-project", name = "其他项目",
                 roots = new[] { new { path = Path.GetTempPath() } } } } };
-            case "thread/read": return new { thread = Thread((string)args["threadId"]) };
+            case "thread/read":
+                if ((string)args["threadId"] == Project)
+                    return new { thread = new { id = Project, ephemeral = true, status = new { type = "idle" } } };
+                return new { thread = Thread((string)args["threadId"]) };
+            case "thread/fork":
+                Record("project.jsonl", args);
+                var path = (string)args["cwd"];
+                var roots = File.Exists("wrong-roots.flag") ? new[] { path, Environment.CurrentDirectory } : new[] { path };
+                return new { thread = new { id = Project, forkedFromId = args["threadId"], ephemeral = true,
+                        cwd = path, status = new { type = "idle" }, environments = new[] {
+                            new { environmentId = "local", cwd = path, runtimeWorkspaceRoots = roots } } },
+                    cwd = path, runtimeWorkspaceRoots = roots, model = args["model"], reasoningEffort = "ultra",
+                    activePermissionProfile = new { id = ":workspace" }, approvalPolicy = "on-request",
+                    sandbox = new { type = "workspaceWrite", writableRoots = new string[0], networkAccess = false } };
             case "thread/list": return new { data = new[] { Thread(Primary), Thread(Member), Thread("00000000-0000-4000-8000-000000000099") } };
             case "account/rateLimits/read":
                 return new { rateLimits = new { primary = new { usedPercent = 25, windowDurationMins = 300 },
@@ -73,10 +88,21 @@ static class MockClient
                 clientId = (string)args["clientUserMessageId"];
                 queuedThread = (string)args["threadId"];
                 Record("codex.jsonl", args);
+                if (queuedThread == Project)
+                {
+                    ProjectNotice(new { type = "userMessage", clientId });
+                    if (File.Exists("mixed-input.flag")) ProjectNotice(new { type = "userMessage", clientId = "other" });
+                    ProjectNotice(new { type = "agentMessage", phase = "final_answer", text = "项目工作已完成。" });
+                    Console.WriteLine(Json.Serialize(new { method = "turn/completed",
+                        @params = new { threadId = Project, turn = new { id = "one-turn", status = "completed" } } }));
+                    return new { turn = new { id = "one-turn" } };
+                }
                 if (queuedThread == Member && File.Exists("member-queued.flag"))
                     return new { queuedSubmission = new { id = "pending", clientUserMessageId = clientId } };
                 return new {};
             case "thread/turns/list":
+                if (args.ContainsKey("itemsView") && (string)args["itemsView"] == "notLoaded")
+                    return new { data = new[] { new { id = "parent-turn", status = "completed" } } };
                 if (queuedThread == Member && File.Exists("member-queued.flag"))
                     return new { data = new object[0] };
                 var file = "reply-" + clientId + ".txt";
@@ -99,6 +125,12 @@ static class MockClient
                 return new { data = new[] { new { items, status = "completed" } } };
             default: return new {};
         }
+    }
+
+    static void ProjectNotice(object item)
+    {
+        Console.WriteLine(Json.Serialize(new { method = "item/completed", @params = new {
+            threadId = Project, turnId = "one-turn", item } }));
     }
 
     static void Main(string[] args)

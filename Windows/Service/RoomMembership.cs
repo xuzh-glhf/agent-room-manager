@@ -195,6 +195,7 @@ namespace AgentRoom
                             db.Query("UPDATE agents SET removed_at=? WHERE name=?", now, login);
                             db.Query("DELETE FROM room_channels WHERE reader=?", login);
                             db.Query("DELETE FROM room_workdirs WHERE reader=?", login);
+                            db.Query("DELETE FROM room_workbenches WHERE reader=?", login);
                             db.Query("DELETE FROM room_introductions WHERE reader=?", login);
                             db.Query("DELETE FROM room_responsibilities WHERE reader=?", login);
                             db.Query("DELETE FROM room_task_seen WHERE reader=?", login);

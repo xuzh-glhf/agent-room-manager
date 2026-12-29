@@ -30,6 +30,10 @@ namespace AgentRoom
                 created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, ticket TEXT, ended INTEGER NOT NULL DEFAULT 0)");
             db.Query("CREATE INDEX IF NOT EXISTS room_jobs_pending ON room_jobs(ended,stage,id)");
             db.Query("CREATE INDEX IF NOT EXISTS room_jobs_source ON room_jobs(source,category)");
+            db.Query(@"CREATE TABLE IF NOT EXISTS room_workbenches (
+                route TEXT PRIMARY KEY, sender TEXT NOT NULL, reader TEXT NOT NULL, target TEXT NOT NULL,
+                title TEXT NOT NULL, profile TEXT NOT NULL, workspace TEXT NOT NULL, verified INTEGER NOT NULL DEFAULT 0,
+                UNIQUE(sender,target))");
             // Keep membership fingerprints, never native addresses, prompts or
             // grants. One failed attempt can have at most one successor.
             db.Query(@"CREATE TABLE IF NOT EXISTS room_delivery_routes (
@@ -125,7 +129,7 @@ namespace AgentRoom
             // A cached input has no delivery deadline. A submitted request
             // without any further evidence still has the normal timeout.
             foreach (var job in db.Query(@"SELECT * FROM room_jobs WHERE ended=0 AND stage NOT IN ('talk_queued','talk_busy','peer_wait') AND
-                (CASE WHEN category IN ('discussion','invite') THEN updated_at ELSE created_at END) < ?", now - RequestLifetime))
+                (CASE WHEN category IN ('discussion','invite','workbench') THEN updated_at ELSE created_at END) < ?", now - RequestLifetime))
                 Finish(job, "failed", "等待超时。请先核对目标对话，房间不会重复投递。");
         }
 
@@ -313,6 +317,7 @@ namespace AgentRoom
                 stage, Short(text, 480), Shared.Now, stage, job.Number("id"));
             if (job.Text("category") == "invite" && CodexBridge.Automatic(job.Text("workspace")))
                 db.Query("UPDATE room_projects SET suggestion=NULL WHERE id=?", job.Text("workspace"));
+            if (job.Text("category") == "workbench") CloseWorkbench(job, stage, text);
             if (job.Text("category") == "discussion")
             {
                 if (stage != "done") InterruptedProgress(job.Number("id"), text);
@@ -387,7 +392,7 @@ namespace AgentRoom
         bool Active(Map job, CodexLink pinned)
         {
             return !closed && pinned == link && db.One(@"SELECT id FROM room_jobs WHERE id=? AND ended=0 AND
-                (CASE WHEN category IN ('discussion','invite') THEN updated_at ELSE created_at END)>=?",
+                (CASE WHEN category IN ('discussion','invite','workbench') THEN updated_at ELSE created_at END)>=?",
                 job.Number("id"), Shared.Now - RequestLifetime) != null;
         }
 

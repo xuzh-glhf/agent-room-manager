@@ -77,16 +77,19 @@ namespace AgentRoom
 
         string WorkBinding(Map actor, string[] paths)
         {
-            return Shared.Digest(MemberScope(actor) + "\n" + Shared.Json(paths));
+            string access = ProjectAccess(actor, paths);
+            // Keep pre-upgrade inbox entries valid when no access was granted.
+            return Shared.Digest(MemberScope(actor) + "\n" + Shared.Json(paths) +
+                (access == "" ? "" : "\nuser-write/" + access));
         }
 
         void RequireWorkBinding(Map actor, string[] paths, string expected)
         {
             if (expected != WorkBinding(actor, paths))
-                throw new InvalidOperationException("执行者的工作目录已变化，尚未派发。请核对最新设置后再发送。");
+                throw new InvalidOperationException("执行者的工作目录已变化或写入授权已更新，尚未派发。请核对最新设置后再发送。");
         }
 
-        // An explicit task grant can only target the unchanged native cwd of
+        // A one-off card grant can only target the unchanged native cwd of
         // a local conversation created by this room. Adding a directory alone
         // is never consent to write to it.
         string EditablePrimary(Map actor, string[] paths)
@@ -94,6 +97,99 @@ namespace AgentRoom
             if (paths.Length == 0 || actor.Number("created_here") != 1 || actor.Text("client") != "codex" ||
                 CodexWorkspace.IsRemote(actor.Text("workspace"))) return "";
             return Workspace(link, actor.Text("workspace")).Matches(paths[0]) ? paths[0] : "";
+        }
+
+        static bool LocalCodex(Map actor)
+        {
+            return actor.Text("client") == "codex" && !CodexWorkspace.IsRemote(actor.Text("workspace"));
+        }
+
+        // This permission is separate from directory preferences. Scope it to
+        // the room, one native membership, the saved selection and its version.
+        // Even changing inherited paths away and back invalidates the approval.
+        string ProjectSeal(Map actor, Map member, string[] paths)
+        {
+            string inherited = member.Text("mode") == "inherit" ? WorkSetting("local").Text("version") : "";
+            return Shared.Digest(string.Join("\n", "user-write", BoardIdentity, MemberScope(actor),
+                Workspace(link, actor.Text("workspace")).Root, member.Text("version"), inherited, Shared.Json(paths)));
+        }
+
+        string ProjectAccess(Map actor, string[] paths)
+        {
+            if (!LocalCodex(actor) || paths.Length == 0) return "";
+            var member = WorkSetting(MemberScope(actor));
+            string seal = member.Text("user_write_seal");
+            return seal != "" && seal == ProjectSeal(actor, member, paths) ? seal : "";
+        }
+
+        static void CheckProjectRoot(string root)
+        {
+            if (NormalizeWorkPath(root, false) != root || Paths.Contains(root, Paths.User) ||
+                Paths.Contains(root, Paths.Root) || Paths.Contains(Paths.Root, root) ||
+                root.Split('\\').Any(p => new[] { ".agentpet", ".git", ".agents", ".codex", ".aws", ".ssh" }
+                    .Contains(p, StringComparer.OrdinalIgnoreCase)))
+                throw new ArgumentException("请选择具体的本机项目目录，不能授权用户主目录、房间数据或受保护目录。");
+            foreach (var special in new[] { Environment.SpecialFolder.Windows, Environment.SpecialFolder.ProgramFiles,
+                Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.CommonApplicationData })
+            {
+                string path = Environment.GetFolderPath(special);
+                if (path != "" && Paths.Contains(path, root))
+                    throw new ArgumentException("不能将系统目录作为项目写入范围。");
+            }
+        }
+
+        Map SetProjectAccess(Map input)
+        {
+            string id = input.Text("id");
+            var actor = Speakers().FirstOrDefault(a => LocalCodex(a) && MemberScope(a) == id);
+            if (actor == null) throw new InvalidOperationException("请重新选择本房间的本机 Codex 成员。");
+            var member = WorkSetting(id);
+            var paths = EffectiveWorkPaths(actor);
+            object enable;
+            if (!input.TryGetValue("enabled", out enable) || !(enable is bool) ||
+                input.Text("version") != member.Text("version") || paths.Length == 0 ||
+                input.Text("primary") != paths[0] || input.Text("machine_version") != WorkSetting("local").Text("version"))
+                throw new InvalidOperationException("目录或授权已变化，请重新核对该成员的主目录。");
+            RequireWorkBinding(actor, paths, input.Text("binding"));
+            if ((bool)enable) CheckProjectRoot(paths[0]);
+            member["version"] = Guid.NewGuid().ToString("N");
+            if ((bool)enable) member["user_write_seal"] = ProjectSeal(actor, member, paths);
+            else member.Remove("user_write_seal");
+            db.Query("INSERT OR REPLACE INTO room_workdirs(scope,reader,settings) VALUES(?,?,?)",
+                id, actor.Text("reader"), Shared.Json(member));
+            revision++;
+            return new Map { { "user_write", (bool)enable } };
+        }
+
+        void AttachProjectAccess(Discussion session)
+        {
+            if (session.Mode != "direct" || session.RetryOf != 0) return;
+            var actor = session.Speaker;
+            var paths = session.WorkDirectories[TaskContact(actor)];
+            string access = ProjectAccess(actor, paths);
+            if (access == "") return;
+            CheckProjectRoot(paths[0]);
+            session.WriteRoot = paths[0];
+            session.ProjectGrant = access;
+        }
+
+        void CheckWriteAccess(Discussion session)
+        {
+            var actor = session.Speaker;
+            var paths = EffectiveWorkPaths(actor);
+            if (session.Mode != "direct" || !CurrentMember(actor) || session.RetryOf != 0 ||
+                db.One("SELECT 1 FROM messages WHERE id=? AND agent='web'", session.Topic) == null)
+                throw new InvalidOperationException("只有用户直接派发的工作可以使用项目写入授权。");
+            if (session.ProjectGrant != null)
+            {
+                if (paths.Length == 0 || session.WriteRoot != paths[0] ||
+                    ProjectAccess(actor, paths) != session.ProjectGrant)
+                    throw new InvalidOperationException("项目写入授权已撤销或目录已变化，未启动新回合。请核对后重新发送。");
+                CheckProjectRoot(session.WriteRoot);
+            }
+            else if (!session.FromCard || session.TaskId == 0 ||
+                !Paths.Same(EditablePrimary(actor, paths), session.WriteRoot))
+                throw new InvalidOperationException("工作目录已变化，请重新核对任务的写入范围。");
         }
 
         // Only the authenticated local board sees the full settings. Use names
@@ -132,8 +228,14 @@ namespace AgentRoom
                 item["client"] = actor.Text("client");
                 item["project"] = ExecutionProject(actor);
                 var effective = WorkPaths(item.Text("mode") == "inherit" ? machines[machine] : item);
+                item.Remove("user_write_seal");
                 item["binding"] = WorkBinding(actor, effective);
-                item["can_write_task"] = EditablePrimary(actor, effective) != "";
+                bool authorized = ProjectAccess(actor, effective) != "";
+                item["can_write_user"] = LocalCodex(actor) && effective.Length > 0;
+                item["user_write"] = authorized;
+                item["can_write_task"] = !authorized && EditablePrimary(actor, effective) != "";
+                item["can_contact"] = CanUseWorkbench(actor);
+                item["workbenches"] = WorkbenchList(actor, true);
                 // Only advertise an actual native path when the binding tells
                 // us what it is. An Antigravity project ID is not a path.
                 if (actor.Text("client") == "codex" && machine == "local")
@@ -261,7 +363,7 @@ namespace AgentRoom
                 { "primary", paths.FirstOrDefault() ?? "" }, { "additional", paths.Skip(1).ToArray() },
                 { "shared", shared }
             };
-            if (session.WriteRoot != null) context["edit"] = "本任务仅授权在主目录内编辑，附加目录仅作参考。";
+            if (session.WriteRoot != null) context["edit"] = "用户已授权本次工作在 primary 内编辑。按需直接使用原生文件工具，路径以 primary 为准。附加目录未扩权，敏感操作仍遵守客户端审批。";
             return context;
         }
 

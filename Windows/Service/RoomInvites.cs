@@ -200,8 +200,19 @@ namespace AgentRoom
                     if (closed || pinned != link || generation != projectGeneration)
                         throw new InvalidOperationException("项目或权限发生变化，请重新打开邀请。");
                     if (browser)
+                    {
+                        var members = new HashSet<string>(db.Query("SELECT target FROM room_channels")
+                            .Select(row => row.Text("target")), StringComparer.OrdinalIgnoreCase);
                         foreach (var candidate in elsewhere)
+                        {
                             candidate["work_scope"] = MachineScope(candidate);
+                            if (candidate.Flag("bridge"))
+                            {
+                                candidate["in_room"] = members.Contains(candidate.Text("id"));
+                                candidate["work_target"] = WorkbenchTarget(candidate.Text("id"));
+                            }
+                        }
+                    }
                     if (catalogs.Count >= 8) catalogs.RemoveAt(0);
                     catalogs.Add(new CatalogSnapshot { Data = result, At = Shared.Now, Scope = scope, DirectoryRevision = observed });
                     return result;
@@ -541,6 +552,8 @@ namespace AgentRoom
             Atomic(() => {
                 string login = Identify(new Map { { "agent", job.Text("profile") }, { "token", token } }, false, true);
                 db.Query("DELETE FROM room_workdirs WHERE reader=? OR reader IN (SELECT reader FROM room_channels WHERE target=?)", login, thread);
+                db.Query("DELETE FROM room_workbenches WHERE reader=? OR target=? OR reader IN (SELECT reader FROM room_channels WHERE target=?)",
+                    login, thread, thread);
                 db.Query("DELETE FROM room_responsibilities WHERE reader IN (SELECT reader FROM room_channels WHERE target=?)", thread);
                 db.Query("DELETE FROM room_introductions WHERE reader IN (SELECT reader FROM room_channels WHERE target=?)", thread);
                 db.Query("DELETE FROM room_task_seen WHERE reader=? OR reader IN (SELECT reader FROM room_channels WHERE target=?)", login, thread);

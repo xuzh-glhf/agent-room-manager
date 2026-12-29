@@ -63,7 +63,9 @@ function renderAdministration(snapshot) {
       await_user: '待确认', clarify: '待补充', queued: '排队中', codex_ready: '待邀请', reviewing: '待取件', review_dispatch: '待接收', review_read: '判断中', forwarded: '待转交',
       ag_wait: '已转交', ag_read: '已领取', approved: '已确认', inviting: '邀请中', accepting: '等候加入',
       peer_wait: '等待同伴答复', talk_queued: '排队中', talk_busy: '等待会话空闲', talk_ready: '待连接', talk_wait: '待接收', talk_read: '已读', ag_starting: '等待接管', reconciling: '核对回执' };
-    const subject = job.category === 'test' ? '双端联通测试' :
+    labels.contact_wait = '联系中';
+    const subject = job.category === 'workbench' ? (job.mode === 'message' ? '工作台通信' : '工作台连接核对') :
+      job.category === 'test' ? '双端联通测试' :
       job.category === 'connector' ? '更新 Antigravity 监听器' :
       job.category === 'directory' ? '同步 Codex 远程目录' :
       job.category === 'alignment' ? 'RoomAdmin 状态对齐 · 问候 #' + job.source :

@@ -18,7 +18,8 @@ namespace AgentRoom
                 }).ToArray(),
                 peers = session.Scope == null ? "" : string.Join(",", session.Scope.Contacts.Select(TaskContact)),
                 origin = session.Origin == null ? "" : TaskContact(session.Origin),
-                optional = session.Optional, card = session.FromCard, task = session.TaskId
+                optional = session.Optional, card = session.FromCard, task = session.TaskId,
+                userProject = session.ProjectGrant != null
             };
             db.Query("UPDATE room_jobs SET inbox=? WHERE id=? AND stage='talk_queued'", Shared.Json(data), session.Id);
         }
@@ -81,6 +82,13 @@ namespace AgentRoom
             else
             {
                 if (session.Mode != "direct" || message.Text("agent") != "web") return null;
+                if (data.Flag("userProject"))
+                {
+                    // The binding above covers the generation. Never upgrade
+                    // old inputs or resurrect a revoked/re-enabled grant.
+                    AttachProjectAccess(session);
+                    if (session.ProjectGrant == null) return null;
+                }
                 session.Parent = message.Number("reply_to");
                 if (session.TaskId > 0 && db.One(@"SELECT 1 FROM room_dispatches d JOIN tasks t ON t.id=d.task_id
                     WHERE d.job_id=? AND d.task_id=? AND d.result IS NULL AND d.reader=? AND t.owner=d.reader

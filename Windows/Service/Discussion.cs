@@ -15,7 +15,7 @@ namespace AgentRoom
             public List<Map> Members;
             public List<Map> Addressees, FilePlans;
             public Dictionary<string, string[]> WorkDirectories;
-            public string WriteRoot;
+            public string WriteRoot, ProjectGrant;
             public bool Optional, Skipped, Sent, FromCard;
             public bool NativePrepared, NativeQueued;
             public bool Alignment { get { return Mode == "align_share" || Mode == "align_join"; } }
@@ -51,6 +51,7 @@ namespace AgentRoom
             public readonly HashSet<string> Lookups = new HashSet<string>();
             public readonly HashSet<int> Fetched = new HashSet<int>();
             public readonly HashSet<string> SentQuestions = new HashSet<string>();
+            public readonly HashSet<string> ContactRoutes = new HashSet<string>();
             public bool Yielding, WaitClarified;
             public int InvalidRequests;
 

@@ -47,7 +47,7 @@ namespace AgentRoom
         // Addressing the user message and allowing peer contact are separate.
         // A private assignment has one initial recipient even when discussion is on.
         void StartDiscussion(Map message, Map req, Map result, List<Map> taskRecipients = null, int taskId = 0,
-            string writeRoot = null)
+            string writeRoot = null, bool fromPanel = false)
         {
             object roster;
             var selection = req.TryGetValue("speakers", out roster) ? roster as IList : null;
@@ -110,6 +110,12 @@ namespace AgentRoom
                     session.Addressees = direct;
                     session.WorkDirectories = directories;
                     session.WriteRoot = writeRoot;
+                    if (fromPanel && !syncTasks && writeRoot == null && message.Text("agent") == "web")
+                    {
+                        AttachProjectAccess(session);
+                        if (session.ProjectGrant != null && taskId == 0 && !req.ContainsKey("work_bindings"))
+                            throw new InvalidOperationException("请刷新房间后核对最新的项目写入授权。");
+                    }
                     session.Scope = scope;
                     if (message.Text("kind") == "task")
                     {
@@ -119,7 +125,7 @@ namespace AgentRoom
                     }
                     if (syncTasks) session.TaskUpdates = (List<Map>)session.Speaker["pending_tasks"];
                     if (!syncTasks) RememberDelivery(session);
-                    if (!syncTasks && session.WriteRoot == null) SaveInbox(session);
+                    if (!syncTasks && (session.WriteRoot == null || session.ProjectGrant != null)) SaveInbox(session);
                     added.Add(session);
                 }
                 queuedDiscussions.AddRange(added);
@@ -398,12 +404,21 @@ namespace AgentRoom
                         lock (sync)
                         {
                             if (!IsCurrent(session, ticket) || !Active(job, pinned)) return;
-                            var actor = session.Speaker;
-                            if (!session.FromCard || session.Peer || session.TaskId == 0 ||
-                                !Paths.Same(EditablePrimary(actor, EffectiveWorkPaths(actor)), session.WriteRoot))
-                                throw new InvalidOperationException("工作目录已变化，请重新核对任务的写入范围。");
+                            CheckWriteAccess(session);
                         }
-                        if (!rpc.TryDeliverWorkspaceTask(target, clientId, prompt, MemberId.Parse(profile), session.WriteRoot))
+                        // Serialize the final authorization check and the write
+                        // to stdin with revocation. Never wait for RPC under the lock.
+                        Action<Action> submit = send => {
+                            lock (sync)
+                            {
+                                if (!IsCurrent(session, ticket) || !Active(job, pinned) || session.Cancelled)
+                                    throw new InvalidOperationException("本次工作已取消。");
+                                CheckWriteAccess(session);
+                                send();
+                            }
+                        };
+                        if (!rpc.TryDeliverWorkspaceTask(target, clientId, prompt, MemberId.Parse(profile),
+                            session.WriteRoot, session.ProjectGrant != null, submit))
                         {
                             lock (sync)
                             {
@@ -518,7 +533,7 @@ namespace AgentRoom
             // Renew only with fresh evidence for this exact queue item/turn.
             long now = Shared.Now;
             if (now - (long)job["updated_at"] > 60000)
-                db.Query("UPDATE room_jobs SET updated_at=? WHERE id=? AND ended=0 AND stage IN ('talk_wait','talk_read')", now, job["id"]);
+                db.Query("UPDATE room_jobs SET updated_at=? WHERE id=? AND ended=0 AND stage IN ('talk_wait','talk_read','contact_wait')", now, job["id"]);
         }
 
         // The listener reports busy only before preparing a native input.

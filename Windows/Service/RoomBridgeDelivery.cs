@@ -9,9 +9,9 @@ namespace AgentRoom
         // Existing members use the immutable project recorded at membership.
         // A renamed or closed Desktop project must not break ordinary delivery.
         string AskBridge(Map job, string workspace, string thread, string profile, string prompt,
-            Discussion session, Func<bool> current)
+            Discussion session, Func<bool> current, bool contactMessage = false)
         {
-            bool invitation = session == null;
+            bool invitation = session == null && !contactMessage;
             bool automatic = CodexBridge.Automatic(workspace);
             string title = invitation && !automatic ? DesktopTarget.Resolve(workspace, thread, profile, true).Title : "";
             string project;
@@ -30,7 +30,7 @@ namespace AgentRoom
                 { "model", member.Model }, { "effort", member.Effort } };
             if (automatic) query["enrollment"] = enrollment;
             var send = new Map(query) { { "prompt", prompt }, { "title", title },
-                { "progress", invitation ? "" : session.BoardMarker ?? "" } };
+                { "progress", session == null ? "" : session.BoardMarker ?? "" } };
             send["op"] = automatic && invitation ? "invite" : "send";
             if (automatic && invitation) send["stamp"] = CodexBridge.Stamp(workspace);
             bool dispatched = false, read = false, completed = false;
@@ -79,9 +79,13 @@ namespace AgentRoom
                         if (!current()) return null;
                         var row = db.One("SELECT * FROM room_jobs WHERE id=? AND ended=0", job["id"]);
                         if (row == null) return null;
-                        if (!invitation && state != "pending") MarkSent(session);
-                        if (!invitation && state == "queued") { session.NativeQueued = true; ExtendTask(row); }
-                        if (!invitation && read && state != "pending")
+                        // Long workbench replies can outlive the initial timeout.
+                        // Only renew on proof of this exact queue item or turn.
+                        if (row.Text("category") == "workbench" && (state == "queued" || state == "read"))
+                            ExtendTask(row);
+                        if (session != null && state != "pending") MarkSent(session);
+                        if (session != null && state == "queued") { session.NativeQueued = true; ExtendTask(row); }
+                        if (session != null && read && state != "pending")
                         {
                             Acknowledge(session, row);
                             ObserveProgress(session, reply.Rows("milestones").Take(16).Select(m => m.Text("text")));

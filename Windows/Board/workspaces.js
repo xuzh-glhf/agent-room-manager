@@ -57,6 +57,7 @@ const roomWorkspaces = (() => {
           findMachine(draft.machine.id)?.version !== draft.machine.version) {
         draft.stale = true;
         $('workspace-save').disabled = true;
+        $('project-access-toggle').disabled = true;
         error('成员或目录已在其他窗口变化。请保留输入，关闭后重新打开。');
       }
     }
@@ -70,9 +71,78 @@ const roomWorkspaces = (() => {
     const scope = actor.mode === 'custom' ? '单独设置' : actor.mode === 'native' ? '原对话' : '跟随机器';
     const button = action('', () => open(actor), 'link workspace-member');
     button.append(icon('folder'), el('span', '', paths.length ? summary(paths) : '工作目录 · ' + scope));
-    button.title = [scope, details(paths) || actor.cwd || actor.project, '点击设置工作目录'].filter(Boolean).join('\n');
-    button.setAttribute('aria-label', '设置' + activityName(actor.name) + '的工作目录');
+    if (actor.user_write) button.append(el('small', 'workspace-grant', '主目录可写'));
+    button.title = [scope, details(paths) || actor.cwd || actor.project, actor.user_write ? '用户直接派发时主目录可写，点击可撤销' : '点击设置工作目录'].filter(Boolean).join('\n');
+    button.setAttribute('aria-label', '设置' + activityName(actor.name) + '的工作目录' + (actor.user_write ? '，已授权主目录写入' : ''));
     container.append(button);
+    if (actor.can_contact || actor.workbenches?.length) {
+      const count = actor.workbenches?.filter(item => item.verified).length || 0;
+      container.append(action('联系工作台' + (count ? ' · ' + count : ''), () => openWorkbench(actor), 'link workspace-member'));
+    }
+  }
+
+  function openWorkbench(actor) {
+    const dialog = $('workbench-dialog'), select = $('workbench-target');
+    const status = message => { $('workbench-error').textContent = message || ''; };
+    const load = $('workbench-load'), link = $('workbench-link');
+    let waiting = false;
+    function controls(on) {
+      waiting = on;
+      for (const node of dialog.querySelectorAll('button,select')) node.disabled = on;
+      link.disabled = on || !select.value;
+    }
+    $('workbench-sender').textContent = '发信成员 · ' + activityName(actor.name) + ' · ' + actor.project;
+    $('workbench-close').onclick = () => dialog.close();
+    dialog.oncancel = e => { if (waiting) e.preventDefault(); };
+    $('workbench-choice').hidden = true;
+    load.hidden = !actor.can_contact;
+    select.replaceChildren(new Option('请选择已有对话', ''));
+    const apply = async (op, data) => {
+      if (waiting) return;
+      controls(true);
+      status();
+      try {
+        const result = await api('workbench.' + op, { id: actor.id, binding: actor.binding, confirm: true, ...data });
+        dialog.close();
+        notify(result.request ? '已提交工作台联系请求 #' + result.request.id + '，请查看请求记录。' : '已解除工作台联系。');
+        refresh(true);
+      } catch (err) { status(err.message || '未核实结果，请查看请求记录后再试。'); }
+      finally { controls(false); }
+    };
+    $('workbench-list').replaceChildren(...(actor.workbenches || []).map(item => {
+      const row = el('div');
+      row.append(el('strong', '', item.title + ' · ' + (!item.online ? '离线' : item.verified ? '已验证' : '待验证')));
+      if (actor.can_contact) row.append(action('核对通信', () => apply('check', { route: item.route })));
+      row.append(action('解除联系', () => apply('unlink', { route: item.route })));
+      return row;
+    }));
+    load.onclick = async () => {
+      if (waiting) return;
+      controls(true);
+      status();
+      load.textContent = '正在核对监听器目录…';
+      $('workbench-choice').hidden = true;
+      try {
+        const catalog = await api('invite.catalog', { external: true, refresh: true, ssh: false });
+        const linked = new Set((actor.workbenches || []).map(item => item.work_target).filter(Boolean));
+        const list = (catalog.other_threads || []).filter(t => t.bridge && t.work_scope === actor.machine &&
+          !t.in_room && !linked.has(t.work_target));
+        if (!list.length) throw new Error('此监听器下没有可新增的对话。已入房或已关联的工作台不在列表内。');
+        select.replaceChildren(new Option('请选择已有对话', ''), ...list.map((t, i) =>
+          new Option(t.project + ' · ' + t.title + ' · ' + t.id.slice(-6), String(i + 1))));
+        select.onchange = () => { link.disabled = !select.value; };
+        link.onclick = () => {
+          const target = list[Number(select.value) - 1];
+          if (target) apply('link', { session: catalog.session, workspace: target.workspace, target: target.id,
+            title: target.title, profile: target.profile });
+        };
+        $('workbench-choice').hidden = false;
+      } catch (err) { status(err.message || '目录暂时不可用。'); }
+      finally { load.textContent = '选择同机 Codex 对话'; controls(false); }
+    };
+    status();
+    controls(false);
+    dialog.showModal();
   }
 
   function preview(id, title, paths, fallback, note = '') {
@@ -102,7 +172,8 @@ const roomWorkspaces = (() => {
     $('task-write-label').hidden = !actor?.can_write_task;
     if (!machine) return preview('task-workspace');
     preview('task-workspace', caption(machine) + ' · ' + (actor.mode === 'custom' ? '单独设置' : '工作目录'),
-      effective(actor, machine), actor.cwd || '沿用原对话');
+      effective(actor, machine), actor.cwd || '沿用原对话',
+      actor.user_write ? '本次可写入已授权的主目录。附加目录沿用原权限。' : '');
   }
 
   function invitation(manual, ag, existing, chosen) {
@@ -151,7 +222,7 @@ const roomWorkspaces = (() => {
       (remote ? '远程路径由成员接到任务后核实。' : '可按 Ctrl 多选文件夹。');
     $('workspace-effect').textContent = (personal || remote ? '下次派发时生效。' :
       '新建本机 Codex 对话会使用这些目录启动。') +
-      '已有对话和 Antigravity 保留原项目与权限。排队中的任务沿用原设置。';
+      '仅设置目录不会扩大权限。修改生效目录会撤销对应的项目写入授权。';
     $('workspace-input').value = '';
     $('workspace-save').disabled = false;
     error();
@@ -173,6 +244,7 @@ const roomWorkspaces = (() => {
     $('workspace-add').hidden = !canEdit;
     $('workspace-reset').hidden = draft.personal ? draft.mode === 'inherit' : !paths.length;
     $('workspace-reset').textContent = draft.personal ? '跟随机器' : '清空目录';
+    drawAccess();
     if (!paths.length) {
       const info = el('p', 'workspace-original');
       const original = draft.personal ? draft.item.cwd : draft.machine.project;
@@ -211,6 +283,33 @@ const roomWorkspaces = (() => {
       }
       list.append(row);
     });
+  }
+
+  function savedSelection() {
+    if (!draft?.personal || draft.item.mode !== draft.mode || draft.stale) return false;
+    return !editable() || (!$('workspace-input').value.trim() &&
+      JSON.stringify(draft.paths) === JSON.stringify(draft.item.paths));
+  }
+
+  function drawAccess() {
+    const box = $('project-access');
+    draft.confirmGrant = false;
+    const actor = draft.item;
+    box.hidden = !draft.personal || actor.client !== 'codex' || draft.machine.remote;
+    if (box.hidden) return;
+    const enabled = !!actor.user_write;
+    box.dataset.enabled = String(enabled);
+    const saved = savedSelection();
+    $('project-access-state').textContent = enabled ? '已启用' : '沿用原权限';
+    $('project-access-path').textContent = actor.can_write_user ? effective(actor, draft.machine)[0] : '';
+    $('project-access-note').textContent = !saved || !actor.can_write_user
+      ? (enabled ? '更改目录将自动撤销授权。' : '') + '请先保存主目录，重新打开后再授权。'
+      : '仅限你在本房间直接发送的消息和派发的任务。用原对话的临时分支处理，结果保存在房间。其他成员、管理员派发和自动讨论不获得此权限。' +
+        (enabled ? '撤销后不再启动新的写入回合，已开始的工作不受影响。' : '保留 Codex 沙箱和审批。');
+    const toggle = $('project-access-toggle');
+    toggle.hidden = !saved || !actor.can_write_user;
+    toggle.disabled = pending || draft.stale;
+    toggle.textContent = enabled ? '撤销写入授权' : '授权主目录写入';
   }
 
   function setMode(mode) {
@@ -265,11 +364,36 @@ const roomWorkspaces = (() => {
     $('workspace-form').setAttribute('aria-busy', String(on));
     for (const control of $('workspace-form').querySelectorAll('button,textarea')) control.disabled = on;
     $('workspace-save').disabled = on || !!draft?.stale;
+    $('project-access-toggle').disabled = on || !!draft?.stale;
   }
 
   function setup() {
     const dialog = $('workspace-dialog');
     const input = $('workspace-input');
+    input.oninput = () => { if (draft) drawAccess(); };
+    $('project-access-toggle').onclick = async () => {
+      if (pending || !savedSelection() || !draft.item.can_write_user) return;
+      const actor = draft.item;
+      if (!actor.user_write && !draft.confirmGrant) {
+        draft.confirmGrant = true;
+        $('project-access-toggle').textContent = '确认授权给此成员';
+        $('project-access-note').textContent = '授权后，本成员可在处理你今后的消息和任务时写入上方主目录，直至撤销或目录变更。附加目录不扩权。如需放弃，点击取消。';
+        return;
+      }
+      const enabled = !actor.user_write;
+      busy(true);
+      error();
+      try {
+        await api('workspaces.access', { id: actor.id, version: actor.version, binding: actor.binding,
+          primary: effective(actor, draft.machine)[0], machine_version: draft.machine.version, enabled });
+        dialog.close();
+        notify(enabled ? '已为此成员启用主目录写入。' : '已撤销此成员的项目写入授权。');
+        refresh(true);
+      } catch (err) {
+        drawAccess();
+        error(err.message || '未收到授权结果，请重新打开核对。');
+      } finally { busy(false); }
+    };
     $('workspace-close').onclick = $('workspace-cancel').onclick = () => dialog.close();
     dialog.oncancel = event => { if (pending) event.preventDefault(); };
     dialog.onclose = () => { draft = null; };
