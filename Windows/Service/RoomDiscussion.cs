@@ -311,7 +311,7 @@ namespace AgentRoom
                     RecordTaskReport(session, report, messageId);
                     RecordBacklog(session, report, messageId);
                     RecordConclusions(session, report, messageId);
-                    if (!session.Peer) RecordFileExchange(session, report, messageId);
+                    RecordFileExchange(session, report, messageId);
                 };
                 // The MCP discussion.reply path already owns a transaction.
                 if (result == null) Atomic(publish);
@@ -401,6 +401,9 @@ namespace AgentRoom
                     rpc.Cancelled = () => session.Cancelled;
                     if (session.WriteRoot != null)
                     {
+                        if (session.ProjectGrant != null)
+                            rpc.ReviewFileCommand = (request, answer) =>
+                                ReviewFileCommand(session, ticket, job, pinned, request, answer);
                         lock (sync)
                         {
                             if (!IsCurrent(session, ticket) || !Active(job, pinned)) return;

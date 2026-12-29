@@ -74,14 +74,21 @@ namespace AgentRoom
         {
             // Bind both ends to the precise membership, including re-invites.
             // A follow-up can continue via a direct user reply to a receipt.
+            // A peer reply may see only the specific sender's record when
+            // both ends were addressed in the same original user request.
+            var source = session.Peer ? session.Requester : session;
+            var reader = session.Speaker.Text("reader");
+            if (source == null || source.Peer || (session.Peer && (session.Origin == null ||
+                !Endpoints(source).Any(m => m.Text("reader") == reader)))) return new List<Map>();
             var result = db.Query(@"SELECT f.* FROM room_file_steps f WHERE f.message IN
                 (SELECT max(message) FROM room_file_steps WHERE offer IN
                     (SELECT offer FROM room_file_steps WHERE topic=? OR message=?) GROUP BY offer)
                 AND (f.sender=? OR f.receiver=?) ORDER BY f.message DESC LIMIT 12",
-                session.Topic, session.Parent, session.Speaker["reader"], session.Speaker["reader"]);
+                source.Topic, source.Parent, reader, reader);
             if (result.Count == 0) return result;
             var channels = Speakers().ToDictionary(m => m.Text("reader"), TaskContact);
-            return result.Where(row => StillPaired(row, channels)).ToList();
+            return result.Where(row => StillPaired(row, channels) && (!session.Peer ||
+                row.Text("sender") == session.Origin.Text("reader") && row.Text("receiver") == reader)).ToList();
         }
 
         static bool StillPaired(Map row, Dictionary<string,string> channels)
@@ -107,15 +114,11 @@ namespace AgentRoom
             var endpoints = Endpoints(session).ToList();
             if (endpoints.Count > 1)
                 rule += "同机共享目录先分工，修改前重读并保留他人改动。";
-            if (session.FilePlans.Count == 0 && !endpoints.Any(p => MachineKey(p) != MachineKey(session.Speaker)))
-                return rule + "跨机先约定，不能套用对方路径。";
-            rule += "仅用户需要跨机交接时，用 board.locations 核对双方，先商定文件、目标、方法和校验。" +
-                "仅限获准项目文件和可信通道，遵守审批，不含凭据，不覆盖或远程执行。";
-            if (endpoints.Any(p => MachineKey(p) != MachineKey(session.Speaker)))
-                rule += @"发送方先附 {""transfer"":{""op"":""offer"",""to"":""接收方agent"",""file"":""源相对路径"",""destination"":""目标相对路径"",""method"":""sftp"",""direction"":""push"",""sha256"":""实测摘要""}}。";
-            return rule + "method 可选 scp/sftp/rsync/shared/https。此后用 transfer 的 op 和 board.transfers 中的 id。" +
-                "接收方先 accept 或 decline。只有看到 accepted 才按约定用命令行传输。push 由发送方上传报 sent，pull 由接收方下载。" +
-                "接收端实测后报 verify 并附 sha256，失败报 failed。";
+            rule += MemberId.DirectTransfer;
+            if (session.FilePlans.Count > 0 || endpoints.Any(p => MachineKey(p) != MachineKey(session.Speaker)))
+                rule += "旧版 offer / accept 仅作记录，不再等待。拉取由接收方发起，推送由发送方发起，已有约定可复用。" +
+                    "用正文报告实际字节数和校验结果，受阻说清哪一步。勿把提交申请当作交付。";
+            return rule;
         }
 
         static bool RelativeArtifact(string value)
@@ -133,9 +136,17 @@ namespace AgentRoom
 
         void RecordFileExchange(Discussion session, Map report, int message)
         {
+            if (session.AnnotationError != null)
+            {
+                CardReceipt(session, message, 0, session.TransferError ? "transfer" : "annotation", "rejected", session.AnnotationError);
+                return;
+            }
             if (!report.ContainsKey("transfer")) return;
             var action = report.Child("transfer");
-            Action<string> reject = detail => CardReceipt(session, message, 0, "transfer", "rejected", detail);
+            Action<string> reject = detail => CardReceipt(session, message, 0, "transfer", "rejected",
+                detail + "。此回执只影响旧版记录，成员可按已有用户授权自行直传。");
+            if (session.Peer && (session.FilePlans.Count == 0 || action.Text("op") == "offer"))
+            { reject("同伴回复只能更新双方已有的交接记录"); return; }
             string actor = session.Speaker.Text("reader"), op = action.Text("op");
             if (!session.CardActionsAllowed || !Endpoints(session).Any(p => p.Text("reader") == actor))
             { reject("仅限本次用户指令的直接收件人"); return; }
@@ -162,7 +173,7 @@ namespace AgentRoom
                     { "filename", source }, { "destination", destination }, { "method", method },
                     { "direction", direction }, { "digest", digest } };
                 state = "offered";
-                detailText = "等待 " + MemberTitle(names.Display(peer.Text("reader"))) + " 确认 · " + method +
+                detailText = "已记录与 " + MemberTitle(names.Display(peer.Text("reader"))) + " 的交接意向，按约定直传 · " + method +
                     (direction == "push" ? " 推送" : " 拉取") + " · " + Short(source, 50) + " → " + Short(destination, 50);
             }
             else
@@ -171,14 +182,14 @@ namespace AgentRoom
                 if (plan == null || action.Keys.Except(op == "verify" ? new[] { "op", "id", "sha256" } : new[] { "op", "id" }).Any() ||
                     !StillPaired(plan, Speakers().ToDictionary(m => m.Text("reader"), TaskContact)) ||
                     db.One("SELECT max(message) AS last_step FROM room_file_steps WHERE offer=?", plan["offer"]).Number("last_step") != plan.Number("message"))
-                { reject("交接记录或成员已变化，请回复最新交接消息"); return; }
+                { reject("未找到匹配的有效交接记录"); return; }
                 string previous = plan.Text("state");
                 bool receiver = plan.Text("receiver") == actor, push = plan.Text("direction") == "push";
                 if (op == "accept" && receiver && previous == "offered")
                 { state = "accepted"; detailText = "接收方已确认 · 等待" + (push ? "发送方推送" : "接收方拉取"); }
-                else if (op == "sent" && !receiver && push && previous == "accepted")
+                else if (op == "sent" && !receiver && push && (previous == "offered" || previous == "accepted"))
                 { state = "sent"; detailText = "发送方已报告传输 · 等待接收方校验"; }
-                else if (op == "verify" && receiver && previous == (push ? "sent" : "accepted") &&
+                else if (op == "verify" && receiver && (previous == "offered" || previous == "accepted" || previous == "sent") &&
                     Regex.IsMatch(digest, @"\A[0-9a-f]{64}\z"))
                 {
                     bool matched = digest == plan.Text("digest");
@@ -189,7 +200,7 @@ namespace AgentRoom
                 { state = "declined"; detailText = "接收方已拒绝"; }
                 else if (op == "failed" && (previous == "offered" || previous == "accepted" || previous == "sent"))
                 { state = "failed"; detailText = "交接中止"; }
-                else { reject("请按发送方提议、接收方确认、传输、接收方校验的顺序办理"); return; }
+                else { reject("回执与交接状态、参与方或摘要格式不符"); return; }
             }
             db.Query(@"INSERT INTO room_file_steps(message,offer,topic,sender,receiver,source_key,target_key,
                 filename,destination,method,direction,digest,state) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",

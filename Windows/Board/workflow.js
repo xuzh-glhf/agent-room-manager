@@ -199,7 +199,8 @@ const roomWorkflow = (() => {
       const decision = state.snapshot.decisions.find(d => d.id === row.decision_id);
       const prefix = row.decision_id ? '决策 #' + row.decision_id + ' · ' : row.task_id ? '任务 #' + row.task_id + ' · ' : row.action === 'transfer' && receipts.length > 1 ? '文件交接 · ' : '';
       const rejected = row.outcome === 'rejected';
-      const result = rejected ? (row.action === 'claim' ? '未认领' : '未更新') + '（' + row.detail + '）' : row.detail;
+      const rejectedLabel = row.action === 'claim' ? '未认领' : row.action === 'transfer' ? '未登记' : '未更新';
+      const result = rejected ? rejectedLabel + '（' + row.detail + '）' : row.detail;
       const style = 'card-feedback ' + (rejected || row.outcome === 'blocked' ? 'rejected' : 'recorded');
       const chip = decision ? action(prefix + result, () => showDecision(decision.id), style) : task ? action(prefix + result, () => showTask(task.id), style) : el('span', style, prefix + result);
       chip.title = [task?.title || decision?.title, row.version && '操作时版本 v' + row.version].filter(Boolean).join(' · ');

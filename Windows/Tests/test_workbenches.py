@@ -16,7 +16,7 @@ import uuid
 from contextlib import closing
 
 from test_admin import PROJECT
-from test_collaboration import annotate, payload
+from test_collaboration import WRITER, annotate, payload
 
 
 SENDER = '00000000-0000-4000-8000-000000000070'
@@ -160,13 +160,16 @@ $data=[Text.Encoding]::UTF8.GetBytes([Console]::In.ReadToEnd())
 
 
 class WorkbenchTests:
-    def test_listener_workbench_delivery(self):
+    def paired_member(self, with_receiver=False):
         self.room_bin = self.room_bin.parent / 'test-bridge' / 'room.exe'
         self.env.update(ROOM_MANAGER_CLI=str(self.room_bin), CODEX_HOME=str(self.root / 'codex-home'))
         host = Loopback(self.registry.parent)
         self.addCleanup(host.close)
         host.pair()
-        self.setup_admin()
+        if with_receiver:
+            self.bind_team()
+        else:
+            self.setup_admin()
 
         def directory():
             listing = self.board('invite.catalog', external=True, refresh=True)
@@ -180,8 +183,62 @@ class WorkbenchTests:
         source = threads[SENDER]
         invite = self.board('invite.add', mode='existing', client='codex', model=source['model'],
                             effort=source['effort'], session=session, workspace=source['workspace'], target=SENDER)
-        self.judge(self.pickup()[0])
+        self.judge(self.pickup(index=1 if with_receiver else 0)[0])
         self.finished(invite['request']['id'], 'joined')
+        return host, directory
+
+    def test_transfer_between_members_needs_no_admin_or_accept(self):
+        host, _ = self.paired_member(with_receiver=True)
+        # Leave onboarding unanswered. An occupied admin must not block
+        # conversations between the two confirmed members.
+        _, onboarding = self.pickup(index=2)
+        self.assertEqual(onboarding['category'], 'alignment')
+        digest = hashlib.sha256(b'fixture').hexdigest()
+        peer_data = []
+        forwards = []
+
+        def sender(req):
+            forwards.append(req['prompt'])
+            if len(forwards) > 1:
+                return '已收到校验结果。'
+            return annotate(req['prompt'], '文件已就绪。',
+                            transfer=dict(op='offer', to=WRITER, file='out/report.txt', destination='in/report.txt',
+                                          method='sftp', direction='pull', sha256=digest),
+                            ask=dict(to=WRITER, body='请按约定核对摘要。'))
+
+        def receiver(prompt):
+            data = payload(prompt)
+            if 'peer_request' not in data:
+                return '已看到交接约定。'
+            peer_data.append(data)
+            records = data['board'].get('transfers', [])
+            if not records:
+                return '未找到双方的记录。'
+            # This is a report of the native tool result. The room never
+            # runs a file command or requires a prior accept message.
+            return annotate(prompt, '已按约定从可信来源拉取，摘要一致。',
+                            transfer=dict(op='verify', id=records[0]['id'], sha256=digest))
+
+        host.answer = sender
+        self.native.reply = receiver
+        recipients = [row['name'] for row in self.board()['speakers']]
+        before = (self.root / 'codex.jsonl').read_bytes()
+        self.board('post', body='@所有智能体 按约定交接报告。', speakers=recipients, discussion='allow')
+        self.eventually(lambda: len(forwards) >= 2, seconds=40)
+        self.eventually(lambda: all(row['ended'] for row in self.board()['requests'] if row['category'] == 'discussion'))
+        self.assertEqual((self.root / 'codex.jsonl').read_bytes(), before)
+        self.assertEqual(len(peer_data), 1)
+        self.assertEqual(peer_data[0]['board']['transfers'][0]['sha256'], digest)
+        self.assertIn('无需 RoomAdmin', forwards[0])
+        self.assertNotIn('只有看到 accepted', forwards[0])
+        self.assertEqual(payload(forwards[1])['board']['transfers'][0]['state'], 'verified')
+        with closing(sqlite3.connect(self.home / 'room.db')) as db:
+            self.assertEqual(list(db.execute('SELECT state FROM room_file_steps ORDER BY message')),
+                             [('offered',), ('verified',)])
+        self.assertNotIn('[[room:board:', str(self.board()['messages']))
+
+    def test_listener_workbench_delivery(self):
+        host, directory = self.paired_member()
         member, = self.board()['workspaces']['members']
         self.assertTrue(member['can_contact'])
         session, threads = directory()
@@ -235,6 +292,12 @@ class WorkbenchTests:
         dispatch()
         self.assertEqual(calls, [SENDER, TARGET, SENDER])
         first, to_target, final = host.sent[sent:]
+        for delivery in (first, to_target, final):
+            self.assertIn('subagent', delivery['prompt'])
+        for delivery in (first, final):
+            self.assertIn('SFTP', delivery['prompt'])
+            self.assertIn('无需 RoomAdmin', delivery['prompt'])
+            self.assertNotIn('只有看到 accepted', delivery['prompt'])
         self.assertEqual(payload(first['prompt'])['board']['collaboration']['workbenches'],
                          [dict(route=key, title=contact['title'])])
         self.assertEqual(payload(to_target['prompt'])['body'], '请给出结论')

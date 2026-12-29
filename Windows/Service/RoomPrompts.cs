@@ -22,7 +22,7 @@ namespace AgentRoom
             "交接只附必要的消息编号，缺资料按编号补读。任务外已绑定本房间本人身份时，可用 MCP 的 room_peers、room_ask、room_discuss、room_answers 或对应 CLI 主动交流，勿轮询。\n" +
             NativeCommunication + "只读或代收不等于发出，按实际投递与回执报告。遵守客户端授权要求。\n" +
             "共享任务一人主责，协作者追加依据。实质进度及时更新，交付后由用户验收。共享决策区分候选、成员共识与用户确认。个人卡仅本人和用户可见。" +
-            "只操作所在机器有权访问的目录，同目录先分工，跨机先约定再按权限传输。";
+            "只操作所在机器有权访问的目录，同目录先分工。" + MemberId.NativeDelegation + MemberId.DirectTransfer;
 
         // Keep names, titles and other user-provided strings in the JSON data.
         // A room may share the very same native conversation with another room.
@@ -53,7 +53,7 @@ namespace AgentRoom
             var board = WorkflowData(session);
             data["board"] = board;
             return RoomProtocol + " · " + TurnLabel(session) + "\n" + WorkPrinciple +
-                "沿用原项目工具、权限与审批。直接处理，无需复述规则。" + NativeCommunication +
+                "沿用原项目工具、权限与审批。直接处理，无需复述规则。" + NativeCommunication + MemberId.NativeDelegation +
                 "区分可读、可发与已送达。缺发送工具时说明限制，不替对方执行。\n" +
                 instructions + WorkflowInstructions(session, board) + Shared.Json(data);
         }
@@ -93,7 +93,8 @@ namespace AgentRoom
                     }
                 }
                 if (session.Index > 0)
-                    rule += "本轮是新的临时分支，按本项工作的进度和回信续接，先核对已有文件，勿重复执行。";
+                    rule += "本轮是新的临时分支，按本项工作的进度和回信续接，先核对已有文件，勿重复执行。" +
+                        "previous_reads 是本项已补读的原文，omitted_reads 仅缺失时可按剩余额度再读一次。";
             }
             if (session.TaskId > 0)
                 rule += "只交付自己负责的部分，说明成果、依据及待解决的问题，交给用户验收。";
@@ -102,6 +103,8 @@ namespace AgentRoom
             if (session.Index == 0 && DeferredNewcomers().Contains(reader))
                 rule += "用户要求等目标明确再分工。已有目标时按本次要求协调，仍无目标就保持待定。";
             if (remote) rule += "你在远程主机，附件只有文件名。缺内容时先约定交接。";
+            if (session.ProjectGrant != null)
+                rule += "若本次传输需要沙箱外权限，可在主目录用原生工具申请单条 sftp 或 scp 命令审核。说明来源、目标及校验，未获准则说明实际阻碍。";
             return WorkPrompt(session, data, rule);
         }
 

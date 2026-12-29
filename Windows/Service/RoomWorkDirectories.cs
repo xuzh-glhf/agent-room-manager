@@ -278,7 +278,7 @@ namespace AgentRoom
                 var drive = new DriveInfo(root.Substring(0, 3));
                 if (drive.DriveType == DriveType.Network || drive.DriveType == DriveType.Unknown ||
                     drive.DriveType == DriveType.NoRootDirectory)
-                    throw new ArgumentException("请选择本机磁盘上的目录。跨机器共享请使用文件交接。");
+                    throw new ArgumentException("请选择本机磁盘上的目录。跨机器传输请由成员通过已有可信连接直接办理。");
                 if (!Directory.Exists(root)) throw new ArgumentException("本机文件夹不存在或不可访问，请检查路径。");
                 Paths.NoLinks(root);
                 return root;

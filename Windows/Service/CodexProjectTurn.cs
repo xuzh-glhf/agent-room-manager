@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 namespace AgentRoom
 {
@@ -102,6 +103,23 @@ namespace AgentRoom
             public bool Read, Blocked;
             public long IdleSince;
             public readonly List<Map> Progress = new List<Map>();
+            readonly HashSet<string> commands = new HashSet<string>();
+
+            public bool CanReview(Map msg)
+            {
+                if (!Read || Status != null || msg.Text("method") != "item/commandExecution/requestApproval") return false;
+                var request = msg.Child("params");
+                string command = request.Text("command");
+                var choices = request.ContainsKey("availableDecisions") ? request["availableDecisions"] as IList : null;
+                // A match only offers the user a review. Never use a command
+                // string or an agent-provided reason to authorize execution.
+                return request.Text("threadId") == Thread && request.Text("turnId") == Turn &&
+                    request.Text("environmentId") == "local" && request.Text("kind") == "command" &&
+                    commands.Contains(request.Text("itemId")) && choices != null && choices.Contains("accept") &&
+                    request.Text("additionalPermissions") == "" && request.Text("networkApprovalContext") == "" &&
+                    command.Length <= 8192 && !Regex.IsMatch(command, @"[\p{Cf}\x00-\x08\x0b\x0c\x0e-\x1f\x7f]") &&
+                    Regex.IsMatch(command, @"(?i)(?:^|[\s'""\\/])(?:sftp|scp)(?:\.exe)?(?=$|[\s'""])");
+            }
 
             public void Bind(string id)
             {
@@ -123,9 +141,16 @@ namespace AgentRoom
                     if (method == "turn/completed") Status = turn.Text("status");
                     return;
                 }
+                if (method == "item/started" && Read && data.Text("turnId") == Turn)
+                {
+                    var started = data.Child("item");
+                    if (started.Text("type") == "commandExecution" && started.Text("id") != "")
+                        commands.Add(started.Text("id"));
+                }
                 if (method != "item/completed") return;
                 Bind(data.Text("turnId"));
                 var item = data.Child("item");
+                commands.Remove(item.Text("id"));
                 if (item.Text("type") == "userMessage")
                 {
                     if (item.Text("clientId") != Client)

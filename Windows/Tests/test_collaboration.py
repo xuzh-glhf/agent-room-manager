@@ -41,6 +41,59 @@ class CollaborationTests:
         self.assertIn('Agent Room 2.0', self.native.deliveries[0]['items'][0]['text'])
         return stop_listener
 
+    def test_native_delegation_and_direct_transfer_keep_old_reports_inert(self):
+        self.bind_team()
+        invitation = self.native.deliveries[0]['items'][0]['text']
+        calls = []
+        stale = '[[room:board:000000000000]]'
+
+        def reply(prompt):
+            calls.append(prompt)
+            if len(calls) == 1:
+                return '已生成结果。\n' + stale + json.dumps(dict(
+                    transfer=dict(op='offer'), todos=[dict(title='不能执行的待办')]))
+            if len(calls) == 2:
+                return '示例\n' + chr(96) * 3 + 'text\n' + stale + '{}\n' + chr(96) * 3
+            return annotate(prompt, '已自行下载，并核对摘要。', todos=[dict(title='检查文件摘要')])
+
+        self.native.reply = reply
+        for i in range(3):
+            post = self.board('post', body='@' + WRITER + ' 继续核对交付。', speakers=[WRITER])
+            self.finished(post['request']['id'], 'done')
+            board = self.board()
+            message = board['messages'][-1]
+            if i == 0:
+                self.assertEqual(message['body'], '已生成结果。')
+                receipt = message['task_feedback'][0]
+                self.assertEqual((receipt['action'], receipt['outcome']), ('transfer', 'rejected'))
+                self.assertIn('无需房间编号', receipt['detail'])
+                self.assertFalse(board['tasks'])
+            elif i == 1:
+                self.assertIn(stale, message['body'])
+                self.assertNotIn('task_feedback', message)
+            else:
+                self.assertEqual([card['title'] for card in board['tasks']], ['检查文件摘要'])
+        for prompt in [invitation] + calls:
+            self.assertIn('subagent', prompt)
+            self.assertIn('SFTP', prompt)
+            self.assertIn('无需 RoomAdmin', prompt)
+            self.assertNotIn('只有看到 accepted', prompt)
+        for prompt in calls:
+            self.assertEqual(payload(prompt)['board']['reply_marker'],
+                             re.search(r'\[\[room:board:[0-9a-f]{12}\]\]', prompt)[0])
+        # Archived bad annotations are clarified on the board without
+        # changing history, registering a transfer, or executing any action.
+        original = '旧说明\n' + stale + '{"transfer":{"op":"offer"}}'
+        with closing(sqlite3.connect(self.home / 'room.db')) as db, db:
+            db.execute('UPDATE messages SET body=? WHERE id=?', (original, message['id']))
+            db.execute('DELETE FROM room_task_feedback WHERE message_id=?', (message['id'],))
+        shown = self.board()['messages'][-1]
+        self.assertEqual(shown['body'], '旧说明')
+        self.assertEqual(shown['task_feedback'][0]['outcome'], 'rejected')
+        with closing(sqlite3.connect(self.home / 'room.db')) as db:
+            self.assertEqual(db.execute('SELECT body FROM messages WHERE id=?', (message['id'],)).fetchone()[0], original)
+            self.assertEqual(db.execute('SELECT count(*) FROM room_file_steps').fetchone()[0], 0)
+
     def test_peer_review_fetch_and_resume(self):
         self.bind_team(reviewer=True)
         self.assertFalse(any(actor['can_write_task'] for actor in self.board()['workspaces']['members']))
@@ -74,6 +127,8 @@ class CollaborationTests:
         self.assertEqual(len(calls), 4)
         peer = self.delivered('codex', 3)['input'][0]['text']
         self.assertIn('复核请求', peer)
+        self.assertIn('subagent', peer)
+        self.assertIn('SFTP', peer)
         review = payload(peer)['board']
         self.assertEqual(review['collaboration']['references'][0]['body'], selected['body'])
         self.assertEqual(review['related_task']['id'], calls[0]['task_id'])
@@ -834,6 +889,81 @@ class CollaborationTests:
         self.finished(ordinary['request']['id'], 'done')
         self.assertEqual(self.delivered('codex', 5)['threadId'], MEMBER)
 
+    def test_project_branch_retains_selected_originals_within_read_limit(self):
+        primary = self.project_fixture()
+        # Both originals fit the user input limit. Together they exceed
+        # the carry-over budget, so the older one gets an ID only.
+        hidden, large, small, latest = [self.board('post', body=text)['item'] for text in
+                                        ('无关消息不应被带入。', '原' * 8000, '已约定的来源和摘要。', '接收方的确认。')]
+        self.board('workspaces.access', **self.project_settings(primary))
+        settings = self.project_settings(primary, False)
+        (self.root / 'project-fetch.txt').write_text('\n'.join(json.dumps(dict(fetch=ids)) for ids in
+            ([large['id'], small['id']], [latest['id']], [large['id']])), encoding='utf-8')
+        post = self.board('post', body='@' + REVIEWER + ' 请接着核对。', speakers=[REVIEWER],
+                          work_bindings={REVIEWER: settings['binding']})
+        self.finished(post['request']['id'], 'done')
+        prompts = [self.delivered('codex', index)['input'][0]['text'] for index in range(2, 6)]
+        for prompt in prompts:
+            self.assertNotIn(hidden['body'], prompt)
+            self.assertIn('subagent', prompt)
+            self.assertIn('SFTP', prompt)
+        _, first, second, final = [payload(p)['board']['collaboration'] for p in prompts]
+        self.assertEqual([row['original']['body'] for row in first['inbox']], [large['body'], small['body']])
+        self.assertEqual([row['body'] for row in second['previous_reads']], [small['body']])
+        self.assertEqual(second['omitted_reads'], [large['id']])
+        self.assertEqual(second['inbox'][0]['original']['body'], latest['body'])
+        self.assertEqual(final['inbox'][0]['original']['body'], large['body'])
+        self.assertEqual(final['reads_left'], 2)
+        self.assertEqual({row['id'] for row in final['previous_reads']}, {small['id'], latest['id']})
+
+    def test_project_transfer_callback_is_local_one_time_and_revocable(self):
+        self.room_bin = self.room_bin.parent / 'test-review' / 'room.exe'
+        self.env.update(ROOM_MANAGER_CLI=str(self.room_bin))
+        primary = self.project_fixture()
+        self.board('workspaces.access', **self.project_settings(primary))
+        settings = self.project_settings(primary, False)
+        folder = self.root / '另一个项目'
+        dialog, choice = folder / 'dialog-open.flag', folder / 'test-decision.txt'
+
+        def submit(mode):
+            (self.root / 'project-command.txt').write_text(mode, encoding='utf-8')
+            post = self.board('post', body='@' + REVIEWER + ' 接收已约定的文件。', speakers=[REVIEWER],
+                              work_bindings={REVIEWER: settings['binding']})
+            return post['request']['id'], post['item']['id']
+
+        for index, mode in enumerate(('wrong-turn', 'unknown', 'other', 'outside')):
+            job, _ = submit(mode)
+            reply = self.delivered('review', index)
+            self.assertTrue('error' in reply or reply['result']['decision'] == 'decline')
+            self.finished(job, 'done')
+            self.assertFalse(dialog.exists())
+
+        for index, mode in enumerate(('no', 'yes', 'cancel', 'revoke'), 4):
+            dialog.unlink(missing_ok=True)
+            choice.unlink(missing_ok=True)
+            job, source = submit('correct')
+            event = self.eventually(lambda: next((a for a in self.board()['activity'] if
+                                    a.get('job') == job and a.get('review_key')), None))
+            self.assertEqual(event['state'], 'approval')
+            self.assertNotIn('sftp.exe', str(self.board()))
+            self.assertEqual(self.board()['receipt_progress'][str(source)][0]['state'], 'read')
+            key = event['review_key']
+            self.board('command.review', 409, id=job, key='stale')
+            self.board('command.review', 409, id=job, key=key, decision='accept')
+            self.assertFalse(dialog.exists())
+            self.board('command.review', id=job, key=key)
+            self.eventually(dialog.exists)
+            self.board('command.review', 409, id=job, key=key)
+            if mode == 'revoke':
+                self.board('workspaces.access', **settings)
+            elif mode == 'cancel':
+                self.board('request.cancel', id=job)
+            choice.write_text('no' if mode == 'no' else 'yes', encoding='utf-8')
+            result = self.delivered('review', index)
+            self.assertEqual(result['result']['decision'], 'accept' if mode == 'yes' else 'decline')
+            self.eventually(lambda: not any(a.get('job') == job for a in self.board()['activity']))
+            self.board('command.review', 409, id=job, key=key)
+
     def test_project_branch_reports_actual_client_activity(self):
         primary = self.project_fixture()
         self.board('workspaces.access', **self.project_settings(primary))
@@ -1087,6 +1217,8 @@ class CollaborationTests:
         pages = [item['items'][0]['text'] for item in self.native.deliveries[1:]]
         self.assertEqual(len(pages), 2)
         self.assertIn(preview['notice'], pages[0])
+        self.assertIn('subagent', pages[0])
+        self.assertIn('SFTP', pages[0])
         self.assertNotIn(preview['notice'], pages[1])
         self.assertEqual(payload(pages[0])['references'][0]['body'], evidence['body'])
         self.assertNotIn('references', payload(pages[1]))

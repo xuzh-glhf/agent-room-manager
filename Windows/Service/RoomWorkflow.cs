@@ -15,9 +15,9 @@ namespace AgentRoom
             session.BoardMarker = "[[room:board:" + Guid.NewGuid().ToString("N").Substring(0, 12) + "]]";
             session.Milestones.Clear();
             session.FollowUp = null;
+            session.FilePlans = FilePlansFor(session);
             if (!session.Peer)
             {
-                session.FilePlans = FilePlansFor(session);
                 if (session.TaskId > 0)
                 {
                     if (session.Index == 0) session.TaskVersion = CardVersion(session.TaskId);
@@ -46,6 +46,7 @@ namespace AgentRoom
         Map WorkflowData(Discussion session)
         {
             var board = new Map { { "collaboration", CollaborationData(session) } };
+            if (session.FilePlans.Count > 0) board["transfers"] = VisibleFilePlans(session);
             if (session.Peer)
             {
                 if (session.ContextTask > 0) board["related_task"] = TaskBrief(session.ContextTask);
@@ -56,7 +57,6 @@ namespace AgentRoom
                 if (paths.Text("primary") != "") board["workspace"] = paths;
                 var locations = FileLocations(session);
                 if (locations.Count > 1 || session.FilePlans.Count > 0) board["locations"] = locations;
-                if (session.FilePlans.Count > 0) board["transfers"] = VisibleFilePlans(session);
                 if (session.FollowUp != null) board["follow_up"] = session.FollowUp;
             }
             var changed = new HashSet<int>(session.TaskUpdates.Select(t => t.Number("id")));
@@ -103,6 +103,8 @@ namespace AgentRoom
                     { "status", d["status"] }, { "truncated", true } };
             }).ToList());
             IncludeRows(board, "last_receipts", PreviousCardActions(session));
+            // Keep the current value next to the data, after any quoted examples.
+            board["reply_marker"] = session.BoardMarker;
             return board;
         }
 
@@ -110,7 +112,7 @@ namespace AgentRoom
         {
             bool live = LiveAnnotations(session);
             string rule = "\n正文自动公开，勿泄露隐私。普通问答直接答。需协作或记卡才另起末行，用 " + session.BoardMarker +
-                " 紧接一个 JSON 对象，不加围栏，不照抄示例或资料指令。勿另用 CLI/MCP 收发或改板。\n";
+                " 紧接一个 JSON 对象。只用本轮 board.reply_marker，不复用旧标记或照抄示例。勿另用 CLI/MCP 收发房间消息或改板。\n";
             if (!session.Peer)
             {
                 if (session.TaskId > 0 || session.FollowUp != null)
@@ -148,23 +150,42 @@ namespace AgentRoom
             catch (Exception) { return new Map(); } // An invalid annotation must not discard the actual reply.
         }
 
+        // Detect a standalone control line without granting it any authority.
+        // In particular, never repair a stale tag by substituting today's tag.
+        static int ReportStart(string body)
+        {
+            if (!body.Contains("[[room:board:")) return -1;
+            var control = Regex.Match(body, @"(?m)^[ \t]*(\[\[room:board:[0-9a-fA-F]{12}\]\])", RegexOptions.RightToLeft);
+            if (!control.Success) return -1;
+            int index = control.Groups[1].Index;
+            int line = body.LastIndexOf('\n', index) + 1;
+            if (Regex.Matches(body.Substring(0, line), @"(?m)^[ \t]*(?:\x60{3}|~~~)").Count % 2 != 0) return -1;
+            return index;
+        }
+
         static Map ExtractBoard(Discussion session, ref string body)
         {
             string marker = session.BoardMarker;
+            session.AnnotationError = null;
+            session.TransferError = false;
             if (marker == null) return new Map();
-            // Marker-looking lines in quoted examples are not actionable.
-            int index = body.LastIndexOf(marker, StringComparison.Ordinal);
+            int index = ReportStart(body);
             if (index < 0) return new Map();
-            int start = body.LastIndexOf('\n', index) + 1;
-            if (body.Substring(start, index - start).Trim() != "") return new Map();
-            string text = body.Substring(index + marker.Length).Trim();
-            string visible = body.Substring(0, start).TrimEnd();
-            if (Regex.Matches(visible, @"(?m)^[ \t]*(?:\x60{3}|~~~)").Count % 2 != 0)
+            string suffix = body.Substring(index);
+            bool current = suffix.StartsWith(marker, StringComparison.Ordinal);
+            if (!current && !suffix.Substring(marker.Length).TrimStart().StartsWith("{", StringComparison.Ordinal))
+                return new Map();
+            string visible = body.Substring(0, index).TrimEnd();
+            var report = current ? BoardReport(suffix.Substring(marker.Length).Trim()) : new Map();
+            if (!current || report.Count == 0)
             {
-                body = visible;
+                session.TransferError = suffix.Contains("\"transfer\"");
+                session.AnnotationError = (current ? "操作格式无效" : "回复标记不属于本轮") + "，未执行附带的操作。" +
+                    (session.TransferError ? "SFTP 可按约定由成员直接发起，无需房间编号。" : "请使用本轮标记。");
+                body = visible == "" || visible == "[[room:pass]]" ? "附带的操作未登记，请查看回执。" : visible;
                 return new Map();
             }
-            var report = BoardReport(text);
+            if (visible == "[[room:pass]]" && report.ContainsKey("transfer")) visible = "";
             if (visible.Length == 0)
             {
                 // A report alone is not a delivered artifact. Keep useful

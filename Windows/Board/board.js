@@ -731,7 +731,8 @@ function renderActivity(snapshot) {
     const node = el('div', 'attention-row ' + signal.state);
     const place = signal.client || '对应客户端';
     const instructions = {
-      approval: signal.project_branch ? '临时工作分支正在等待 Codex 审核。房间不会代为批准。' :
+      approval: signal.review_key ? 'Codex 请求在沙箱外执行命令。请在本机窗口核对完整命令后决定。' :
+        signal.project_branch ? '临时工作分支正在等待 Codex 审核。房间不会代为批准。' :
         '请到' + place + '核对并处理审核请求。',
       input: signal.project_branch ? '临时工作分支需要补充信息，请查看对应消息的后续提示。' :
         '请到' + place + '中的对应对话补充信息。',
@@ -747,6 +748,13 @@ function renderActivity(snapshot) {
     message.append(el('strong', '', activityName(signal.name) + ref + (signal.original ? ' · 消息 #' + signal.original : '')),
       el('span', '', instructions[signal.state]));
     node.append(activityBadge(signal.state), message);
+    if (signal.state === 'approval' && signal.project_branch && signal.review_key)
+      node.append(action('查看命令', async () => {
+        try {
+          await api('command.review', { id: signal.job, key: signal.review_key });
+          notify('请在本机的 Codex 命令审核窗口中处理。');
+        } catch (error) { notify(error.message); }
+      }, 'link review-command'));
     if (signal.job) node.append(action('查看', () => showRequest(signal.job)));
     if (signal.retry) node.append(retryButton(signal.job));
     if (signal.state === 'mention') {

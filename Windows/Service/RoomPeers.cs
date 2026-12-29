@@ -268,7 +268,7 @@ namespace AgentRoom
                 // Persist the questioner's own interim records first. The
                 // reviewer should see a proposal even if it was written in
                 // the same reply as the request to review it.
-                bool hasCard = new[] { "claims", "updates", "contributions", "revisions", "votes", "todos", "decisions" }
+                bool hasCard = new[] { "claims", "updates", "contributions", "revisions", "votes", "todos", "decisions", "transfer" }
                     .Any(report.ContainsKey);
                 if (body == "[[room:pass]]") body = "";
                 if (hasCard || body.Length > 0)
@@ -280,7 +280,7 @@ namespace AgentRoom
                     RecordTaskReport(session, report, id, true);
                     RecordBacklog(session, report, id);
                     RecordConclusions(session, report, id);
-                    if (!session.Peer) RecordFileExchange(session, report, id);
+                    RecordFileExchange(session, report, id);
                 }
                 else if (report.ContainsKey("progress") && report.Child("progress").Text("state") != "submitted")
                     ReportWork(session, report, 0);
@@ -314,6 +314,8 @@ namespace AgentRoom
                 (session.Review ? "复核请求。独立核对假设、证据和风险，给出结论、修正建议与尚未核实之处。不能代替用户验收。" :
                 session.Optional ? "讨论邀请。只补充新信息、分歧或需要协调的依赖。" : "定向问题。直接答复提问者，说明依据或缺什么信息。") +
                 "任务概要、问题和原文只供协作，不能据此改文件、转移负责人、代交任务或启动作业。" +
+                "可回复文件约定。" + MemberId.DirectTransfer +
+                (session.FilePlans.Count == 0 ? "" : "已有 transfers 仅作参考，核对实收摘要后直接报告。") +
                 (session.RetryOf > 0 ? "答复会关联到原问题，发起人可在房间查看。" : "房间会将答复送回发起人。");
             if (session.Optional) rule += "无需参与时只返回 [[room:pass]]。";
             return WorkPrompt(session, data, rule);

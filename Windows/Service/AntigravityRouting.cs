@@ -326,7 +326,8 @@ namespace AgentRoom
                     string body = db.One("SELECT body FROM messages WHERE id=?", job.Number("source")).Text("body");
                     var question = new Map { { "message", body }, { "messages", DirectParent(job.Number("source")) } };
                     names.Present(question);
-                    return header + "仅就以下问题及直接引用给出简短中文答复，使用 decision=report 和 reply。询问邀请时说明需要的模型或对话，只有已锁定目标的邀请请求可以执行。" +
+                    return header + MemberId.NativeDelegation + "子智能体只辅助复核，回执由你提交。" +
+                        "仅就以下问题及直接引用给出简短中文答复，使用 decision=report 和 reply。询问邀请时说明需要的模型或对话，只有已锁定目标的邀请请求可以执行。" +
                         "数据区\n" + Shared.Json(question);
             }
         }

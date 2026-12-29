@@ -85,6 +85,7 @@ namespace AgentRoom
         public bool TurnRunning { get; private set; }
         public string Executable { get; private set; }
         public Func<bool> Cancelled { private get; set; }
+        public Action<Map, Action<bool>> ReviewFileCommand { private get; set; }
 
         public CodexConnection(CodexLink link, CodexWorkspace project = null)
         {
@@ -157,8 +158,22 @@ namespace AgentRoom
                 var msg = Map.Parse(line.Result);
                 if (msg.ContainsKey("method"))
                 {
+                    if (msg.ContainsKey("id") && projectTurn != null && ReviewFileCommand != null &&
+                        projectTurn.CanReview(msg))
+                    {
+                        // Suspend the RPC deadline, not the room. Only the owner
+                        // can answer the original client callback, once.
+                        watch.Stop();
+                        ReviewFileCommand(msg.Child("params"), allow => {
+                            if (!allow) projectTurn.Blocked = true;
+                            Send(new { jsonrpc = "2.0", id = msg["id"],
+                                result = new { decision = allow ? "accept" : "decline" } });
+                        });
+                        watch.Start();
+                        continue;
+                    }
                     if (projectTurn != null) projectTurn.Receive(msg);
-                    // No approvals, external actions or tool requests are granted by this client.
+                    // Other server requests are not handled by this client.
                     if (msg.ContainsKey("id")) Send(new { jsonrpc = "2.0", id = msg["id"],
                         error = new { code = -32601, message = "Agent Room does not handle tool or approval requests." } });
                     continue;

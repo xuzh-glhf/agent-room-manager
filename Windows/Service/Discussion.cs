@@ -16,6 +16,8 @@ namespace AgentRoom
             public List<Map> Addressees, FilePlans;
             public Dictionary<string, string[]> WorkDirectories;
             public string WriteRoot, ProjectGrant;
+            public CommandReview PendingCommand;
+            public bool DeclinedCommand;
             public bool Optional, Skipped, Sent, FromCard;
             public bool NativePrepared, NativeQueued;
             public bool Alignment { get { return Mode == "align_share" || Mode == "align_join"; } }
@@ -25,6 +27,8 @@ namespace AgentRoom
             public List<Map> TaskUpdates, DecisionUpdates, Candidates, OpenTasks, MyRecords;
             public bool MoreOpenTasks, CardActionsAllowed;
             public string BoardMarker;
+            public string AnnotationError;
+            public bool TransferError;
             public int TaskVersion, FeedbackMessage;
             public FullBoardSync FullSync;
             public Map FollowUp;
@@ -49,7 +53,10 @@ namespace AgentRoom
             public readonly List<Map> Incoming = new List<Map>();
             public List<Map> Received = new List<Map>();
             public readonly HashSet<string> Lookups = new HashSet<string>();
-            public readonly HashSet<int> Fetched = new HashSet<int>();
+            // Each explicit read consumes budget, including a replacement for
+            // a long original dropped between isolated project branches.
+            public readonly List<int> Fetched = new List<int>();
+            public readonly HashSet<int> DroppedReads = new HashSet<int>();
             public readonly HashSet<string> SentQuestions = new HashSet<string>();
             public readonly HashSet<string> ContactRoutes = new HashSet<string>();
             public bool Yielding, WaitClarified;

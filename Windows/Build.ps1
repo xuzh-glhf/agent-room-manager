@@ -74,7 +74,8 @@ function Write-RoomChecksum([string]$Path) {
     Write-Host "SHA256 $hash"
 }
 
-$service = @('/target:exe', '/r:System.Security.dll', 'Windows\Cli\*.cs', 'Windows\Service\*.cs', 'Windows\Desktop\RecycleBin.cs')
+$service = @('/target:exe', '/r:System.Security.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll',
+    'Windows\Cli\*.cs', 'Windows\Service\*.cs', 'Windows\Desktop\RecycleBin.cs')
 foreach ($item in @('board.html','board.css','board.js','aliases.js','workflow.js','tasks.js','board-sync.js','workspaces.js','sound.js','invite.js','files.js','markdown.js','markdown.css','highlight.js')) { $service += "/resource:Windows\Board\$item,$item" }
 foreach ($item in @('markdown-it.min.js','katex.min.js','prism.min.js','NOTICES.txt')) {
     $service += "/resource:Windows\Board\vendor\$item,$item"
@@ -100,6 +101,12 @@ if ($Tests) {
     $sources = Get-ChildItem -LiteralPath 'Windows\Service' -Filter '*.cs' -File |
         Where-Object { $_.Name -ne 'CodexBridgeIdentity.cs' } | Select-Object -ExpandProperty FullName
     Invoke-RoomCompiler 'room' (@($service -ne 'Windows\Service\*.cs') + $sources + 'Windows\Tests\MockBridgeIdentity.cs') $fixture
+    # Exercise the native dialog callback without opening windows or running a command.
+    $fixture = Join-Path $outDir 'test-review'
+    [void][IO.Directory]::CreateDirectory($fixture)
+    $sources = Get-ChildItem -LiteralPath 'Windows\Service' -Filter '*.cs' -File |
+        Where-Object { $_.Name -ne 'NativeCommandDialog.cs' } | Select-Object -ExpandProperty FullName
+    Invoke-RoomCompiler 'room' (@($service -ne 'Windows\Service\*.cs') + $sources + 'Windows\Tests\MockCommandDialog.cs') $fixture
     $testOptions = @('/target:exe','/main:AgentRoom.DesktopTests','Windows\Tests\DesktopTests.cs') + $desktop[1..($desktop.Length - 1)] + $setup
     Invoke-RoomCompiler 'DesktopTests' $testOptions
 } else {

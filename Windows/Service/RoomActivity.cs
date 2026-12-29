@@ -611,7 +611,14 @@ namespace AgentRoom
                     { "client", ag ? "Antigravity" : "Codex" }, { "stage", stage } };
                 Discussion session;
                 if (stage == "talk_read" && activeDiscussions.TryGetValue(id, out session) && session.ProjectGrant != null)
+                {
                     activity["project_branch"] = true;
+                    if (session.PendingCommand != null)
+                    {
+                        activity["state"] = "approval";
+                        activity["review_key"] = session.PendingCommand.Key;
+                    }
+                }
                 if (desktop && state == "waiting") activity["detail"] = job.Text("detail");
                 rows.Add(activity);
             }

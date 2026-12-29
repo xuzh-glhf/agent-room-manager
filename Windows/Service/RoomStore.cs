@@ -149,6 +149,10 @@ namespace AgentRoom
                     ExpireRequests();
                 switch (op)
                 {
+                    case "command.review":
+                        if (!browser) throw new ArgumentException("仅限本机用户查看临时工作分支的命令。");
+                        OpenCommandReview(request);
+                        break;
                     case "usage.read":
                         if (!browser) throw new ArgumentException("仅供本机用户查看。");
                         ExpireAdminHealth(Shared.Now);

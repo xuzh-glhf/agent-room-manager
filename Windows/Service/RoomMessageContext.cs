@@ -125,6 +125,25 @@ namespace AgentRoom
                     .Concat(session.RecentPeerRefs).Where(id => id > 0).Distinct().ToArray();
             }
             IncludeRows(result, "inbox", items);
+            if (session.ProjectGrant != null && session.Index > 0 && session.Fetched.Count > 0)
+            {
+                // A temporary branch starts empty. Keep only originals this
+                // member explicitly asked for in this job. New replies win.
+                var previous = new List<Map>();
+                var present = new HashSet<int>(items.Where(r => r.ContainsKey("original")).Select(r => r.Number("answer")));
+                remaining = Math.Min(8000, remaining);
+                session.DroppedReads.Clear();
+                foreach (int id in session.Fetched.AsEnumerable().Reverse().Distinct().Where(id => !present.Contains(id)))
+                {
+                    var row = SourceRecord(id);
+                    int size = row.Text("body").Length;
+                    if (size > remaining) { session.DroppedReads.Add(id); continue; }
+                    previous.Add(row);
+                    remaining -= size;
+                }
+                IncludeRows(result, "previous_reads", previous);
+                if (session.DroppedReads.Count > 0) result["omitted_reads"] = session.DroppedReads.ToArray();
+            }
             if (session.Fetched.Count > 0) result["reads_left"] = MaxReadsPerDelivery - session.Fetched.Count;
             if (session.Lookups.Count > 0) result["cards_left"] = MaxCardReads - session.Lookups.Count;
             return result;
@@ -133,11 +152,12 @@ namespace AgentRoom
         void RequestSources(Discussion session, Map request)
         {
             int[] ids = SourceIds(request, "fetch");
-            if (ids.Length == 0 || ids.Any(id => id == session.Topic || id == session.Parent ||
-                session.Index == 0 && session.References.Contains(id) || session.Fetched.Contains(id)) ||
+            var queued = session.Incoming.Where(item => item.Flag("requested")).Select(item => item.Number("answer")).ToArray();
+            if (ids.Length == 0 || ids.Any(id => id == session.Topic || id == session.Parent || queued.Contains(id) ||
+                session.Index == 0 && session.References.Contains(id) ||
+                session.Fetched.Contains(id) && (!session.DroppedReads.Contains(id) || session.Fetched.Count(n => n == id) > 1)) ||
                 session.Fetched.Count + ids.Length > MaxReadsPerDelivery)
                 throw new ArgumentException("请只补取确实缺失的消息，每项工作最多补读 6 条，不要重复取件。");
-            var queued = session.Incoming.Where(item => item.Flag("requested")).Select(item => item.Number("answer")).ToArray();
             if (queued.Length > 0 && queued.Concat(ids).Sum(id => SourceRecord(id).Text("body").Length) > ReferenceChars)
                 throw new ArgumentException("本批原文合计超过 32000 字，先接收已申请的原文再按需补读。");
             foreach (int id in ids)

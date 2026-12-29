@@ -105,12 +105,17 @@
     verify(live.textContent.includes('临时工作分支') && live.scrollWidth <= live.clientWidth + 1 &&
       receipt().textContent.includes('原窗口可能显示空闲'), 'Missing temporary branch context');
     branch.state = 'approval';
+    branch.review_key = 'test-review';
     snapshot.receipt_progress['23'][0].state = 'read';
     snapshot.receipt_progress['23'][0].activity = 'approval';
     snapshot.revision++;
     await refresh();
-    verify(bar.textContent.includes('临时工作分支') && !bar.textContent.includes('对应对话') &&
-      !receipt().querySelector('.thinking'), 'Branch approval still shows thinking');
+    verify(bar.textContent.includes('核对完整命令') && !bar.textContent.includes('对应对话') &&
+      !receipt().querySelector('.thinking') && bar.querySelector('.review-command'), 'Missing command review');
+    verify(!calls.includes('command.review') && bar.scrollWidth <= bar.clientWidth + 1, 'Review opened without a click');
+    bar.querySelector('.review-command').click();
+    await pause();
+    verify(calls.filter(op => op === 'command.review').length === 1, 'Review action');
     snapshot.activity = [];
     delete snapshot.receipt_progress['23'][0].activity;
     snapshot.revision++;

@@ -17,6 +17,8 @@ static class MockClient
     static readonly Encoding Utf8 = new UTF8Encoding(false);
     static string clientId = "";
     static string queuedThread = "";
+    static string projectRoot;
+    static string projectAnswer;
     static bool pendingProject;
 
     static object Thread(string id)
@@ -58,6 +60,7 @@ static class MockClient
             case "thread/fork":
                 Record("project.jsonl", args);
                 var path = (string)args["cwd"];
+                projectRoot = path;
                 var roots = File.Exists("wrong-roots.flag") ? new[] { path, Environment.CurrentDirectory } : new[] { path };
                 return new { thread = new { id = Project, forkedFromId = args["threadId"], ephemeral = true,
                         cwd = path, status = new { type = "idle" }, environments = new[] {
@@ -103,6 +106,30 @@ static class MockClient
                 {
                     ProjectNotice(new { type = "userMessage", clientId });
                     if (File.Exists("mixed-input.flag")) ProjectNotice(new { type = "userMessage", clientId = "other" });
+                    if (File.Exists("project-fetch.txt"))
+                    {
+                        var reports = File.ReadAllLines("project-fetch.txt", Utf8);
+                        int next = File.ReadAllLines("project.jsonl", Utf8).Length - 1;
+                        if (next < reports.Length)
+                        {
+                            var part = (Dictionary<string, object>)((IList)args["input"])[0];
+                            projectAnswer = System.Text.RegularExpressions.Regex.Match((string)part["text"],
+                                @"\[\[room:board:[0-9a-f]{12}\]\]").Value + reports[next];
+                        }
+                    }
+                    if (File.Exists("project-command.txt"))
+                    {
+                        var mode = File.ReadAllText("project-command.txt", Utf8);
+                        Console.WriteLine(Json.Serialize(new { method = "item/started", @params = new {
+                            threadId = Project, turnId = "one-turn", item = new { id = "file-call", type = "commandExecution" } } }));
+                        Console.WriteLine(Json.Serialize(new { id = "review", method = "item/commandExecution/requestApproval",
+                            @params = new { threadId = Project, turnId = mode == "wrong-turn" ? "other" : "one-turn",
+                                itemId = mode == "unknown" ? "other" : "file-call", environmentId = "local", kind = "command",
+                                cwd = mode == "outside" ? Environment.CurrentDirectory : projectRoot,
+                                command = mode == "other" ? "git status" : "sftp.exe -h",
+                                availableDecisions = new[] { "accept", "cancel" } } }));
+                        return new { turn = new { id = "one-turn" } };
+                    }
                     pendingProject = File.Exists("project-activity.txt");
                     if (!pendingProject) CompleteProject();
                     return new { turn = new { id = "one-turn" } };
@@ -140,7 +167,7 @@ static class MockClient
     static void CompleteProject()
     {
         pendingProject = false;
-        ProjectNotice(new { type = "agentMessage", phase = "final_answer", text = "项目工作已完成。" });
+        ProjectNotice(new { type = "agentMessage", phase = "final_answer", text = projectAnswer ?? "项目工作已完成。" });
         Console.WriteLine(Json.Serialize(new { method = "turn/completed",
             @params = new { threadId = Project, turn = new { id = "one-turn", status = "completed" } } }));
     }
@@ -173,6 +200,12 @@ static class MockClient
             {
                 var message = Json.Deserialize<Dictionary<string, object>>(line);
                 if (!message.ContainsKey("id")) continue;
+                if (!message.ContainsKey("method") && (string)message["id"] == "review")
+                {
+                    Record("review.jsonl", message);
+                    CompleteProject();
+                    continue;
+                }
                 var response = Answer((string)message["method"], (Dictionary<string, object>)message["params"]);
                 Console.WriteLine(Json.Serialize(new { jsonrpc = "2.0", id = message["id"], result = response }));
             }
