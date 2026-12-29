@@ -30,6 +30,11 @@ namespace AgentRoom
                 created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, ticket TEXT, ended INTEGER NOT NULL DEFAULT 0)");
             db.Query("CREATE INDEX IF NOT EXISTS room_jobs_pending ON room_jobs(ended,stage,id)");
             db.Query("CREATE INDEX IF NOT EXISTS room_jobs_source ON room_jobs(source,category)");
+            // Keep membership fingerprints, never native addresses, prompts or
+            // grants. One failed attempt can have at most one successor.
+            db.Query(@"CREATE TABLE IF NOT EXISTS room_delivery_routes (
+                job_id INTEGER PRIMARY KEY, retry_of INTEGER UNIQUE, contact TEXT NOT NULL,
+                origin TEXT NOT NULL, optional INTEGER NOT NULL, card INTEGER NOT NULL, sent_at INTEGER)");
             db.Query(@"CREATE TABLE IF NOT EXISTS room_invite_targets (
                 job_id INTEGER PRIMARY KEY, fingerprint TEXT NOT NULL)");
             db.Query(@"CREATE TABLE IF NOT EXISTS room_invite_inputs (
@@ -173,9 +178,10 @@ namespace AgentRoom
                 { "desktop_remote", CodexWorkspace.IsControl(s.Text("workspace")) },
                 { "host", ExecutionHost(s) }, { "project", ExecutionProject(s) }
             }).ToList();
-            var requests = db.Query("SELECT " + PublicJob + " FROM room_jobs ORDER BY ended,id DESC LIMIT 30");
+            var requests = db.Query("SELECT " + PublicJob + RetryColumns + " FROM room_jobs ORDER BY ended,id DESC LIMIT 30");
             foreach (var job in requests)
             {
+                job["can_retry"] = job.Number("can_retry") != 0;
                 job["mcp"] = db.Query("SELECT client,tool,created_at FROM room_mcp_events WHERE job_id=? ORDER BY id", job.Number("id"));
                 if (job.Text("stage") == "failed" && job.Text("category") == "invite" && job.Text("client") == "codex")
                     job["can_verify"] = CanRecoverDesktop(job.Number("id"));
@@ -365,7 +371,11 @@ namespace AgentRoom
             scheduling = true;
             try
             {
-                foreach (var item in db.Query("SELECT * FROM room_jobs WHERE source=? AND category='discussion' AND ended=0", job["source"]))
+                // A manual retry is independent of siblings still processing
+                // the original broadcast, in both cancellation directions.
+                foreach (var item in db.Query(@"SELECT * FROM room_jobs WHERE source=?1 AND category='discussion' AND ended=0
+                    AND (id=?2 OR NOT EXISTS (SELECT 1 FROM room_delivery_routes r
+                        WHERE r.job_id IN (?2,room_jobs.id) AND r.retry_of IS NOT NULL))", job["source"], id))
                     Finish(item, "cancelled", item.Text("stage") == "talk_queued" || item.Text("stage") == "talk_busy" ?
                         "已取消，未投递到客户端。" :
                         "已取消后续处理，已接收的任务仍可能在原会话运行。");

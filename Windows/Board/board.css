@@ -72,7 +72,15 @@ h3 { font-size: 15px }
 #feed:focus-visible { outline: 2px solid #b2b8fd; outline-offset: -2px }
 #conversation { min-height: 100%; display: flex; flex-direction: column }
 #older { display: block; margin: 7px auto }
-#latest { position: absolute; grid-row: 3; bottom: 10px; right: 26px; border-radius: 20px; font-size: 13px; box-shadow: 0 4px 12px #4037ab22 }
+#latest {
+  position: absolute; grid-area: 3 / 1 / 4 / 2; inset: auto 18px 12px auto; z-index: 2;
+  border: 1px solid #d7dcf8; border-radius: 24px; min-height: 37px; gap: 5px; padding: 7px 13px;
+  background: white; color: #4248be; font-size: 13px; box-shadow: 0 3px 14px #23275e21;
+}
+#latest svg { width: 16px; height: 16px; stroke-width: 2 }
+#latest:hover { background: var(--tint) }
+#latest.primary { background: var(--brand); border-color: transparent; color: white }
+#latest.primary:hover { background: #4045bd }
 .message { display: flex; align-items: flex-start; gap: 13px; padding: 17px 0; border-bottom: 1px solid #f0f1f6 }
 .message:last-child { border-bottom: 0 }
 .message > div { flex: 1; min-width: 0 }
@@ -177,6 +185,24 @@ h3 { font-size: 15px }
 .attention-text span { font-size: 12px }
 .attention-row button { font-size: 12px; flex: none; color: inherit; padding: 4px 7px }
 .attention-row button:hover { background: #ffffffb0 }
+.retry-action { gap: 4px; white-space: nowrap }
+.retry-action svg { width: 14px; height: 14px; order: -1; stroke-width: 2 }
+.attention-row .retry-action { padding: 5px 10px; color: #814405; border: 1px solid #ebcb92; background: #fff5db }
+.attention-row .retry-action:hover { background: #ffedc1 }
+#retry-dialog { width: min(500px, 94vw); padding: clamp(16px, 3vw, 24px); overflow-wrap: anywhere }
+#retry-target { font-weight: 600; margin: 8px 0 14px }
+.retry-original { background: #f5f6fc; border-radius: 12px; padding: 12px 14px }
+.retry-original strong, #retry-refs { font-size: 12px; color: #545c82 }
+#retry-body { margin-top: 6px; max-height: min(30dvh, 240px); white-space: pre-wrap; overflow-y: auto; line-height: 1.55 }
+#retry-refs:not([hidden]) { display: block; margin-top: 7px }
+#retry-caution { color: #854b09; background: #fffaee; padding: 10px 12px; border-radius: 10px; margin: 14px 0 8px; font-size: 13px }
+#retry-status:not(:empty) { color: var(--muted); margin: 14px 0 }
+#retry-dialog #retry-preview:not([hidden]) + #retry-status:not(:empty) { color: #aa3434 }
+#retry-dialog .toolbar { margin-top: 18px; gap: 8px; flex-wrap: wrap }
+@media (max-width: 700px) {
+  .attention-row.failed { flex-wrap: wrap; justify-content: flex-end }
+  .attention-row.failed .attention-text { flex: 1 0 calc(100% - 92px) }
+}
 #live-activity { display: flex; flex-wrap: wrap; gap: 5px 16px; max-height: 59px; overflow-y: auto; margin: -3px 0 5px; scrollbar-width: thin }
 .live-member { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; max-width: 100%; min-width: 0 }
 .live-detail { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; font-size: 12px }
@@ -267,6 +293,16 @@ a.file-name:hover, a.file-name:focus-visible { text-decoration: underline; color
 aside { display: grid; gap: 16px }
 .summary { padding: 16px 17px }
 .summary .heading { margin-bottom: 8px }
+#sync-advice { border-color: #d7dcfa; background: linear-gradient(140deg, #f1f3ff, white 90%); font-size: 13px }
+#sync-heading { display: flex; align-items: center; gap: 6px; color: #4148af; font-size: 14px }
+#sync-versions { margin: 8px 0 3px; font-variant-numeric: tabular-nums; font-weight: 600; overflow-wrap: anywhere }
+#sync-remaining { color: #59607b; line-height: 1.5 }
+#summary-full-sync { margin-top: 10px; color: #4148af; border-color: #cfd4fb; padding: 5px 12px; width: 100% }
+#toggle-summary.sync-needed[aria-expanded="false"] { position: relative }
+#toggle-summary.sync-needed[aria-expanded="false"]::after {
+  content: ""; position: absolute; top: -2px; right: -2px; width: 8px; height: 8px;
+  background: var(--brand); border: 2px solid white; border-radius: 50%;
+}
 .hint { padding: 14px 0 8px; font-size: 13px; color: var(--muted) }
 .mini { display: flex; align-items: center; gap: 10px; padding: 8px 0; min-width: 0 }
 .mini > span:not(.avatar,.dot,.member-id) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500 }
@@ -358,6 +394,7 @@ button.card-feedback:hover { text-decoration: underline }
 #full-sync-dialog h3 { font-size: 15px; margin: 18px 0 6px }
 .board-history-status { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: 12px; align-items: center; margin-block: 8px }
 .board-history-status .link { font-size: inherit }
+.board-history-status button { font-size: inherit; padding: 4px 9px; color: #4248be; border-color: #d7dcfa }
 #full-choices, #full-review { border-block: 1px solid var(--line); margin-block: 10px }
 #full-review { padding-bottom: 10px }
 #full-review h3 { margin-top: 10px }
@@ -485,8 +522,29 @@ button.card-feedback:hover { text-decoration: underline }
   margin-bottom: 10px; padding: 8px 11px; background: #f5f5ff; border-radius: 8px; color: #454976; font-size: 12px;
 }
 #admin-options label { display: flex; align-items: center; cursor: pointer; font-weight: 600 }
-.admin-permissions { display: flex; gap: 6px 14px; flex-wrap: wrap }
+.admin-permissions { display: flex; gap: 4px 12px; flex-wrap: wrap }
 #admin-options input { accent-color: var(--brand); margin: 0 6px 0 0 }
+.admin-grant { display: inline-flex; align-items: center; gap: 2px }
+.admin-grant label:has(:disabled) { color: var(--muted); cursor: default }
+.admin-grant :disabled { pointer-events: none }
+.grant-help { width: 21px; height: 24px; padding: 0; border: 0; color: #676d9d; background: transparent; font: 600 11px/1 "Segoe UI", sans-serif; position: relative }
+.grant-help::before { content: ""; position: absolute; width: 13px; height: 13px; border-radius: 50%; border: 1px solid currentColor }
+.admin-grant:hover .grant-help, .grant-help:focus-visible { color: #383fc4; background: #e6e8ff }
+.grant-tip {
+  position: fixed; z-index: 12; width: min(286px, calc(100vw - 20px)); padding: 12px 14px; text-align: left;
+  border: 1px solid #dfe1f1; border-radius: 12px; background: white; box-shadow: 0 6px 26px #22265121, 0 1px 4px #22265109;
+  color: #484e66; font-size: 13px; font-weight: 400; line-height: 1.65; overflow-wrap: anywhere;
+}
+.grant-tip::after {
+  content: ""; position: absolute; left: calc(var(--arrow) - 6px); bottom: -6px; width: 10px; height: 10px;
+  border-right: 1px solid #dfe1f1; border-bottom: 1px solid #dfe1f1; background: white; transform: rotate(45deg);
+}
+.grant-tip.below::after { top: -6px; bottom: auto; transform: rotate(225deg) }
+.grant-tip strong { display: flex; justify-content: space-between; align-items: center; color: var(--ink); font-size: 14px; margin-bottom: 5px }
+.grant-tip small { padding: 1px 7px; font-size: 11px; font-weight: 600; color: var(--muted); background: #f0f1f7; border-radius: 10px }
+.grant-tip small.on { color: #4147b9; background: var(--tint) }
+.grant-reason { display: block; border-top: 1px solid var(--line); margin-top: 7px; padding-top: 7px; color: #85500e; font-size: 12px }
+@media (pointer: coarse) { .grant-help { width: 28px; height: 30px } }
 #admin-review { max-height: min(30vh, 270px); overflow-y: auto; margin-bottom: 10px; font-size: 13px }
 .review-card { padding: 10px 14px; border: 1px solid #dadcf8; border-radius: 10px; background: #f7f8ff }
 .review-card + .review-card { margin-top: 8px }
@@ -507,6 +565,7 @@ button.card-feedback:hover { text-decoration: underline }
 .job { border-top: 1px solid var(--line); padding: 15px 0 11px; display: grid; gap: 7px }
 .job-title, .job-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px }
 .job-foot, .job-target { font-size: 12px; color: var(--muted) }
+.job-foot { flex-wrap: wrap }
 .job-steps { color: #5356a6; font-size: 12px; line-height: 1.7 }
 .job-foot .link { font-size: 12px }
 #invitation { width: min(495px, 94vw); max-height: 94dvh; overflow-y: auto }

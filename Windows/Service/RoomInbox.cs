@@ -32,7 +32,8 @@ namespace AgentRoom
                     SELECT ? UNION SELECT e.question FROM topics t JOIN room_jobs j ON j.source=t.id
                     JOIN room_exchanges e ON e.job_id=j.id)
                 SELECT e.signature,count(j.id) AS used FROM topics t JOIN room_exchanges e ON e.question=t.id
-                JOIN room_jobs j ON j.source=t.id AND j.mode IN ('ask','discuss') GROUP BY e.signature", topic))
+                JOIN room_jobs j ON j.source=t.id AND j.mode IN ('ask','discuss')
+                WHERE NOT EXISTS(SELECT 1 FROM room_delivery_routes WHERE retry_of=j.id) GROUP BY e.signature", topic))
             {
                 scope.Requests.Add(row.Text("signature"));
                 scope.Remaining -= row.Number("used");
@@ -49,7 +50,9 @@ namespace AgentRoom
                 actor.Text("reader") != job.Text("note") || actor.Text("client") != job.Text("client")) return null;
             var message = db.One("SELECT agent,reply_to FROM messages WHERE id=?", topic);
             if (message == null) return null;
+            var route = db.One("SELECT retry_of FROM room_delivery_routes WHERE job_id=?", job["id"]);
             var session = new Discussion {
+                RetryOf = route == null ? 0 : route.Number("retry_of"),
                 Id = job.Number("id"), Topic = topic, Mode = job.Text("mode"), Members = new List<Map> { actor },
                 Addressees = new List<Map>(), WorkDirectories = new Dictionary<string, string[]>(),
                 Optional = data.Flag("optional"), FromCard = data.Flag("card"), TaskId = data.Number("task"),
@@ -68,7 +71,7 @@ namespace AgentRoom
             if (!session.Addressees.Contains(actor)) return null;
             if (session.Peer)
             {
-                var ask = db.One("SELECT * FROM room_exchanges WHERE question=? AND job_id IS NULL", topic);
+                var ask = db.One("SELECT * FROM room_exchanges WHERE question=? AND (job_id IS NULL OR ?>0)", topic, session.RetryOf);
                 if (ask == null || !people.TryGetValue(data.Text("origin"), out session.Origin) ||
                     session.Origin.Text("reader") != message.Text("agent")) return null;
                 session.Depth = 1;

@@ -43,6 +43,8 @@ namespace AgentRoom
 
         string WorkPrompt(Discussion session, Map data, string instructions)
         {
+            if (session.RetryOf > 0 && session.Index == 0)
+                instructions += "这是同一条消息的手动重试，来源和权限不变。先核对本会话已有结果，已完成只补答复，勿重复执行或覆盖后续指令。";
             if (session.Index > 0) instructions += ResumeInstructions;
             var board = WorkflowData(session);
             data["board"] = board;

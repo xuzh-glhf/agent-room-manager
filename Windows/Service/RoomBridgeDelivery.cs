@@ -130,7 +130,7 @@ namespace AgentRoom
                 case "upgrade": case "initialize": return "远程 Codex 后台握手失败，请检查后台版本和监听器版本。";
                 case "thread": return "远程后台无法读取原会话，请核对会话归属与登录用户。";
                 case "unsupported": return "远端 Codex 不支持所需的会话队列，请更新 CLI 和后台服务。";
-                case "unknown": return "未核实到远程原请求，结果不确定。请核对原会话，未重发。";
+                case "unknown": return "远程监听器没能将这条请求与原会话中的回合对应起来。可能已执行，请先核对原会话。未自动重发。";
                 case "interrupted": return "远程 Codex 回合中断或执行失败，请在原会话核对。";
                 case "mixed": return "远程回合还包含其他输入，答复仅保留在原会话。";
                 case "oversize": return "远程回复过长，结果保留在原会话。";

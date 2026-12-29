@@ -85,7 +85,8 @@ static class MockClient
                     return new { data = new[] { new { status = "completed", items = new object[] { user,
                         new { type = "userMessage", clientId = "other-client" },
                         new { type = "agentMessage", phase = "final_answer", text = "unrelated-private-output" } } } } };
-                if (queuedThread == Member && File.Exists("member-thinking.flag"))
+                if ((queuedThread == Member && File.Exists("member-thinking.flag")) ||
+                    (queuedThread == Fresh && File.Exists("fresh-thinking.flag")))
                     return new { data = new[] { new { items = new[] { user }, status = "inProgress" } } };
                 if (queuedThread == Primary && !File.Exists(file))
                     return new { data = new[] { new { items = new[] { user }, status = "interrupted" } } };

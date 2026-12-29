@@ -14,6 +14,7 @@
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="retry-icon" viewBox="0 0 24 24"><path d="M3 4v6h6M3.5 10a8.5 8.5 0 1 1 1.4 7"/></symbol>
     <symbol id="sound-on" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14"/></symbol>
     <symbol id="sound-off" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9l6 6m0-6-6 6"/></symbol>
     <symbol id="side-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16M7 12h4M9 10l2 2-2 2"/></symbol>
@@ -82,7 +83,10 @@
           <button id="older" class="link" hidden>查看更早消息</button>
           <div id="conversation"></div>
         </div>
-        <button class="primary" id="latest" hidden>查看新消息 ↓</button>
+        <button type="button" id="latest" aria-controls="feed" hidden>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4v12m-5-5 5 5 5-5M5 20h14"/></svg>
+          <span id="latest-label">回到底部</span>
+        </button>
         <form id="compose">
           <div id="post-error" role="alert" hidden></div>
           <div id="admin-review" aria-live="polite" hidden></div>
@@ -97,13 +101,33 @@
           <textarea id="body" rows="2" maxlength="8000" required aria-label="消息内容" aria-controls="mention-list"
                     aria-describedby="chat-shortcuts" aria-autocomplete="list" aria-haspopup="listbox" placeholder="输入消息，支持 Markdown，键入 @ 选择执行者"></textarea>
           <div id="admin-options" hidden>
-            <span>发送后由 RoomAdmin 理解并处理，会使用模型额度。</span>
-            <div class="admin-permissions">
-              <label><input type="checkbox" id="admin-readonly">只提问</label>
-              <label><input type="checkbox" id="manage-settings" checked>房间设置</label>
-              <label title="允许本条消息按房间权限邀请、改别名或派发。移除和替换等操作仍需确认。"><input type="checkbox" id="manage-members" checked>管理成员与派发</label>
-              <label><input type="checkbox" id="decide" checked>更新决策</label>
-              <label><input type="checkbox" id="manage" checked>更新任务</label>
+            <span>勾选仅授权本条请求。RoomAdmin 处理时会使用模型额度。</span>
+            <div class="admin-permissions" role="group" aria-label="本条消息的管理员权限">
+              <span class="admin-grant" id="grant-admin-readonly">
+                <label><input type="checkbox" id="admin-readonly" aria-describedby="tip-admin-readonly">只提问</label>
+                <button type="button" class="grant-help" id="help-admin-readonly" aria-label="只提问的说明" aria-describedby="tip-admin-readonly">?</button>
+                <span class="grant-tip" id="tip-admin-readonly" role="tooltip" hidden></span>
+              </span>
+              <span class="admin-grant" id="grant-manage-settings">
+                <label><input type="checkbox" id="manage-settings" aria-describedby="tip-manage-settings" checked>房间设置</label>
+                <button type="button" class="grant-help" id="help-manage-settings" aria-label="房间设置的说明" aria-describedby="tip-manage-settings">?</button>
+                <span class="grant-tip" id="tip-manage-settings" role="tooltip" hidden></span>
+              </span>
+              <span class="admin-grant" id="grant-manage-members">
+                <label><input type="checkbox" id="manage-members" aria-describedby="tip-manage-members" checked>管理成员与派发</label>
+                <button type="button" class="grant-help" id="help-manage-members" aria-label="管理成员与派发的说明" aria-describedby="tip-manage-members">?</button>
+                <span class="grant-tip" id="tip-manage-members" role="tooltip" hidden></span>
+              </span>
+              <span class="admin-grant" id="grant-decide">
+                <label><input type="checkbox" id="decide" aria-describedby="tip-decide" checked>更新决策</label>
+                <button type="button" class="grant-help" id="help-decide" aria-label="更新决策的说明" aria-describedby="tip-decide">?</button>
+                <span class="grant-tip" id="tip-decide" role="tooltip" hidden></span>
+              </span>
+              <span class="admin-grant" id="grant-manage">
+                <label><input type="checkbox" id="manage" aria-describedby="tip-manage" checked>更新任务</label>
+                <button type="button" class="grant-help" id="help-manage" aria-label="更新任务的说明" aria-describedby="tip-manage">?</button>
+                <span class="grant-tip" id="tip-manage" role="tooltip" hidden></span>
+              </span>
             </div>
           </div>
           <div id="discussion-options" hidden>
@@ -133,6 +157,12 @@
         </form>
       </article>
       <aside id="room-summary">
+        <section class="panel summary" id="sync-advice" aria-labelledby="sync-heading" hidden>
+          <h3 id="sync-heading"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14-4L4 9m0-5v5h5m-5 4a8 8 0 0 0 14 4l2-2m0 5v-5h-5"/></svg>建议完整同步</h3>
+          <p id="sync-versions"></p>
+          <p id="sync-remaining"></p>
+          <button type="button" id="summary-full-sync" aria-haspopup="dialog">预览完整同步</button>
+        </section>
         <div class="panel summary">
           <div class="heading"><h3>进行中的任务</h3><button class="link" data-go="tasks">查看全部</button></div>
           <div id="recent-tasks"></div>
@@ -253,6 +283,24 @@
         <button type="submit" id="workspace-save" class="primary">保存目录</button>
       </div>
     </form>
+  </dialog>
+  <dialog id="retry-dialog" aria-labelledby="retry-title" aria-describedby="retry-caution">
+    <h2 id="retry-title">再次发送</h2>
+    <div id="retry-preview" hidden>
+      <p id="retry-target"></p>
+      <div class="retry-original">
+        <strong id="retry-meta"></strong>
+        <div id="retry-body" tabindex="0"></div>
+        <small id="retry-refs" hidden></small>
+      </div>
+      <p id="retry-caution"></p>
+      <p id="retry-scope" class="dialog-help"></p>
+    </div>
+    <p id="retry-status" role="status" aria-live="polite"></p>
+    <div class="toolbar">
+      <button id="retry-cancel" type="button" autofocus>取消</button>
+      <button id="retry-confirm" type="button" class="primary" disabled>确认再次发送</button>
+    </div>
   </dialog>
   <dialog id="preferences-dialog" aria-labelledby="preferences-title">
     <form id="preferences-form">

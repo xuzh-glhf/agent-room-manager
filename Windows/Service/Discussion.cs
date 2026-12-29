@@ -9,7 +9,7 @@ namespace AgentRoom
         // keeps its job and task IDs, but receives a new native turn ticket.
         sealed class Discussion
         {
-            public int Id, Index, Topic, Parent, TaskId;
+            public int Id, Index, Topic, Parent, TaskId, RetryOf;
             public string Mode, Ticket;
             public volatile bool Cancelled;
             public List<Map> Members;
@@ -44,6 +44,8 @@ namespace AgentRoom
             }
             public int[] References = new int[0];
             public readonly HashSet<int> Outstanding = new HashSet<int>();
+            public readonly HashSet<int> InterleavedTopics = new HashSet<int>();
+            public int[] RecentPeerRefs = new int[0];
             public readonly List<Map> Incoming = new List<Map>();
             public List<Map> Received = new List<Map>();
             public readonly HashSet<string> Lookups = new HashSet<string>();

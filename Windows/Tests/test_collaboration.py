@@ -3,6 +3,7 @@
 import json
 import re
 import sqlite3
+from contextlib import closing
 
 from test_admin import GUEST, MEMBER
 
@@ -133,10 +134,20 @@ class CollaborationTests:
                     changed = db.execute("""UPDATE room_jobs SET created_at=created_at-90000000,
                         updated_at=updated_at-90000000 WHERE stage='talk_queued' AND source=?""", (ask['id'],))
                     self.assertEqual(changed.rowcount, 1)
+                    changed = db.execute("""UPDATE room_jobs SET created_at=created_at-90000000,
+                        updated_at=updated_at-90000000 WHERE stage='peer_wait' AND id=?""", (work['request']['id'],))
+                    self.assertEqual(changed.rowcount, 1)
                 waiting = self.board()['receipt_progress'][str(ask['id'])][0]
                 self.assertEqual((waiting['state'], waiting['stage']), ('sent', 'talk_queued'))
             finally:
                 db.close()
+            # Neither elapsed time nor the room's global message counter
+            # should create context references for this conversation.
+            for i in range(4):
+                self.board('post', body=f'仅写入房间的日志 {i}')
+            for i in range(2):
+                follow = self.board('post', body=f'@{WRITER} 中途输入 {i}', speakers=[WRITER])
+                self.finished(follow['request']['id'], 'done')
         finally:
             gate.unlink()
         self.finished(active['request']['id'], 'done')
@@ -145,6 +156,134 @@ class CollaborationTests:
         self.assertEqual(final['state'], 'read')
         self.assertGreaterEqual(final['read_at'], receipt['sent_at'])
         self.assertTrue(final['response_id'])
+        resumed = payload(self.native.deliveries[-1]['items'][0]['text'])
+        self.assertEqual(resumed['user_request']['id'], work['item']['id'])
+        self.assertNotIn('resume_refs', resumed['board']['collaboration'])
+
+    def test_peer_wait_yields_to_new_user_messages_and_resumes_by_id(self):
+        self.bind_team(reviewer=True)
+        gate = self.root / 'member-thinking.flag'
+        gate.touch()
+        (self.root / 'member-reply.txt').write_text('同伴核对完成。', encoding='utf-8')
+        calls = []
+
+        def reply(prompt):
+            data = payload(prompt)
+            calls.append(data)
+            if len(calls) == 1:
+                return annotate(prompt, ask=dict(to=REVIEWER, body='请单独复核。'))
+            if data['user_request']['id'] == calls[0]['user_request']['id']:
+                return '依据同伴意见完成原请求。'
+            return '独立答复。'
+
+        self.native.reply = reply
+        quote = self.board('post', body='只属于原请求的参考。')['item']
+        try:
+            root = self.board('post', body='@' + WRITER + ' 请先向同伴核对。',
+                              speakers=[WRITER], reply_to=quote['id'])
+            original = root['item']['id']
+            ask = self.eventually(lambda: next((m for m in self.board()['messages']
+                                                if m['agent'] == WRITER and '请单独复核' in m['body']), None))
+            self.eventually(lambda: self.board()['receipt_progress'][str(ask['id'])][0]['read'])
+            # A live annotation can reach the reviewer before the writer's
+            # native turn has finished. Only peer_wait releases its slot.
+            self.eventually(lambda: self.board()['receipt_progress'][str(original)][0]['stage'] == 'peer_wait',
+                            seconds=20)
+            busy = {m['name']: m['busy'] for m in self.board('board.preview')['members']}
+            self.assertEqual(busy, {WRITER: False, REVIEWER: True})
+            messages = [self.board('post', body=f'@{WRITER} 独立用户输入 {i}', speakers=[WRITER],
+                                   discussion='none') for i in range(3)]
+            for message in messages:
+                self.finished(message['request']['id'], 'done')
+            state = self.board()
+            parked, = state['receipt_progress'][str(original)]
+            self.assertEqual((parked['stage'], parked['read'], parked['replied']), ('peer_wait', True, False))
+            self.assertEqual([c['user_request']['id'] for c in calls[1:]], [m['item']['id'] for m in messages])
+            for data, message in zip(calls[1:], messages):
+                self.assertNotIn('reference', data)
+                self.assertNotIn('inbox', data['board']['collaboration'])
+                self.assertFalse(data['board']['collaboration']['enabled'])
+                row, = state['receipt_progress'][str(message['item']['id'])]
+                self.assertTrue(row['read'] and row['replied'])
+                answer = next(m for m in state['messages'] if m['id'] == row['response_id'])
+                self.assertEqual(answer['reply_to'], message['item']['id'])
+        finally:
+            gate.unlink()
+        self.finished(root['request']['id'], 'done')
+        self.assertEqual(len(calls), 5)
+        resumed = calls[-1]
+        self.assertEqual(resumed['user_request']['id'], original)
+        self.assertNotIn('独立用户输入', str(resumed))
+        collab = resumed['board']['collaboration']
+        self.assertEqual(collab['inbox'][0]['original']['body'], '同伴核对完成。')
+        self.assertEqual(collab['resume_refs'], [original, quote['id'], ask['id'], collab['inbox'][0]['answer']])
+        state = self.board()
+        self.assertEqual(state['messages'][-1]['reply_to'], original)
+        self.assertTrue(state['receipt_progress'][str(original)][0]['replied'])
+
+    def test_group_arrives_while_two_members_wait_for_busy_third(self):
+        self.bind_team(reviewer=True)
+        log = self.root / 'codex.jsonl'
+        offset = len(log.read_text(encoding='utf-8').splitlines())
+        job = self.board('invite.add', mode='new', client='codex', model='gpt-6.3-astra', effort='high',
+                         target='', session=self.board('invite.catalog')['session'])
+        self.judge(self.pickup(index=offset)[0])
+        self.finished(job['request']['id'], 'joined')
+        fresh = 'gpt-6.3-astra-high'
+        roster = [m['name'] for m in self.board()['speakers']]
+        self.assertCountEqual(roster, [REVIEWER, WRITER, fresh])
+        gate = self.root / 'member-thinking.flag'
+        hold = self.root / 'fresh-thinking.flag'
+        gate.touch()
+        hold.touch()
+        (self.root / 'member-reply.txt').write_text('已核实。', encoding='utf-8')
+        (self.root / 'fresh-reply.txt').write_text('已处理当前输入。', encoding='utf-8')
+
+        def rows(mid):
+            return {r['reader']: r for r in self.board()['receipt_progress'][str(mid)]}
+
+        def reply(prompt):
+            data = payload(prompt)
+            if '先咨询' in data['user_request']['text'] and not data['board']['collaboration'].get('inbox'):
+                return annotate(prompt, ask=dict(to=REVIEWER, body='请核实第一组。'))
+            return '已处理当前输入。'
+
+        self.native.reply = reply
+        try:
+            base = self.board('post', body='@' + REVIEWER + ' 请继续。', speakers=[REVIEWER])['item']['id']
+            self.eventually(lambda: rows(base)[REVIEWER]['read'])
+            index = len(log.read_text(encoding='utf-8').splitlines())
+            original = self.board('post', body=f'@{WRITER} @{fresh} 先咨询同伴。',
+                                  speakers=[m for m in roster if m != REVIEWER])['item']['id']
+            turn = self.delivered('codex', index)
+            text = turn['input'][0]['text']
+            self.assertEqual(payload(text)['recipient'], fresh)
+            path = self.root / ('reply-' + turn['clientUserMessageId'] + '.txt')
+            path.write_text(annotate(text, ask=dict(to=REVIEWER, body='请核实第二组。')), encoding='utf-8')
+            hold.unlink()
+            self.eventually(lambda: all(r['stage'] == 'peer_wait' for r in rows(original).values()), seconds=22)
+            incoming = [self.board('post', body=f'@所有智能体 新输入 {i}', speakers=roster)['item']['id']
+                        for i in range(3)]
+            for mid in incoming:
+                self.eventually(lambda: all(rows(mid)[name]['replied'] for name in (WRITER, fresh)), seconds=22)
+                pending = rows(mid)[REVIEWER]
+                self.assertEqual((pending['stage'], pending['read']), ('talk_queued', False))
+            self.assertTrue(all(r['stage'] == 'peer_wait' for r in rows(original).values()))
+        finally:
+            hold.unlink(missing_ok=True)
+            gate.unlink()
+        self.eventually(lambda: all(r['replied'] for r in rows(original).values()), seconds=36)
+        self.eventually(lambda: rows(incoming[-1])[REVIEWER]['replied'], seconds=36)
+        for mid in incoming:
+            self.assertTrue(all(r['replied'] for r in rows(mid).values()))
+        turns = [payload(t['input'][0]['text']) for t in
+                 map(json.loads, log.read_text(encoding='utf-8').splitlines()[index:])
+                 if '"user_request":' in t['input'][0]['text']]
+        for name, expected in [(fresh, [original, *incoming, original]), (REVIEWER, incoming)]:
+            self.assertEqual([d['user_request']['id'] for d in turns if d['recipient'] == name], expected)
+        resumed = [d for d in turns if d['recipient'] == fresh][-1]['board']['collaboration']
+        self.assertEqual(resumed['resume_refs'][0], original)
+        self.assertFalse(set(incoming).intersection(resumed['resume_refs']))
 
     def test_busy_native_turn_waits_before_single_delivery(self):
         self.bind_team(reviewer=True)
@@ -358,6 +497,153 @@ class CollaborationTests:
         self.assertEqual((receipt['state'], receipt['read'], receipt['replied']), ('read', True, False))
         self.assertNotIn('unrelated-private-output', str(final))
 
+    def test_retry_peer_preserves_original_question_and_only_one_target(self):
+        self.bind_team(reviewer=True)
+        reference = self.board('post', body='只附这一条依据。')['item']
+        gate = self.root / 'mixed-input.flag'
+        gate.touch()
+        calls = []
+
+        def reply(prompt):
+            calls.append(payload(prompt))
+            if len(calls) == 1:
+                return annotate(prompt, discuss=dict(to=[REVIEWER], body='请补充一条理由。', refs=[reference['id']]))
+            return '先保留此项分歧。'
+
+        self.native.reply = reply
+        user = self.board('post', body='@' + WRITER + ' 这里是仅限发起人的背景。', speakers=[WRITER])
+        old = self.eventually(lambda: next((j for j in self.board()['requests']
+                                          if j['mode'] == 'discuss' and j['stage'] == 'failed'), None), seconds=24)
+        self.finished(user['request']['id'], 'done')
+        gate.unlink()
+        self.assertTrue(old['can_retry'])
+        jid, mid = old['id'], old['source']
+        # Simulate an older failed delivery retained across an upgrade. Its
+        # original parent has ended, and the warning is older than 15 minutes.
+        with closing(sqlite3.connect(self.home / 'room.db')) as db, db:
+            db.execute('DELETE FROM room_delivery_routes WHERE job_id=?', (jid,))
+            db.execute('UPDATE room_jobs SET updated_at=updated_at-3600000 WHERE id=?', (jid,))
+        before = self.board()
+        self.assertEqual(before['receipt_progress'][str(mid)][0]['retry_job'], jid)
+        preview = self.board('request.retry.preview', id=jid)
+        self.assertEqual((preview['profile'], preview['source'], preview['message']['author']), (REVIEWER, mid, WRITER))
+        self.assertEqual((preview['reply_to'], preview['refs']), (0, [reference['id']]))
+        self.assertNotIn('仅限发起人', str(preview))
+        self.assertNotIn(MEMBER, str(preview))
+        self.board('request.retry', 409, id=jid, key=preview['key'])
+        self.board('request.retry', 409, id=jid, confirm=True, key='stale')
+        self.assertEqual(len(self.board()['requests']), len(before['requests']))
+        (self.root / 'member-reply.txt').write_text('这里是补充理由。', encoding='utf-8')
+        retry = dict(id=jid, key=preview['key'], confirm=True)
+        new = self.board('request.retry', **retry)['request']
+        self.board('request.retry', 409, **retry)
+        self.assertEqual((new['source'], new['mode'], new['profile']), (mid, 'discuss', REVIEWER))
+        self.finished(new['id'], 'done')
+        after = self.board()
+        self.assertEqual(len(calls), 2)
+        self.assertEqual([m['id'] for m in after['messages'] if m['kind'] == 'proposal'], [mid])
+        response, = [m for m in after['messages'] if m.get('reply_to') == mid and m['agent'] == REVIEWER]
+        row, = after['receipt_progress'][str(mid)]
+        self.assertEqual((row['stage'], row['response_id'], row['retry_of']), ('done', response['id'], jid))
+        self.assertNotIn('stopped_at', row)
+        self.assertNotIn('retry_job', row)
+        original = next(j for j in after['requests'] if j['id'] == jid)
+        self.assertEqual((original['retry_id'], original['can_retry']), (new['id'], False))
+        prompt = self.delivered('codex', 4)['input'][0]['text']
+        self.assertIn('手动重试', prompt)
+        data = payload(prompt)
+        self.assertEqual(data['peer_request']['id'], mid)
+        self.assertNotIn('user_request', data)
+        self.assertNotIn('仅限发起人', prompt)
+        self.assertEqual(data['board']['collaboration']['references'][0]['body'], reference['body'])
+        self.assertFalse(data['board']['collaboration']['enabled'])
+        self.assertNotIn('unrelated-private-output', str(after))
+        self.assertEqual(len((self.root / 'codex.jsonl').read_text(encoding='utf-8').splitlines()), 5)
+
+    def test_retry_broadcast_queues_one_recipient_and_survives_restart(self):
+        stop = self.bind_team(reviewer=True)
+        gate = self.root / 'mixed-input.flag'
+        gate.touch()
+        self.native.reply = '我已经回答。'
+        sent = self.board('post', body='一起讨论这个问题。', speakers=[REVIEWER, WRITER])
+        mid = sent['item']['id']
+        jobs = [j for j in self.board()['requests'] if j['source'] == mid and j['mode'] == 'direct']
+        failed, = [j['id'] for j in jobs if j['profile'] == REVIEWER]
+        done, = [j['id'] for j in jobs if j['profile'] == WRITER]
+        self.finished(failed, 'failed')
+        gate.unlink()
+        self.finished(done, 'done')
+        self.board('request.retry.preview', 409, id=done)
+        preview = self.board('request.retry.preview', id=failed)
+        held = self.root / 'member-thinking.flag'
+        held.touch()
+        busy = self.board('post', body='@' + REVIEWER + ' 手头的另一项工作。', speakers=[REVIEWER])
+        self.eventually(lambda: self.board()['receipt_progress'][str(busy['item']['id'])][0]['read'])
+        retry = self.board('request.retry', confirm=True, id=failed, key=preview['key'])['request']
+        self.assertEqual(retry['stage'], 'talk_queued')
+        self.assertEqual(len(self.native.deliveries), 2)
+        stop()
+        self.call(self.home, 'daemon', 'stop')
+        held.unlink()
+        (self.root / 'member-reply.txt').write_text('我也回答。', encoding='utf-8')
+        self.reopen_inbox()
+        self.finished(retry['id'], 'done')
+        result = self.board()
+        progress = result['receipt_progress'][str(mid)]
+        self.assertEqual({j['reader'] for j in progress if j['replied']}, {REVIEWER, WRITER})
+        self.assertEqual(len(self.native.deliveries), 2)
+        self.assertNotIn('手头的另一项工作', self.delivered('codex', 5)['input'][0]['text'])
+        self.assertEqual(len([m for m in result['messages'] if m['body'] == '一起讨论这个问题。']), 1)
+
+    def test_retry_rejects_replacement_and_will_not_repeat_a_pass(self):
+        self.bind_codex_inbox()
+        gate = self.root / 'mixed-input.flag'
+        gate.touch()
+        first = self.board('post', body='看看是否有补充。', speakers=[REVIEWER])
+        jid = first['request']['id']
+        self.finished(jid, 'failed')
+        preview = self.board('request.retry.preview', id=jid)
+        # An invitation replacement can display exactly the same model name.
+        with closing(sqlite3.connect(self.home / 'room.db')) as db:
+            with db:
+                old, = db.execute('SELECT job_id FROM room_introductions WHERE reader=?', (REVIEWER,)).fetchone()
+                db.execute('UPDATE room_introductions SET job_id=? WHERE reader=?', (jid + 1, REVIEWER))
+            self.board('request.retry', 409, id=jid, confirm=True, key=preview['key'])
+            self.board('request.retry.preview', 409, id=jid)
+            with db:
+                db.execute('UPDATE room_introductions SET job_id=? WHERE reader=?', (old, REVIEWER))
+        gate.unlink()
+        (self.root / 'member-reply.txt').write_text('[[room:pass]]', encoding='utf-8')
+        new = self.board('request.retry', id=jid, key=preview['key'], confirm=True)['request']
+        self.finished(new['id'], 'done')
+        self.board('request.retry.preview', 409, id=new['id'])
+        row, = self.board()['receipt_progress'][str(first['item']['id'])]
+        self.assertTrue(row['skipped'] and row['read'] and not row['replied'])
+        self.assertNotIn('retry_job', row)
+
+    def test_retry_task_checks_version_and_never_duplicates_card(self):
+        self.bind_codex_inbox()
+        gate = self.root / 'mixed-input.flag'
+        gate.touch()
+        failed = self.board('post', body='@' + REVIEWER + ' 只做一项工作。', speakers=[REVIEWER], kind='task')
+        jid, mid = failed['request']['id'], failed['item']['id']
+        self.finished(jid, 'failed')
+        gate.unlink()
+        preview = self.board('request.retry.preview', id=jid)
+        task, = self.board()['tasks']
+        self.assertEqual((preview['task_id'], task['state']), (task['id'], 'blocked'))
+        with closing(sqlite3.connect(self.home / 'room.db')) as db, db:
+            db.execute('UPDATE tasks SET updated_at=updated_at+1 WHERE id=?', (task['id'],))
+        self.board('request.retry', 409, id=jid, key=preview['key'], confirm=True)
+        valid = self.board('request.retry.preview', id=jid)
+        self.assertNotEqual(valid['key'], preview['key'])
+        new = self.board('request.retry', id=jid, key=valid['key'], confirm=True)['request']
+        self.finished(new['id'], 'done')
+        card, = self.board()['tasks']
+        self.assertEqual((card['id'], card['dispatch_id'], card['message_id']), (task['id'], new['id'], mid))
+        self.assertEqual(payload(self.delivered('codex', 3)['input'][0]['text'])['task_id'], task['id'])
+        self.board('request.retry.preview', 409, id=jid)
+
     def test_busy_inbox_preserves_large_bursts(self):
         self.bind_codex_inbox()
         (self.root / 'member-thinking.flag').touch()
@@ -531,6 +817,112 @@ class CollaborationTests:
                               workspace_write=True)
         self.finished(ordinary['request']['id'], 'done')
         self.assertNotIn('permissions', self.delivered('codex', 3))
+
+    def test_client_version_migrates_only_known_room_archives(self):
+        self.setup_admin()
+        status = self.board()['board_history']['client_sync']
+        current = status['current_client_version']
+        self.assertEqual(status['oldest_client_version'], current)
+        self.assertFalse(status['needs_full_sync'])
+        folders = [self.board('board.archive')['archive']['folder'] for _ in range(4)]
+        self.call(self.home, 'daemon', 'stop')
+        for folder, version in zip(folders, ('1.9.10', '1.9.9', '1.0.0', None)):
+            path = self.home / 'archives' / folder / 'snapshot.json'
+            obj = json.loads(path.read_text(encoding='utf-8-sig'))
+            obj['version'] = version
+            if version == '1.0.0':
+                obj['room'] = 'another-room'
+            path.write_text(json.dumps(obj if version else None), encoding='utf-8')
+        with closing(sqlite3.connect(self.home / 'room.db')) as db, db:
+            db.execute('DROP TABLE room_client_version')
+        self.reopen_inbox()
+        migrated = self.board('board.preview')['history']['client_sync']
+        self.assertEqual(migrated['oldest_client_version'], '1.9.9')
+        self.assertTrue(migrated['needs_full_sync'])
+        self.board('board.archive')
+        self.call(self.home, 'daemon', 'stop')
+        with closing(sqlite3.connect(self.home / 'room.db')) as db, db:
+            db.execute("UPDATE room_client_version SET observed_version='2.0.1'")
+        self.reopen_inbox()
+        self.assertEqual(self.board()['board_history']['client_sync'], migrated)
+        self.call(self.home, 'daemon', 'stop')
+        with closing(sqlite3.connect(self.home / 'room.db')) as db, db:
+            db.execute('DELETE FROM room_client_version')
+            db.execute('DELETE FROM room_board_archives')
+        self.reopen_inbox()
+        unknown = self.board()['board_history']['client_sync']
+        self.assertIsNone(unknown['oldest_client_version'])
+        self.assertTrue(unknown['needs_full_sync'])
+
+    def test_client_version_waits_for_all_pages_and_recipients(self):
+        stop = self.bind_team(reviewer=True)
+        old = self.board('board.archive')['archive']
+        manifest = self.home / 'archives' / old['folder'] / 'snapshot.json'
+        old['version'] = '1.9.0'
+        manifest.write_text(json.dumps(old), encoding='utf-8')
+        with closing(sqlite3.connect(self.home / 'room.db')) as db, db:
+            db.execute("UPDATE room_client_version SET oldest_client_version='2.0.0'")
+        for i in range(17):
+            self.board('task.add', title=f'同步范围 {i}')
+
+        def status():
+            return self.board()['board_history']['client_sync']
+
+        def sync_to(target):
+            preview = self.board('board.preview')
+            row = next(m for m in preview['members'] if m['name'] == target)
+            self.assertEqual(row['parts'], 2)
+            sync = self.board('board.sync', recipients=[row])
+            self.eventually(lambda: any(j['source'] == sync['message_id'] and j['ended']
+                                        for j in self.board()['board_history']['jobs']), seconds=30)
+            return self.board()['board_history']['jobs'][0]
+
+        self.assertCountEqual(status()['remaining'], [WRITER, REVIEWER])
+        self.native.reply = lambda text: '[[room:ack]]' if payload(text)['part'] == 1 else '没有收到'
+        failed = sync_to(WRITER)
+        self.assertEqual((failed['received'], failed['stage']), (1, 'failed'))
+        self.assertCountEqual(status()['remaining'], [WRITER, REVIEWER])
+        self.native.reply = '[[room:ack]]'
+        self.assertEqual(sync_to(WRITER)['stage'], 'done')
+        partial = status()
+        self.assertEqual(partial['remaining'], [REVIEWER])
+        self.assertTrue(partial['needs_full_sync'])
+        self.assertIsNone(partial['last_full_sync_at'])
+        stop()
+        self.call(self.home, 'daemon', 'stop')
+        self.reopen_inbox()
+        self.assertEqual(status(), partial)
+        (self.root / 'member-reply.txt').write_text('[[room:ack]]', encoding='utf-8')
+        self.assertEqual(sync_to(REVIEWER)['stage'], 'done')
+        final = status()
+        self.assertFalse(final['needs_full_sync'])
+        self.assertTrue(final['last_full_sync_at'])
+        self.assertEqual(final['oldest_client_version'], final['current_client_version'])
+        self.assertEqual(final['remaining'], [])
+        self.call(self.home, 'daemon', 'stop')
+        self.reopen_inbox()
+        self.assertEqual(status(), final)
+        # A legacy room can have one successful manual snapshot per member.
+        # Never combine partial coverage from different client versions.
+        self.call(self.home, 'daemon', 'stop')
+        with closing(sqlite3.connect(self.home / 'room.db')) as db, db:
+            db.execute('DROP TABLE room_client_version')
+        self.reopen_inbox()
+        self.assertEqual(status()['oldest_client_version'], final['current_client_version'])
+        self.assertTrue(status()['last_full_sync_at'])
+        self.call(self.home, 'daemon', 'stop')
+        with closing(sqlite3.connect(self.home / 'room.db')) as db, db:
+            db.execute('DROP TABLE room_client_version')
+            folder = db.execute("SELECT folder FROM room_board_archives WHERE reason='sync' "
+                                "ORDER BY rowid DESC LIMIT 1").fetchone()[0]
+        manifest = self.home / 'archives' / folder / 'snapshot.json'
+        other = json.loads(manifest.read_text(encoding='utf-8-sig'))
+        other['version'] = '2.0.2'
+        manifest.write_text(json.dumps(other), encoding='utf-8')
+        self.reopen_inbox()
+        self.assertEqual(status()['oldest_client_version'], '1.9.0')
+        self.assertTrue(status()['needs_full_sync'])
+        self.assertIsNone(status()['last_full_sync_at'])
 
     def test_full_refresh_pages_privacy_and_review(self):
         self.bind_team()

@@ -72,6 +72,8 @@ namespace AgentRoom
 
         void InitializeHistory(Map backup)
         {
+            bool existing = backup != null ||
+                db.One("SELECT name FROM sqlite_master WHERE type='table' AND name='room_board_archives'") != null;
             Atomic(() => {
                 db.Query(@"CREATE TABLE IF NOT EXISTS room_board_archives (
                     folder TEXT PRIMARY KEY,reason TEXT NOT NULL,created_at INTEGER NOT NULL,
@@ -85,6 +87,7 @@ namespace AgentRoom
                     card TEXT NOT NULL,card_id INTEGER NOT NULL,version INTEGER NOT NULL,proposal TEXT NOT NULL,
                     status TEXT NOT NULL DEFAULT 'pending',created_at INTEGER NOT NULL)");
                 db.Query("CREATE INDEX IF NOT EXISTS board_suggestion_pending ON room_board_suggestions(status,id)");
+                InitializeClientVersion(existing);
                 if (backup != null) RecordArchive(backup);
             });
         }
@@ -97,7 +100,7 @@ namespace AgentRoom
                 b.parts,b.received,b.tasks,b.decisions FROM room_board_sync b JOIN room_jobs j ON j.id=b.job_id
                 WHERE j.ended=0 OR j.source=(SELECT max(x.source) FROM room_board_sync h JOIN room_jobs x ON x.id=h.job_id)
                 ORDER BY j.source DESC,j.id");
-            return new Map { { "last", last }, { "jobs", jobs }, { "pending",
+            return new Map { { "last", last }, { "jobs", jobs }, { "client_sync", ClientSyncStatus() }, { "pending",
                 db.One("SELECT count(*) AS n FROM room_board_suggestions WHERE status='pending'").Number("n") } };
         }
 

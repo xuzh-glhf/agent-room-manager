@@ -8,8 +8,9 @@ namespace AgentRoom
     {
         // This is also the exact update shown in the local preview. It is sent
         // once in the first data batch, never as an extra paid model turn.
-        const string SyncNotice = RoomProtocol + " 协作更新\n" +
+        const string SyncNotice = RoomProtocol + " 协作更新 · Windows " + Shared.Version + "\n" +
             "本房间后续采用以下约定，替代旧版的固定讨论轮次和手工收发步骤。只更新本房间的协作方式，保留原项目上下文。\n" +
+            "会话忙碌时消息自动排队，不要重复发送。收到原文即为已读，只有实际回复才是回执，两者都不等于同意。\n" +
             MemberOrientation + "\n后续每轮以随消息附带的权限和标记为准，不复用旧标记或其他身份。无需复述本说明或写入项目文件。";
 
         // A browser-only, explicit snapshot. This is completely independent
@@ -216,6 +217,7 @@ namespace AgentRoom
                 {
                     ReceivedTasks(reader, TaskContact(session.Speaker),
                         plan.Pages.SelectMany(p => p).Where(t => t.Text("card") == "task"));
+                    ConfirmClientVersion(session.Speaker);
                 }
             };
             if (result == null) Atomic(acknowledge); else acknowledge();

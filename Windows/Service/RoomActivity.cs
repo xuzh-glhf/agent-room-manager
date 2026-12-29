@@ -86,6 +86,11 @@ namespace AgentRoom
         {
             if (session.Sent) return;
             MarkSent(session.ReplyTo, session.Speaker.Text("reader"));
+            if (session.RetryOf > 0)
+            {
+                db.Query("UPDATE room_delivery_routes SET sent_at=? WHERE job_id=? AND sent_at IS NULL", Shared.Now, session.Id);
+                revision++;
+            }
             session.Sent = true;
         }
 
@@ -266,6 +271,14 @@ namespace AgentRoom
         {
             string stage = job.Text("stage");
             item["stage"] = stage;
+            if (job.Number("can_retry") == 1) item["retry_job"] = job["id"];
+            if (job.Number("retry_of") > 0)
+            {
+                item["retry_of"] = job["retry_of"];
+                item["attempt_id"] = job["id"];
+                if (job.Text("attempt_sent_at") == "") item.Remove("delivered_at");
+                else item["delivered_at"] = job["attempt_sent_at"];
+            }
             if (stage == "talk_wait" && NativeQueued(job.Number("id"))) item["native_queued"] = true;
             if (stage == "failed" || stage == "cancelled") item["stopped_at"] = job["updated_at"];
             if (job.Text("mode") == "task_sync" && stage == "done") item["synchronized"] = true;
@@ -310,14 +323,19 @@ namespace AgentRoom
                 var deliveries = db.Query(@"SELECT message_id,reader,sent_at,skipped_at FROM room_message_delivery
                     WHERE message_id IN " + parameters, values).ToLookup(r => r.Number("message_id"));
                 var exchanges = db.Query(@"SELECT id,peer_message,profile,stage,detail,updated_at FROM room_jobs
-                    WHERE stage<>'done' AND peer_message IN " + parameters + " ORDER BY id", values)
+                    WHERE stage<>'done' AND NOT EXISTS (SELECT 1 FROM room_delivery_routes WHERE retry_of=room_jobs.id)
+                    AND peer_message IN " + parameters + " ORDER BY id", values)
                     .ToLookup(r => r.Number("peer_message"));
-                var jobs = db.Query(@"SELECT id,source,category,mode,profile,stage,detail,note,updated_at FROM room_jobs
-                    WHERE category IN ('discussion','mention','members') AND source IN " + parameters + " ORDER BY id", values)
+                var jobs = db.Query(@"SELECT id,source,category,mode,profile,stage,detail,note,updated_at,
+                    (SELECT sent_at FROM room_delivery_routes WHERE job_id=room_jobs.id) AS attempt_sent_at" + RetryColumns + @"
+                    FROM room_jobs WHERE category IN ('discussion','mention','members')
+                    AND NOT EXISTS (SELECT 1 FROM room_delivery_routes WHERE retry_of=room_jobs.id)
+                    AND source IN " + parameters + " ORDER BY id", values)
                     .ToLookup(r => r.Number("source"));
                 foreach (var row in db.Query(@"SELECT m.id,m.agent,m.kind,m.body,m.created_at,p.agent AS reply_author,
                     (SELECT group_concat(note, ',') FROM room_jobs j WHERE j.source=m.id AND j.category='discussion'
-                        AND j.mode NOT IN ('light','deep')) AS roster,
+                        AND j.mode NOT IN ('light','deep') AND NOT EXISTS
+                        (SELECT 1 FROM room_delivery_routes r WHERE r.retry_of=j.id)) AS roster,
                     EXISTS(SELECT 1 FROM room_jobs j WHERE j.source=m.id AND j.category='mention'
                         AND j.ended=0 AND j.stage IN ('forwarded','ag_wait','ag_read')) AS delegated
                     FROM messages m LEFT JOIN messages p ON p.id=m.reply_to WHERE m.id IN " + parameters, values))

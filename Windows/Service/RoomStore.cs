@@ -156,6 +156,7 @@ namespace AgentRoom
                     case "status":
                         result["ping"] = ping;
                         result["stats"] = Stats();
+                        result["client_sync"] = ClientSyncStatus();
                         break;
                     case "mention.read":
                         if (!browser) throw new ArgumentException("仅供本机用户操作。");
@@ -221,6 +222,10 @@ namespace AgentRoom
                     case "admin.policy":
                         if (!browser) throw new ArgumentException("仅限本机用户调整管理员权限。");
                         return SaveAdminPolicy(request);
+                    case "request.retry.preview":
+                    case "request.retry":
+                        if (!browser) throw new ArgumentException("仅本机用户可从看板再次发送。");
+                        return RetryDelivery(request, op == "request.retry");
                     case "invite.add":
                     case "request.cancel":
                         if (!browser) throw new ArgumentException("请从房间看板提交。");

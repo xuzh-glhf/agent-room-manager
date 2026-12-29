@@ -54,7 +54,8 @@ namespace AgentRoom
                     j.note AS member,j.answer_id AS answer,j.stage,j.ended
                 FROM room_exchanges e JOIN messages m ON m.id=e.question
                 JOIN room_jobs j ON j.source=e.question AND j.category='discussion' AND j.mode IN ('ask','discuss')
-                WHERE e.task_id IN " + visible + @" AND e.question IN (
+                WHERE NOT EXISTS(SELECT 1 FROM room_delivery_routes WHERE retry_of=j.id)
+                AND e.task_id IN " + visible + @" AND e.question IN (
                     SELECT question FROM room_exchanges WHERE task_id=e.task_id ORDER BY question DESC LIMIT 24)
                 ORDER BY e.question DESC,j.id").ToLookup(row => row.Number("task_id"));
             foreach (var card in cards)

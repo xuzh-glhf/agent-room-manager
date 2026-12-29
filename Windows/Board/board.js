@@ -230,6 +230,99 @@ function draftAddresses() {
   return Array.from(roomAliases.route(draft.value).matchAll(/(?<![a-z0-9_.-])[@＠](所有智能体|所有人|全员|[a-z0-9_-]+(?:\.[a-z0-9_-]+)*)/gi), m => m[1].toLowerCase());
 }
 
+// Explain the exact grant for this draft. The help button is outside the
+// checkbox label so touch and keyboard users can inspect a disabled option
+// without changing it or submitting the message.
+const grantHelp = (() => {
+  const notes = {
+    'admin-readonly': ['只提问', '只让 RoomAdmin 回答问题。勾选后，另外四项全部停用，不改房间、成员或看板。仍会使用模型额度。'],
+    'manage-settings': ['房间设置', '可开启或关闭成员讨论、入房时快速对齐。更改会保留在本房间，管理员权限仍由你设置。'],
+    'manage-members': ['管理成员与派发', '可邀请新成员或已有对话、改别名、移除或替换成员，也可把已有任务卡派给成员执行。移除、替换和转派需再确认。'],
+    decide: ['更新决策', '可把你指定的结论写入共享决策板、确认候选或修订已有决策。后续派发相关任务时，成员会收到对应结论。'],
+    manage: ['更新任务', '可新建共享任务卡，或把状态改为待处理、进行中、受阻或已完成。要派给成员执行，需允许「管理成员与派发」。'],
+  };
+  let open = '', pinned = '', timer;
+  function hide() {
+    clearTimeout(timer);
+    if (open) $('tip-' + open).hidden = true;
+    open = pinned = '';
+  }
+  function place() {
+    if (!open) return;
+    const anchor = $('grant-' + open).getBoundingClientRect();
+    const tip = $('tip-' + open);
+    const view = window.visualViewport;
+    const left = (view?.offsetLeft || 0) + 10, top = (view?.offsetTop || 0) + 10;
+    const right = left + (view?.width || window.innerWidth) - 20;
+    const bottom = top + (view?.height || window.innerHeight) - 20;
+    if (!anchor.width || anchor.bottom < top || anchor.top > bottom) return hide();
+    const center = anchor.left + anchor.width / 2;
+    const x = Math.max(left, Math.min(center - tip.offsetWidth / 2, right - tip.offsetWidth));
+    const below = anchor.top - top < tip.offsetHeight + 10 && bottom - anchor.bottom > anchor.top - top;
+    const y = below ? anchor.bottom + 9 : anchor.top - tip.offsetHeight - 9;
+    tip.style.left = x + 'px';
+    tip.style.top = Math.max(top, Math.min(y, bottom - tip.offsetHeight)) + 'px';
+    tip.style.setProperty('--arrow', Math.max(16, Math.min(center - x, tip.offsetWidth - 16)) + 'px');
+    tip.classList.toggle('below', below);
+  }
+  function describe(id) {
+    const field = $(id), tip = $('tip-' + id);
+    const [title, text] = notes[id];
+    const policy = state.snapshot?.admin_policy;
+    let note = '';
+    if (field.disabled) note = $('admin-readonly').checked ? '当前为「只提问」，取消勾选后可设置。' :
+      '本房间未授权，可在「成员 → 管理权限」调整。';
+    else if (id === 'manage-members' && policy) {
+      const unavailable = [[policy.invite, '邀请和改别名'], [policy.remove, '移除和替换'], [policy.dispatch, '派发'],
+        [!policy.invite || policy.projects, '跨项目邀请'], [!policy.invite || !policy.projects || policy.remote, '远程邀请']]
+        .filter(([enabled]) => enabled === false).map(([, name]) => name);
+      if (unavailable.length) note = '本房间未开放' + unavailable.join('、') + '。';
+    }
+    const status = field.disabled ? '已停用' : field.checked ? '已勾选' : '未勾选';
+    const key = status + note;
+    if (tip.dataset.key === key) return;
+    tip.dataset.key = key;
+    const heading = el('strong', '', title);
+    heading.append(el('small', field.checked ? 'on' : '', status));
+    tip.replaceChildren(heading, el('span', '', text));
+    if (note) tip.append(el('span', 'grant-reason', note));
+  }
+  function show(id) {
+    if ($('admin-options').hidden) return;
+    if (open !== id) hide();
+    clearTimeout(timer);
+    open = id;
+    describe(id);
+    $('tip-' + id).hidden = false;
+    place();
+  }
+  for (const id of Object.keys(notes)) {
+    const host = $('grant-' + id), button = $('help-' + id);
+    host.addEventListener('pointerenter', e => { if (e.pointerType !== 'touch') show(id); });
+    host.addEventListener('pointerleave', () => {
+      if (open === id && !pinned && !host.matches(':has(:focus-visible)')) timer = setTimeout(hide, 140);
+    });
+    host.addEventListener('focusin', e => { if (e.target.matches(':focus-visible')) show(id); });
+    host.addEventListener('focusout', e => { if (open === id && !host.contains(e.relatedTarget)) hide(); });
+    host.addEventListener('change', () => { describe(id); place(); });
+    button.onclick = () => {
+      if (pinned === id) return hide();
+      show(id);
+      pinned = id;
+    };
+  }
+  document.addEventListener('pointerdown', e => { if (open && !$('grant-' + open).contains(e.target)) hide(); });
+  document.addEventListener('keydown', e => { if (open && e.key === 'Escape') hide(); });
+  window.addEventListener('resize', place);
+  window.addEventListener('scroll', place);
+  window.visualViewport?.addEventListener('resize', place);
+  return () => {
+    if ($('admin-options').hidden) return hide();
+    Object.keys(notes).forEach(describe);
+    place();
+  };
+})();
+
 function updateAdminOptions() {
   const addresses = draftAddresses();
   const replying = !addresses.length && ['RoomAdmin', 'AntigravityRoomAdmin'].includes(replyTarget?.agent);
@@ -249,6 +342,7 @@ function updateAdminOptions() {
     input.disabled = readOnly.checked || enabled === false;
     if (!active || wasHidden || changed || input.disabled) input.checked = !input.disabled;
   }
+  grantHelp();
   updateDiscussion(active);
 }
 $('admin-readonly').onchange = () => {
@@ -520,6 +614,85 @@ function showRequest(id) {
   }
 }
 
+function retryButton(id) {
+  const button = action('再次发送', () => openRetry(id), 'link retry-action');
+  button.title = '核对原消息，只重试请求 #' + id + ' 的收件人';
+  const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const use = document.createElementNS(icon.namespaceURI, 'use');
+  use.setAttribute('href', '#retry-icon');
+  icon.setAttribute('aria-hidden', 'true');
+  icon.append(use);
+  button.append(icon);
+  return button;
+}
+
+let retrySerial = 0;
+async function openRetry(id) {
+  const dialog = $('retry-dialog');
+  if (dialog.open) return;
+  const serial = ++retrySerial;
+  const confirm = $('retry-confirm'), cancel = $('retry-cancel'), status = $('retry-status');
+  let pending = false;
+  cancel.disabled = false;
+  cancel.textContent = '取消';
+  confirm.disabled = true;
+  confirm.textContent = '确认再次发送';
+  $('retry-preview').hidden = true;
+  status.textContent = '正在核对原消息和收件人…';
+  dialog.oncancel = event => { if (pending) event.preventDefault(); };
+  cancel.onclick = () => { if (!pending) dialog.close(); };
+  dialog.showModal();
+  try {
+    const plan = await api('request.retry.preview', { id });
+    if (serial !== retrySerial || !dialog.open) return;
+    const direct = plan.mode === 'direct';
+    const author = plan.message.author === '用户' ? '用户' : activityName(plan.message.author);
+    $('retry-target').textContent = '仅发送给 ' + activityName(plan.profile) + (plan.remote ? '（远程）' : '');
+    $('retry-meta').textContent = author + ' · 消息 #' + plan.source + ' · 原请求 #' + id;
+    $('retry-body').textContent = plan.message.body;
+    const links = [plan.task_id && '任务 #' + plan.task_id, plan.reply_to && '回复 #' + plan.reply_to,
+      ...(plan.refs || []).map(ref => '引用 #' + ref),
+      ...(plan.message.attachments || []).map(file => '附件 ' + file.filename)].filter(Boolean);
+    $('retry-refs').hidden = !links.length;
+    $('retry-refs').textContent = links.join(' · ');
+    $('retry-caution').textContent = (plan.read ? '对方已读，但房间没有收到答复。' :
+      plan.delivered ? '客户端已接收，房间未能确认执行结果。' : '房间未能确认对方是否收到。') +
+      '请先核对原会话，避免重复执行。';
+    $('retry-scope').textContent = (direct ? '沿用原消息，不重复授予临时写入权限。' :
+      '保留原提问人和引用范围，不重新启动整轮讨论。') + '对方忙时排队，可能消耗模型额度。';
+    $('retry-preview').hidden = false;
+    $('retry-body').scrollTop = 0;
+    status.textContent = '';
+    confirm.disabled = false;
+    confirm.onclick = async () => {
+      if (pending || confirm.disabled || serial !== retrySerial || !dialog.open) return;
+      pending = true;
+      confirm.disabled = cancel.disabled = true;
+      confirm.textContent = '正在提交…';
+      try {
+        const result = await api('request.retry', { id, key: plan.key, confirm: true });
+        dialog.close();
+        dismissed.add(id);
+        notify('消息 #' + plan.source + ' 已提交重试 · 请求 #' + result.request.id);
+      } catch (error) {
+        status.textContent = error instanceof TypeError ?
+          '连接中断，提交结果未知。请先查看原消息的回执。' : error.message;
+        cancel.textContent = '关闭';
+      } finally {
+        pending = false;
+        cancel.disabled = false;
+        confirm.textContent = '确认再次发送';
+        await refresh();
+      }
+    };
+  } catch (error) {
+    if (serial !== retrySerial || !dialog.open) return;
+    status.textContent = error.message;
+    cancel.textContent = '关闭';
+    await refresh();
+  }
+}
+
 function renderActivity(snapshot) {
   for (const id of snapshot.seen_mentions || []) seenMentions.add(id);
   const signals = (snapshot.activity || []).slice();
@@ -527,9 +700,10 @@ function renderActivity(snapshot) {
     if (job.category === 'connector' && snapshot.admin?.ag_ready && snapshot.admin?.ag_turn_outcome) continue;
     if (job.category === 'invite' && snapshot.requests.some(later => later.id > job.id &&
         later.category === 'invite' && later.profile === job.profile && later.stage === 'joined')) continue;
-    if (job.stage === 'failed' && ['invite', 'discussion', 'connector'].includes(job.category) &&
+    if (job.stage === 'failed' && !job.retry_id && ['invite', 'discussion', 'connector'].includes(job.category) &&
         Date.now() - job.updated_at < 900000 && !dismissed.has(job.id))
-      signals.push({ name: job.category === 'connector' ? 'AntigravityRoomAdmin' : job.profile, state: 'failed', job: job.id, detail: job.detail });
+      signals.push({ name: job.category === 'connector' ? 'AntigravityRoomAdmin' : job.profile, state: 'failed',
+        job: job.id, detail: job.detail, retry: job.can_retry, original: job.can_retry && job.source });
   }
   const mentions = snapshot.messages.filter(m => m.agent !== 'web' && !seenMentions.has(m.id) && mentionsUser(m.body, true));
   unreadMentions = mentions.map(m => m.id);
@@ -567,9 +741,11 @@ function renderActivity(snapshot) {
     };
     const message = el('div', 'attention-text');
     const ref = signal.source ? ' · 消息 #' + signal.source : signal.job ? ' · 请求 #' + signal.job : '';
-    message.append(el('strong', '', activityName(signal.name) + ref), el('span', '', instructions[signal.state]));
+    message.append(el('strong', '', activityName(signal.name) + ref + (signal.original ? ' · 消息 #' + signal.original : '')),
+      el('span', '', instructions[signal.state]));
     node.append(activityBadge(signal.state), message);
     if (signal.job) node.append(action('查看', () => showRequest(signal.job)));
+    if (signal.retry) node.append(retryButton(signal.job));
     if (signal.state === 'mention') {
       node.append(action('查看消息', () => {
         $('query').value = state.query = '';
@@ -657,6 +833,7 @@ function receiptRows(id, author) {
     const hint = status === 'thinking' || status === 'replied' ? '' : item.skipped ? '无需回复' : item.synchronized ? '已同步' :
       laterRead ? '后续已读' : item.stage === 'cancelled' ? (status === 'read' ? '处理已取消' : '') :
       item.stage === 'failed' ? (status === 'read' ? '处理未完成' : '') :
+      item.stage === 'peer_wait' ? '等待同伴' :
       item.stage === 'talk_queued' || item.stage === 'talk_busy' || item.stage === 'queued' || item.native_queued ? '排队中' :
       ['offline', 'approval', 'input', 'upgrade', 'delayed'].includes(activity) ? activityLabels[activity] :
       item.stage === 'talk_ready' || item.stage === 'forwarded' ? '等待连接' : '';
@@ -685,7 +862,8 @@ function receiptBadge(row, title) {
   const mark = el('span', 'receipt-mark');
   mark.append(receiptIcon(row.state), receiptLabels[row.state]);
   badge.append(mark);
-  if (row.hint && (!title || row.hint === '排队中')) badge.append(el('span', 'receipt-hint', '· ' + row.hint));
+  if (row.hint && (!title || row.hint === '排队中' || row.hint === '等待同伴'))
+    badge.append(el('span', 'receipt-hint', '· ' + row.hint));
   return badge;
 }
 
@@ -710,7 +888,8 @@ function refreshReceipt(details, id, author) {
     for (const state of Object.keys(receiptLabels)) {
       const group = rows.filter(row => row.state === state);
       if (!group.length) continue;
-      summary.append(receiptBadge({ state }, group.length + ' 人'));
+      const hint = group.every(row => row.hint === group[0].hint) ? group[0].hint : '';
+      summary.append(receiptBadge({ state, hint }, group.length + ' 人'));
     }
   }
 
@@ -721,7 +900,9 @@ function refreshReceipt(details, id, author) {
     const header = el('div', 'reader-head');
     header.append(el('strong', '', activityName(row.reader)), receiptBadge(row));
     if (row.replied && row.response_id) header.append(action('查看回复 #' + row.response_id, () => showOriginal(row.response_id)));
+    else if (row.retry_job && !row.skipped) header.append(retryButton(row.retry_job));
     line.append(header);
+    if (row.retry_of) line.append(el('div', 'receipt-note', '原请求 #' + row.retry_of + ' · 重试请求 #' + row.attempt_id));
     const recovered = row.stopped_at && row.read_at > row.stopped_at;
     const stopped = row.stage === 'cancelled' ? '取消' : row.read_at && !recovered ? '处理中断' :
       row.delivered_at ? '接收未确认' : '接收失败';
@@ -911,6 +1092,7 @@ function renderFeed(messages, { bottom = false, prepend = false, search = false 
   $('older').hidden = search || !messages.length || messages[0].id <= 1;
   const conversation = $('conversation');
   const mounted = new Map(Array.from(conversation.querySelectorAll('.message'), node => [Number(node.dataset.id), node]));
+  const appended = !prepend && !search && mounted.size && messages.length && !mounted.has(messages.at(-1).id);
   const nodes = messages.map(message => {
     const node = mounted.get(message.id);
     const previous = node && renderedMessages.get(node);
@@ -944,8 +1126,9 @@ function renderFeed(messages, { bottom = false, prepend = false, search = false 
   if (prepend) feed.scrollTop = beforeTop + feed.scrollHeight - beforeHeight;
   else if (bottom || nearBottom || search) {
     feed.scrollTop = feed.scrollHeight;
-    $('latest').hidden = true;
-  } else $('latest').hidden = false;
+    latestWaiting = false;
+  } else if (appended) latestWaiting = true;
+  updateJumpToLatest();
   watchMentions();
 }
 
@@ -1342,10 +1525,34 @@ $('older').onclick = async () => {
   } catch (error) { notify(error.message); }
   finally { $('older').disabled = false; }
 };
-$('latest').onclick = () => { $('feed').scrollTop = $('feed').scrollHeight; $('latest').hidden = true; };
-$('feed').onscroll = () => {
+let latestWaiting = false;
+function updateJumpToLatest() {
   const feed = $('feed');
-  if (feed.scrollHeight - feed.scrollTop - feed.clientHeight < 40) $('latest').hidden = true;
+  const button = $('latest');
+  if (state.view !== 'messages' || state.query || !feed.clientHeight) { button.hidden = true; return; }
+  const distance = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
+  if (distance < 40) latestWaiting = false;
+  const threshold = Math.max(130, Math.min(450, feed.clientHeight * .72));
+  button.hidden = !latestWaiting && distance < threshold;
+  if (button.hidden) return;
+  button.classList.toggle('primary', latestWaiting);
+  const label = latestWaiting ? '有新消息 · 回到底部' : '回到底部';
+  if ($('latest-label').textContent !== label) $('latest-label').textContent = label;
+}
+$('latest').onclick = () => {
+  const feed = $('feed');
+  feed.scrollTop = feed.scrollHeight;
+  feed.focus({ preventScroll: true });
+  updateJumpToLatest();
+  watchMentions();
+};
+if (typeof ResizeObserver !== 'undefined') {
+  const resize = new ResizeObserver(updateJumpToLatest);
+  resize.observe($('feed'));
+  resize.observe($('conversation'));
+}
+$('feed').onscroll = () => {
+  updateJumpToLatest();
   watchMentions();
 };
 $('search-form').onsubmit = event => { event.preventDefault(); runSearch(); };

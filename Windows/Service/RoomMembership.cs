@@ -214,6 +214,7 @@ namespace AgentRoom
                             (change.Text("alias") == "" ? "" : "，入房后使用别名「" + change.Text("alias") + "」") +
                             (change.Flag("defer") ? "。先问候，稍后再讨论分工。" : "，等待成员入房。"));
                     }
+                    if (removed.Count > 0) ReconcileClientVersion();
                     if (resolved != null) db.Query("UPDATE room_jobs SET mode='applied' WHERE id=?", job["id"]);
                     Finish(job, "done", string.Join("\n", lines));
                 });

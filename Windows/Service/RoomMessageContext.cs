@@ -110,6 +110,13 @@ namespace AgentRoom
                 IncludeRows(result, "references", session.References.Select(SourceRecord).ToList());
             else if (session.References.Length > 0)
                 result["previous_refs"] = session.References;
+            if (session.Index > 0 && session.InterleavedTopics.Count >= ResumeAfterMessages)
+            {
+                // Only this work's anchor IDs. Do not expose intervening
+                // messages, parent tasks of a peer, or synthetic read events.
+                result["resume_refs"] = new[] { session.Topic, session.Parent }
+                    .Concat(session.RecentPeerRefs).Where(id => id > 0).Distinct().ToArray();
+            }
             IncludeRows(result, "inbox", items);
             if (session.Fetched.Count > 0) result["reads_left"] = MaxReadsPerDelivery - session.Fetched.Count;
             if (session.Lookups.Count > 0) result["cards_left"] = MaxCardReads - session.Lookups.Count;

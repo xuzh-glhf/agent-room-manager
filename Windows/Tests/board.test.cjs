@@ -48,6 +48,7 @@ function fixture(manual = false) {
   Object.assign(doc, {
     getElementById: id => nodes[id],
     createElement: tag => new Element(tag),
+    createElementNS: (_, tag) => new Element(tag),
     querySelector: () => ({ content: 'test' }),
     querySelectorAll: () => [],
     addEventListener() {},
@@ -78,6 +79,72 @@ function fixture(manual = false) {
     '\nstate.snapshot={agents:[],admin:{bound:true,delegate:true,ag_online:true}};').runInContext(context);
   return { nodes, modes, calls, context };
 }
+
+test('jump to latest follows scroll position without waiting for incoming messages', () => {
+  const { context, nodes: n, calls } = fixture();
+  Object.assign(n.feed, { clientHeight: 500, scrollHeight: 2200, scrollTop: 1700 });
+  vm.runInContext("state.view = 'messages'; state.query = ''", context);
+  n.feed.onscroll();
+  assert.equal(n.latest.hidden, true);
+  n.feed.scrollTop = 1560;
+  n.feed.onscroll();
+  assert.equal(n.latest.hidden, true);
+  n.feed.scrollTop = 990;
+  n.feed.onscroll();
+  assert.equal(n.latest.hidden, false);
+  assert.equal(n['latest-label'].textContent, '回到底部');
+  vm.runInContext('latestWaiting = true; updateJumpToLatest()', context);
+  assert.equal(n['latest-label'].textContent, '有新消息 · 回到底部');
+  assert.equal(n.feed.scrollTop, 990);
+  n.latest.onclick();
+  assert.equal(n.feed.scrollTop, n.feed.scrollHeight);
+  assert.equal(n.latest.hidden, true);
+  assert.equal(context.document.activeElement, n.feed);
+  n.feed.scrollTop = 0;
+  n.feed.onscroll();
+  assert.equal(n['latest-label'].textContent, '回到底部');
+  vm.runInContext("state.query = '搜索'; updateJumpToLatest()", context);
+  assert.equal(n.latest.hidden, true);
+  vm.runInContext("state.query = ''; state.view = 'tasks'; updateJumpToLatest()", context);
+  assert.equal(n.latest.hidden, true);
+  assert.equal(calls.length, 0);
+});
+
+test('room version reminder opens a preview only and vanishes after full sync', async () => {
+  const { context, nodes: n, calls } = fixture();
+  const version = { oldest_client_version: '2.0.0', current_client_version: '2.0.4',
+    needs_full_sync: true, remaining: ['reviewer'] };
+  const history = { client_sync: version, jobs: [] };
+  const show = () => vm.runInContext('boardSync.status(info)', context);
+  context.info = history;
+  context.fetch = async (_, options) => {
+    calls.push(JSON.parse(options.body));
+    return { json: async () => ({ ok: true, history, stats: { tasks: 1, decisions: 2, messages: 3 },
+      notice: '协作更新', references: [], suggestions: [], members: [
+        { name: 'reviewer', contact: 'r', parts: 1 }, { name: 'writer', contact: 'w', parts: 1 }
+      ] }) };
+  };
+  show();
+  assert.equal(n['sync-advice'].hidden, false);
+  assert.match(n['sync-versions'].textContent, /2\.0\.0.*2\.0\.4/);
+  assert.match(n['sync-remaining'].textContent, /1 位成员/);
+  assert.equal(calls.length, 0);
+  n['summary-full-sync'].onclick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(n['full-sync-dialog'].open, true);
+  assert.equal(n['full-warning'].textContent, '');
+  assert.equal(n['full-choices'].children.length, 2);
+  assert.equal(n['full-submit'].disabled, true);
+  assert.deepEqual(calls.map(c => c.op), ['board.preview']);
+  version.oldest_client_version = null;
+  show();
+  assert.match(n['sync-versions'].textContent, /旧版本未记录/);
+  version.needs_full_sync = false;
+  show();
+  assert.equal(n['sync-advice'].hidden, true);
+  assert.equal(n['task-history-status'].hidden, true);
+  assert.equal(n['decision-history-status'].hidden, true);
+});
 
 test('new invite uses selected model, effort and note', async () => {
   const { nodes: n, calls } = fixture();
@@ -163,6 +230,36 @@ test('editing a free-form admin request or quota question does not interpret or 
   assert.equal(calls.length, 0);
 });
 
+test('each admin grant explains the real scope, partial policy and disabled state without granting anything', () => {
+  const { nodes: n, context, calls } = fixture();
+  context.rights = { version: 9, settings: false, tasks: true, decisions: true,
+    invite: true, projects: true, remote: false, remove: false, dispatch: true };
+  vm.runInContext('state.snapshot.admin_policy = rights', context);
+  n.body.value = '@RoomAdmin 帮我看看';
+  n.body.oninput({});
+  const ids = ['admin-readonly', 'manage-settings', 'manage-members', 'decide', 'manage'];
+  const tip = id => n['tip-' + id];
+  assert.match(tip(ids[0]).children[1].textContent, /不改房间/);
+  assert.match(tip(ids[1]).children[1].textContent, /快速对齐/);
+  assert.match(tip(ids[1]).children[2].textContent, /成员 → 管理权限/);
+  assert.match(tip(ids[2]).children[1].textContent, /已有任务卡派给成员/);
+  assert.match(tip(ids[2]).children[2].textContent, /移除和替换、远程邀请/);
+  assert.match(tip(ids[3]).children[1].textContent, /确认候选/);
+  assert.match(tip(ids[4]).children[1].textContent, /共享任务卡/);
+  n['admin-readonly'].checked = true;
+  n['admin-readonly'].onchange();
+  for (const id of ids.slice(1)) {
+    assert.equal(n[id].disabled, true);
+    assert.equal(n[id].checked, false);
+    assert.match(tip(id).children.at(-1).textContent, /只提问/);
+  }
+  n['admin-readonly'].checked = false;
+  n['admin-readonly'].onchange();
+  assert.equal(n['manage-settings'].disabled, true);
+  assert.equal(n['manage'].disabled, false);
+  assert.equal(calls.length, 0);
+});
+
 test('only the named agent gets a quoted assignment, with peer questions on by default', () => {
   const { nodes: n, context } = fixture();
   vm.runInContext("state.snapshot.speakers=[{name:'a-high',client:'codex'}," +
@@ -207,6 +304,7 @@ test('stored messages are unread while queued, even when that reader is thinking
     state.snapshot.activity = [{ source: 5, name: 'peer', state: 'thinking' }];
     state.progress.set(6, [{ reader: 'peer', state: 'sent', stage: 'talk_queued' }]);
     state.progress.set(7, [{ reader: 'peer', state: 'sent', stage: 'talk_busy' }]);
+    state.progress.set(8, [{ reader: 'peer', state: 'read', stage: 'peer_wait', read_at: 133 }]);
     state.progress.set(5, [{ reader: 'peer', state: 'thinking', read_at: 99 }]);
     state.freshReceipts.add(5);
   `, context);
@@ -214,11 +312,32 @@ test('stored messages are unread while queued, even when that reader is thinking
   assert.equal(row(5).state, 'thinking');
   assert.equal(row(7).state, 'sent');
   assert.equal(row(7).hint, '排队中');
+  assert.equal(row(8).state, 'read');
+  assert.equal(row(8).hint, '等待同伴');
   assert.equal(row(6).state, 'sent');
   assert.equal(row(6).hint, '排队中');
   assert.equal(vm.runInContext('receiptLabels.sent', context), '未读');
   vm.runInContext('state.freshReceipts.clear()', context);
   assert.equal(row(5).state, 'read');
+});
+
+test('group receipts display the queue reason only when all members of the group share it', () => {
+  const { context } = fixture();
+  const summary = context.document.createElement('div'), list = context.document.createElement('div');
+  const details = { dataset: { sent: '123' }, querySelector: name => name === '.receipt-text' ? summary : list };
+  const group = ['one','two','three'].map(reader => ({ reader, state: 'sent', stage: 'talk_queued' }));
+  Object.assign(context, { details, group });
+  const render = () => vm.runInContext("state.progress.set(8, group); refreshReceipt(details, 8, 'web')", context);
+  const hints = () => summary.children[0].children.filter(c => c.className === 'receipt-hint').map(c => c.textContent);
+  render();
+  assert.equal(list.children.length, 3);
+  assert.deepEqual(hints(), ['· 排队中']);
+  group[0].stage = 'talk_ready';
+  render();
+  assert.deepEqual(hints(), []);
+  group.forEach(row => Object.assign(row, { stage: 'peer_wait', state: 'read', read_at: 125 }));
+  render();
+  assert.deepEqual(hints(), ['· 等待同伴']);
 });
 
 test('terminal pickup failures and cancellations are distinct from queued messages and later context reads', () => {
@@ -242,6 +361,58 @@ test('terminal pickup failures and cancellations are distinct from queued messag
   assert.equal(row({ state: 'read', answered_at: 91 }).state, 'read');
   assert.equal(row({ state: 'read', read: true, replied: true, response_id: 96, answered_at: 94 }).state, 'replied');
   assert.equal(vm.runInContext('receiptLabels.replied', context), '已回执');
+});
+
+test('a delivery warning previews only, then sends once with no editable recipient or message', async () => {
+  const { context, nodes, buttons } = reminderBoard([1, 2]);
+  const job = { id: 69, profile: 'reviewer', category: 'discussion', mode: 'discuss', source: 117,
+    updated_at: Date.now(), stage: 'failed', can_retry: true, detail: '结果不确定' };
+  context.snapshot.requests = [job];
+  context.renderActivity(context.snapshot);
+  const calls = [];
+  context.refresh = async () => {};
+  context.api = async (op, data) => {
+    calls.push({ op, ...data });
+    if (op === 'request.retry.preview') return { source: 117, profile: 'reviewer', mode: 'discuss', key: 'ticket',
+      delivered: true, remote: true, refs: [81], message: { author: 'writer', body: '<img onerror=fail()>' } };
+    return { request: { id: 70 } };
+  };
+  assert.deepEqual(buttons().map(b => b.textContent), ['查看', '再次发送', '收起']);
+  await buttons()[1].onclick();
+  assert.equal(nodes['retry-dialog'].open, true);
+  assert.equal(nodes['retry-body'].textContent, '<img onerror=fail()>');
+  assert.match(nodes['retry-meta'].textContent, /#117.*#69/);
+  assert.match(nodes['retry-refs'].textContent, /#81/);
+  assert.match(nodes['retry-caution'].textContent, /避免重复执行/);
+  nodes['retry-cancel'].onclick();
+  assert.equal(nodes['retry-dialog'].open, false);
+  assert.deepEqual(calls, [{ op: 'request.retry.preview', id: 69 }]);
+  await buttons()[1].onclick();
+  const submit = nodes['retry-confirm'].onclick;
+  await Promise.all([submit(), submit()]);
+  assert.deepEqual(calls.slice(1), [{ op: 'request.retry.preview', id: 69 },
+    { op: 'request.retry', id: 69, key: 'ticket', confirm: true }]);
+  assert.equal(nodes['retry-dialog'].open, false);
+  assert.match(nodes.notice.textContent, /#117.*#70/);
+  context.renderActivity(context.snapshot);
+  assert.equal(nodes.attention.hidden, true);
+});
+
+test('failed warnings never resend successful, superseded or unverified operations', async () => {
+  const { context, nodes, buttons } = reminderBoard([1, 2]);
+  const failed = { profile: 'reviewer', category: 'discussion', updated_at: Date.now(), stage: 'failed' };
+  context.snapshot.requests = [{ ...failed, id: 69, retry_id: 70 }, { ...failed, id: 70, stage: 'done' },
+    { ...failed, id: 71, category: 'invite' }];
+  context.renderActivity(context.snapshot);
+  assert.equal(nodes.attention.children.length, 1);
+  assert.deepEqual(buttons().map(b => b.textContent), ['查看', '收起']);
+  context.api = async () => { throw new Error('成员已变化'); };
+  context.refresh = async () => {};
+  await context.openRetry(69);
+  assert.equal(nodes['retry-confirm'].disabled, true);
+  assert.equal(nodes['retry-status'].textContent, '成员已变化');
+  nodes['retry-cancel'].onclick();
+  assert.equal(nodes['retry-dialog'].open, false);
 });
 
 function reminderBoard(seen = []) {

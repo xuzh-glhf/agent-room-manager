@@ -94,6 +94,9 @@ function renderAdministration(snapshot) {
     }
     const foot = el('div', 'job-foot');
     foot.append(el('time', '', '#' + job.id + ' · ' + time(job.updated_at)));
+    if (job.retry_of) node.append(el('small', 'job-steps', '重试请求 #' + job.retry_of + ' · 仅此成员'));
+    if (job.retry_id) foot.append(action('已重试 · 查看 #' + job.retry_id, () => showRequest(job.retry_id)));
+    else if (job.can_retry) foot.append(retryButton(job.id));
     if (job.can_verify) {
       if (job.client === 'codex') node.append(el('small', 'job-steps',
         '可从原管理对话核对问候，无需重发邀请。成功后会发起分工交接并使用模型额度。'));
@@ -107,7 +110,8 @@ function renderAdministration(snapshot) {
       foot.append(verify);
     }
     if (!job.ended) {
-      const cancel = action(job.category === 'discussion' ? '取消 #' + job.source + ' 的后续处理' : '取消请求', async () => {
+      const cancel = action(job.retry_of ? '取消本次重试' :
+        job.category === 'discussion' ? '取消 #' + job.source + ' 的后续处理' : '取消请求', async () => {
         cancel.disabled = true;
         try { await api('request.cancel', { id: job.id }); await refresh(true); }
         catch (error) { notify(error.message); }

@@ -85,7 +85,7 @@ namespace AgentRoom
 
         bool TaskChannelBusy(Map actor)
         {
-            return Deliveries()
+            return ChannelTurns()
                 .Any(s => s.Members.Any(m => Paths.Same(m.Text("target"), actor.Text("target"))));
         }
 

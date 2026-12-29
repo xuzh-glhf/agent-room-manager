@@ -11,13 +11,31 @@ const boardSync = (() => {
       (job.stage === 'done' ? '同步完成' : job.ended ? (job.stage === 'cancelled' ? '已取消' : '未完成') : '同步中');
   }
   function status(info) {
+    const version = info?.client_sync;
+    const needed = Boolean(version?.needs_full_sync);
+    const advice = $('sync-advice');
+    advice.hidden = !needed;
+    $('toggle-summary').classList.toggle('sync-needed', needed);
     if (!info) return;
     const jobs = info.jobs || [];
     const last = info.last;
+    if (needed) {
+      const pending = version.remaining || [];
+      const oldest = version.oldest_client_version;
+      $('sync-versions').textContent = (oldest ? '最早版本 ' + oldest : '旧版本未记录') +
+        ' · 当前 ' + version.current_client_version;
+      const running = jobs.filter(j => !j.ended && pending.includes(j.profile)).length;
+      $('sync-remaining').textContent = pending.length
+        ? pending.length + ' 位成员尚未完成同步' + (running ? '，其中 ' + running + ' 位正在同步。' : '。') +
+          '完整同步会发送新版协作说明、任务和决策。'
+        : '接入成员后，可手动同步新版协作说明和完整看板。';
+      $('summary-full-sync').textContent = running ? '查看同步进度' : '预览完整同步';
+    }
     for (const id of ['task-history-status', 'decision-history-status']) {
       const node = $(id);
-      node.hidden = !last && !jobs.length && !info.pending;
+      node.hidden = !needed && !last && !jobs.length && !info.pending;
       node.replaceChildren();
+      if (needed) node.append(action('版本有变化，建议完整同步', () => open()));
       if (last) node.append(el('span', '', (last.reason === 'upgrade' ? '升级前已归档 · ' : '上次归档 · ') + when(last.created_at)));
       for (const row of jobs) node.append(el('span', row.ended && row.stage !== 'done' ? 'sync-alert' : '', receipt(row)));
       if (info.pending) node.append(action(info.pending + ' 项差异待复核', () => open(true)));
@@ -108,7 +126,9 @@ const boardSync = (() => {
         check.disabled = row.busy || !row.parts;
         check.checked = !check.disabled && checked.has(row.contact);
         check.onchange = updateButton;
-        info.append(el('strong', '', activityName(row.name) + (row.busy ? ' · 忙碌' : '')),
+        const sync = history.client_sync;
+        const versionLabel = sync?.needs_full_sync ? (sync.remaining?.includes(row.name) ? ' · 待同步' : ' · 本版已同步') : '';
+        info.append(el('strong', '', activityName(row.name) + versionLabel + (row.busy ? ' · 忙碌' : '')),
           el('small', '', row.tasks || row.decisions ?
             row.tasks + ' 项任务 · ' + row.decisions + ' 条决策 · 其中个人记录 ' + row.personal + ' 项 · ' + row.parts + ' 批' :
             '暂无卡片 · 同步协作说明' + (references.length ? '和所选原文' : '') + ' · 1 批'));
@@ -165,7 +185,7 @@ const boardSync = (() => {
   }
   function decide(id, action) { return submit('board.review', { id, action }); }
   function setup() {
-    $('tasks-full-sync').onclick = $('decisions-full-sync').onclick = () => open();
+    $('summary-full-sync').onclick = $('tasks-full-sync').onclick = $('decisions-full-sync').onclick = () => open();
     $('full-close').onclick = () => $('full-sync-dialog').close();
     $('full-check').onclick = $('full-audit').onchange = () => load();
     $('full-refs').oninput = () => {

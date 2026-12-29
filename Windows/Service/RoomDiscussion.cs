@@ -118,6 +118,7 @@ namespace AgentRoom
                         ProgressEntry(session.TaskId, session.Id, "web", "queued", "已派发，等待成员接收", session.Topic);
                     }
                     if (syncTasks) session.TaskUpdates = (List<Map>)session.Speaker["pending_tasks"];
+                    if (!syncTasks) RememberDelivery(session);
                     if (!syncTasks && session.WriteRoot == null) SaveInbox(session);
                     added.Add(session);
                 }
@@ -162,6 +163,8 @@ namespace AgentRoom
             scheduleAgain = false;
             try
             {
+                // A peer_wait job has yielded the native turn. It must not
+                // block new user input or other work for this conversation.
                 var occupied = new HashSet<string>(activeDiscussions.Values.SelectMany(s => s.Members)
                     .Select(m => m.Text("target")), StringComparer.OrdinalIgnoreCase);
                 foreach (var next in queuedDiscussions.ToArray())
@@ -176,8 +179,6 @@ namespace AgentRoom
                         continue;
                     }
                     if (WaitingForUpdates(next)) continue;
-                    if (!next.Peer && next.Index == 0 && waitingForPeers.Values.Any(w =>
-                        Paths.Same(w.Speaker.Text("target"), next.Speaker.Text("target")))) continue;
                     if (next.Peer && (!Preferences().Flag("discussion") || next.Origin == null || !CurrentMember(next.Origin)))
                     {
                         Finish(job, "cancelled", "讨论已关闭或发起人已离开。");
@@ -267,6 +268,7 @@ namespace AgentRoom
             if (session.Index == 0) StartCard(session);
             Stage(job, "talk_read", TurnLabel(session) + " · 已接收任务，等待执行结果", session.Ticket);
             job["stage"] = "talk_read";
+            NoteInterleavedInput(session);
         }
 
         void PublishResult(Discussion session, string body, Map result)

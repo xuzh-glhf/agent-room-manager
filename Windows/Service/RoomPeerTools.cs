@@ -23,7 +23,8 @@ namespace AgentRoom
                 if (question == null) throw new ArgumentException("只能查看自己发出的协作问题。");
                 var rows = db.Query(@"SELECT j.profile AS member,j.stage,j.detail,j.answer_id AS answer
                     FROM room_jobs j
-                    WHERE j.source=? AND j.category='discussion' AND j.mode IN ('ask','discuss') ORDER BY j.id", id);
+                    WHERE j.source=? AND j.category='discussion' AND j.mode IN ('ask','discuss')
+                    AND NOT EXISTS(SELECT 1 FROM room_delivery_routes WHERE retry_of=j.id) ORDER BY j.id", id);
                 int remaining = ReferenceChars;
                 foreach (var row in rows.Where(r => r.Number("answer") > 0))
                 {
@@ -44,7 +45,7 @@ namespace AgentRoom
                 result["peers"] = PeerDirectory(scope, reader);
                 return;
             }
-            if (Deliveries().Any(d => Paths.Same(d.Speaker.Text("reader"), reader)))
+            if (ChannelTurns().Any(d => Paths.Same(d.Speaker.Text("reader"), reader)))
                 throw new InvalidOperationException("当前有房间投递。请使用当轮协作标记，遵循该消息的讨论设置。");
             var recent = db.Query(@"SELECT DISTINCT m.id FROM messages m JOIN room_jobs j ON j.source=m.id
                 WHERE j.category='discussion' AND j.mode IN ('ask','discuss') AND m.agent=? AND m.created_at>?
