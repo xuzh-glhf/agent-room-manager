@@ -124,12 +124,13 @@ namespace AgentRoom
         void ServeClient(NamedPipeServerStream pipe, RoomStore store)
         {
             using (pipe)
-            using (new Timer(_ => pipe.Dispose(), null, 15000, Timeout.Infinite))
+            using (var deadline = new Timer(_ => pipe.Dispose(), null, 15000, Timeout.Infinite))
             {
                 try
                 {
                     var req = Ipc.Read(pipe);
                     if (req.Text("room_id") != room.id) throw new IOException("房间身份不匹配。");
+                    if (req.Text("op") == "sftp.pull") deadline.Change(135000, Timeout.Infinite);
                     bool stop = req.Text("op") == "stop";
                     Map response = stop ? new Map() : store.Execute(req);
                     response["room_id"] = room.id;

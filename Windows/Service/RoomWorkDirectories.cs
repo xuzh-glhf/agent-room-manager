@@ -138,7 +138,7 @@ namespace AgentRoom
             }
         }
 
-        Map SetProjectAccess(Map input)
+        Map SetProjectAccess(Map input, bool files)
         {
             string id = input.Text("id");
             var actor = Speakers().FirstOrDefault(a => LocalCodex(a) && MemberScope(a) == id);
@@ -151,14 +151,26 @@ namespace AgentRoom
                 input.Text("primary") != paths[0] || input.Text("machine_version") != WorkSetting("local").Text("version"))
                 throw new InvalidOperationException("目录或授权已变化，请重新核对该成员的主目录。");
             RequireWorkBinding(actor, paths, input.Text("binding"));
+            if (files && ProjectAccess(actor, paths) == "")
+                throw new InvalidOperationException("请先为此成员启用主目录写入。");
             if ((bool)enable) CheckProjectRoot(paths[0]);
+            SftpRoute route = null;
+            if (files && (bool)enable)
+            {
+                route = SftpRoute.From(input.Child("route"), paths[0]);
+                if (route.Partner != "" && !Speakers().Any(m => CodexWorkspace.IsRemote(m.Text("workspace")) &&
+                    MemberScope(m) == route.Partner))
+                    throw new InvalidOperationException("交接成员已有变化，请重新选择。");
+            }
             member["version"] = Guid.NewGuid().ToString("N");
-            if ((bool)enable) member["user_write_seal"] = ProjectSeal(actor, member, paths);
+            member.Remove("sftp_grant");
+            if ((bool)enable || files) member["user_write_seal"] = ProjectSeal(actor, member, paths);
             else member.Remove("user_write_seal");
+            if (route != null) member["sftp_grant"] = route.Seal(member.Text("user_write_seal"));
             db.Query("INSERT OR REPLACE INTO room_workdirs(scope,reader,settings) VALUES(?,?,?)",
                 id, actor.Text("reader"), Shared.Json(member));
             revision++;
-            return new Map { { "user_write", (bool)enable } };
+            return new Map { { "user_write", (bool)enable || files }, { "sftp_enabled", route != null } };
         }
 
         void AttachProjectAccess(Discussion session)
@@ -171,6 +183,7 @@ namespace AgentRoom
             CheckProjectRoot(paths[0]);
             session.WriteRoot = paths[0];
             session.ProjectGrant = access;
+            AttachReception(session, access, paths[0]);
         }
 
         void CheckWriteAccess(Discussion session)
@@ -229,8 +242,17 @@ namespace AgentRoom
                 item["project"] = ExecutionProject(actor);
                 var effective = WorkPaths(item.Text("mode") == "inherit" ? machines[machine] : item);
                 item.Remove("user_write_seal");
+                item.Remove("sftp_grant");
                 item["binding"] = WorkBinding(actor, effective);
-                bool authorized = ProjectAccess(actor, effective) != "";
+                string access = ProjectAccess(actor, effective);
+                bool authorized = access != "";
+                if (authorized && row != null)
+                {
+                    var raw = Map.Parse(row.Text("settings")).Text("sftp_grant");
+                    var route = SftpRoute.Unseal(raw, access);
+                    if (route != null) item["sftp"] = route;
+                    else if (raw != "") item["sftp_expired"] = true;
+                }
                 item["can_write_user"] = LocalCodex(actor) && effective.Length > 0;
                 item["user_write"] = authorized;
                 item["can_write_task"] = !authorized && EditablePrimary(actor, effective) != "";

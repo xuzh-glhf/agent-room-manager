@@ -89,11 +89,11 @@ namespace AgentRoom
                     if (prior != null)
                     {
                         data["previous_exchange"] = prior;
-                        rule += "临时分支不保留前次工作。仅需衔接时可按 previous_exchange 编号补读，不沿用授权。";
+                        rule += "仅需衔接时按 previous_exchange 编号补读旧结果，不沿用旧授权。";
                     }
                 }
                 if (session.Index > 0)
-                    rule += "本轮是新的临时分支，按本项工作的进度和回信续接，先核对已有文件，勿重复执行。" +
+                    rule += "按本项工作的进度和回信续接，先核对已有文件，勿重复执行。" +
                         "previous_reads 是本项已补读的原文，omitted_reads 仅缺失时可按剩余额度再读一次。";
             }
             if (session.TaskId > 0)
@@ -103,7 +103,7 @@ namespace AgentRoom
             if (session.Index == 0 && DeferredNewcomers().Contains(reader))
                 rule += "用户要求等目标明确再分工。已有目标时按本次要求协调，仍无目标就保持待定。";
             if (remote) rule += "你在远程主机，附件只有文件名。缺内容时先约定交接。";
-            if (session.ProjectGrant != null)
+            if (session.ProjectGrant != null && session.Reception == null)
                 rule += "若本次传输需要沙箱外权限，可在主目录用原生工具申请单条 sftp 或 scp 命令审核。说明来源、目标及校验，未获准则说明实际阻碍。";
             return WorkPrompt(session, data, rule);
         }

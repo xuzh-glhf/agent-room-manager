@@ -58,6 +58,7 @@ const roomWorkspaces = (() => {
         draft.stale = true;
         $('workspace-save').disabled = true;
         $('project-access-toggle').disabled = true;
+        $('sftp-save').disabled = $('sftp-disable').disabled = true;
         error('成员或目录已在其他窗口变化。请保留输入，关闭后重新打开。');
       }
     }
@@ -71,7 +72,7 @@ const roomWorkspaces = (() => {
     const scope = actor.mode === 'custom' ? '单独设置' : actor.mode === 'native' ? '原对话' : '跟随机器';
     const button = action('', () => open(actor), 'link workspace-member');
     button.append(icon('folder'), el('span', '', paths.length ? summary(paths) : '工作目录 · ' + scope));
-    if (actor.user_write) button.append(el('small', 'workspace-grant', '主目录可写'));
+    if (actor.user_write) button.append(el('small', 'workspace-grant', actor.sftp ? '可写 · SFTP 接收' : '主目录可写'));
     button.title = [scope, details(paths) || actor.cwd || actor.project, actor.user_write ? '用户直接派发时主目录可写，点击可撤销' : '点击设置工作目录'].filter(Boolean).join('\n');
     button.setAttribute('aria-label', '设置' + activityName(actor.name) + '的工作目录' + (actor.user_write ? '，已授权主目录写入' : ''));
     container.append(button);
@@ -224,6 +225,7 @@ const roomWorkspaces = (() => {
       '新建本机 Codex 对话会使用这些目录启动。') +
       '仅设置目录不会扩大权限。修改生效目录会撤销对应的项目写入授权。';
     $('workspace-input').value = '';
+    prepareSftp(item);
     $('workspace-save').disabled = false;
     error();
     feedback();
@@ -296,6 +298,7 @@ const roomWorkspaces = (() => {
     draft.confirmGrant = false;
     const actor = draft.item;
     box.hidden = !draft.personal || actor.client !== 'codex' || draft.machine.remote;
+    $('sftp-panel').hidden = box.hidden || !actor.user_write || !savedSelection();
     if (box.hidden) return;
     const enabled = !!actor.user_write;
     box.dataset.enabled = String(enabled);
@@ -304,12 +307,62 @@ const roomWorkspaces = (() => {
     $('project-access-path').textContent = actor.can_write_user ? effective(actor, draft.machine)[0] : '';
     $('project-access-note').textContent = !saved || !actor.can_write_user
       ? (enabled ? '更改目录将自动撤销授权。' : '') + '请先保存主目录，重新打开后再授权。'
-      : '仅限你在本房间直接发送的消息和派发的任务。用原对话的临时分支处理，结果保存在房间。其他成员、管理员派发和自动讨论不获得此权限。' +
-        (enabled ? '撤销后不再启动新的写入回合，已开始的工作不受影响。' : '保留 Codex 沙箱和审批。');
+      : '仅限你直接发送的消息和派发的任务。文件写入实际主目录，原会话权限不变。其他成员、管理员派发和讨论不获得项目写权限。' +
+        (enabled ? '撤销后新回合不再获权，已开始的编辑不会回滚。撤销写入会同时关闭 SFTP 接收。' : '保留 Codex 沙箱和审批。');
     const toggle = $('project-access-toggle');
     toggle.hidden = !saved || !actor.can_write_user;
     toggle.disabled = pending || draft.stale;
     toggle.textContent = enabled ? '撤销写入授权' : '授权主目录写入';
+  }
+
+  function prepareSftp(actor) {
+    const config = actor.sftp;
+    const panel = $('sftp-panel');
+    panel.open = false;
+    panel.dataset.enabled = String(!!config);
+    $('sftp-state').textContent = config ? '已启用 · ' + config.inbox : actor.sftp_expired ? '需重新授权' : '未启用';
+    $('sftp-route').textContent = config ? config.login + '@' + config.address + ' → ' + config.inbox : '';
+    $('sftp-address').value = config?.address || '';
+    $('sftp-port').value = config?.port || 22;
+    $('sftp-login').value = config?.login || '';
+    $('sftp-pin').value = config?.fingerprint || '';
+    $('sftp-roots').value = config?.sources.join('\n') || '';
+    $('sftp-inbox').value = config?.inbox || '中转文件';
+    const partners = $('sftp-partner');
+    partners.replaceChildren(new Option('仅限我直接派发', ''));
+    for (const member of view.members.filter(m => findMachine(m.machine)?.remote))
+      partners.add(new Option(activityName(member.name) + ' · ' + member.project, member.id));
+    partners.value = config?.partner || '';
+    if (partners.selectedIndex < 0) {
+      partners.selectedIndex = 0;
+      $('sftp-state').textContent = '原交接人已离开 · 仅本人派发';
+    }
+    $('sftp-save').textContent = config ? '更新接收授权' : '启用接收';
+    $('sftp-disable').hidden = !config && !actor.sftp_expired;
+    $('sftp-save').disabled = $('sftp-disable').disabled = false;
+  }
+
+  async function saveSftp(enabled) {
+    if (pending || !savedSelection() || !draft.item.user_write) return;
+    const actor = draft.item;
+    const route = enabled ? {
+      address: $('sftp-address').value.trim(), port: Number($('sftp-port').value),
+      login: $('sftp-login').value.trim(), fingerprint: $('sftp-pin').value.trim(),
+      sources: $('sftp-roots').value.split('\n').map(s => s.trim()).filter(Boolean),
+      inbox: $('sftp-inbox').value.trim(), partner: $('sftp-partner').value
+    } : undefined;
+    busy(true);
+    error();
+    try {
+      await api('workspaces.sftp', { id: actor.id, version: actor.version, binding: actor.binding,
+        primary: effective(actor, draft.machine)[0], machine_version: draft.machine.version, enabled, route });
+      $('workspace-dialog').close();
+      notify(enabled ? '已为该成员启用 SFTP 接收。' : 'SFTP 已关闭，项目写入授权保留。');
+      refresh(true);
+    } catch (err) {
+      error(err.message || '无法确认接收设置，请刷新后核对。');
+      $('workspace-error').scrollIntoView({ block: 'nearest' });
+    } finally { busy(false); }
   }
 
   function setMode(mode) {
@@ -362,7 +415,7 @@ const roomWorkspaces = (() => {
   function busy(on) {
     pending = on;
     $('workspace-form').setAttribute('aria-busy', String(on));
-    for (const control of $('workspace-form').querySelectorAll('button,textarea')) control.disabled = on;
+    for (const control of $('workspace-form').querySelectorAll('button,textarea,input,select')) control.disabled = on;
     $('workspace-save').disabled = on || !!draft?.stale;
     $('project-access-toggle').disabled = on || !!draft?.stale;
   }
@@ -371,6 +424,11 @@ const roomWorkspaces = (() => {
     const dialog = $('workspace-dialog');
     const input = $('workspace-input');
     input.oninput = () => { if (draft) drawAccess(); };
+    $('sftp-save').onclick = () => saveSftp(true);
+    $('sftp-disable').onclick = () => saveSftp(false);
+    $('sftp-panel').onkeydown = event => {
+      if (event.key === 'Enter' && event.target.tagName === 'INPUT') event.preventDefault();
+    };
     $('project-access-toggle').onclick = async () => {
       if (pending || !savedSelection() || !draft.item.can_write_user) return;
       const actor = draft.item;

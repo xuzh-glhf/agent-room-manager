@@ -8,9 +8,8 @@ namespace AgentRoom
 {
     internal sealed partial class RoomStore
     {
-        // A receipt is a report from a specific native conversation. This
-        // service never interprets paths as commands, opens an agent file,
-        // grants write access, or runs a transport on either participant.
+        // Historical offers are records only. The optional per-turn receiving
+        // tool is separately authorized and never acts on these records.
         void InitializeFileExchanges()
         {
             db.Query(@"CREATE TABLE IF NOT EXISTS room_file_steps(
@@ -114,7 +113,7 @@ namespace AgentRoom
             var endpoints = Endpoints(session).ToList();
             if (endpoints.Count > 1)
                 rule += "同机共享目录先分工，修改前重读并保留他人改动。";
-            rule += MemberId.DirectTransfer;
+            if (session.Reception == null) rule += MemberId.DirectTransfer;
             if (session.FilePlans.Count > 0 || endpoints.Any(p => MachineKey(p) != MachineKey(session.Speaker)))
                 rule += "旧版 offer / accept 仅作记录，不再等待。拉取由接收方发起，推送由发送方发起，已有约定可复用。" +
                     "用正文报告实际字节数和校验结果，受阻说清哪一步。勿把提交申请当作交付。";

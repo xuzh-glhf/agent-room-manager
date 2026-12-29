@@ -46,6 +46,7 @@ namespace AgentRoom
         Map WorkflowData(Discussion session)
         {
             var board = new Map { { "collaboration", CollaborationData(session) } };
+            if (session.Reception != null) board["sftp"] = session.Reception.Instructions();
             if (session.FilePlans.Count > 0) board["transfers"] = VisibleFilePlans(session);
             if (session.Peer)
             {
@@ -126,6 +127,11 @@ namespace AgentRoom
                     rule += "开始新工作可附 {\"progress\":{\"title\":\"工作名\",\"state\":\"doing\",\"note\":\"进展\"}}，受阻用 blocked，交付用 submitted。";
                 rule += (board.ContainsKey("workspace") ? WorkDirectoryRules : "") + FileRules(session);
             }
+            if (session.Reception != null)
+                rule += "\n本次已授权的文件接收用 agent_room_files 的 room_sftp_pull 工具（可按名查找），不要用命令行、旧接收脚本或 transfer 标记。" +
+                    "按需逐个调用，source 为 board.sftp.sources 的序号（从 1 开始），file 和 destination 分别相对来源目录和 inbox，保留同名。" +
+                    "bytes、sha256 用发送方给出的准确值，缺少时向对方索取。先核对已有文件。以工具返回为准，已校验可直接使用。" +
+                    (session.Peer ? "本次交接仅准用此工具接收约定文件，无其他写入权限。" : "工作目录可直接编辑，接收后继续本次工作。");
             rule += "\n" + CollaborationInstructions(session, board.Child("collaboration").Rows("peers").Any());
             if (board.Child("collaboration").ContainsKey("workbenches"))
                 rule += "联系 workbenches 中的工作台用同一标记加 {\"workbench\":{\"to\":\"对应的 route\",\"body\":\"必要的原文\"}}。" +

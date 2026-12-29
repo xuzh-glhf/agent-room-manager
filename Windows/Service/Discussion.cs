@@ -16,6 +16,11 @@ namespace AgentRoom
             public List<Map> Addressees, FilePlans;
             public Dictionary<string, string[]> WorkDirectories;
             public string WriteRoot, ProjectGrant;
+            public Dictionary<string, string> UserBindings;
+            public SftpRoute Reception;
+            public string ReceiveGrant, FileToken;
+            public bool Receiving, UsingParent;
+            public int Pulls;
             public CommandReview PendingCommand;
             public bool DeclinedCommand;
             public bool Optional, Skipped, Sent, FromCard;

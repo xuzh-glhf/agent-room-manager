@@ -32,6 +32,7 @@ class Loopback:
         self.error = None
         self.tls = None
         self.answer = None
+        self.effort = 'ultra'
         self.listener = socket.create_server(('127.0.0.1', 0))
         self.listener.settimeout(0.3)
         self.closed = threading.Event()
@@ -116,7 +117,7 @@ $data=[Text.Encoding]::UTF8.GetBytes([Console]::In.ReadToEnd())
             return dict(state='catalog', rows=[dict(id=PROJECT, name='同一项目')])
         if op == 'threads':
             return dict(state='catalog', rows=[
-                dict(id=tid, project=PROJECT, model='gpt-6.3-astra', effort='ultra', title=title,
+                dict(id=tid, project=PROJECT, model='gpt-6.3-astra', effort=self.effort, title=title,
                      stamp=hashlib.sha256(tid.encode()).hexdigest())
                 for tid, title in ((SENDER, '发信台'), (TARGET, '收信工作台'))])
         if op == 'withdraw':
@@ -166,7 +167,10 @@ class WorkbenchTests:
         host = Loopback(self.registry.parent)
         self.addCleanup(host.close)
         host.pair()
-        if with_receiver:
+        if with_receiver == 'codex':
+            host.effort = 'low'
+            self.bind_codex_inbox()
+        elif with_receiver:
             self.bind_team()
         else:
             self.setup_admin()
@@ -183,7 +187,7 @@ class WorkbenchTests:
         source = threads[SENDER]
         invite = self.board('invite.add', mode='existing', client='codex', model=source['model'],
                             effort=source['effort'], session=session, workspace=source['workspace'], target=SENDER)
-        self.judge(self.pickup(index=1 if with_receiver else 0)[0])
+        self.judge(self.pickup(index=2 if with_receiver == 'codex' else (1 if with_receiver else 0))[0])
         self.finished(invite['request']['id'], 'joined')
         return host, directory
 

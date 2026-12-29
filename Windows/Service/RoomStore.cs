@@ -128,6 +128,14 @@ namespace AgentRoom
         public Map Execute(Map request, bool browser = false, List<Map> files = null)
         {
             string op = request.Text("op");
+            if (op == "sftp.pull" && !browser) return ReceiveSftp(request);
+            if (op == "workspaces.sftp" && browser && request.Flag("enabled"))
+            {
+                // Verify the local known_hosts entry outside the room lock.
+                string primary = request.Text("primary");
+                CheckProjectRoot(primary);
+                SftpTransport.KnownKey(SftpRoute.From(request.Child("route"), primary));
+            }
             if (op == "invite.catalog" && browser)
             {
                 if (request.Flag("directory")) return InvitationDirectory();
@@ -150,7 +158,7 @@ namespace AgentRoom
                 switch (op)
                 {
                     case "command.review":
-                        if (!browser) throw new ArgumentException("仅限本机用户查看临时工作分支的命令。");
+                        if (!browser) throw new ArgumentException("仅限本机用户查看临时项目会话的命令。");
                         OpenCommandReview(request);
                         break;
                     case "usage.read":
@@ -220,8 +228,9 @@ namespace AgentRoom
                         if (!browser) throw new ArgumentException("仅本机用户可从看板设置工作目录。");
                         return SaveWorkDirectories(request);
                     case "workspaces.access":
+                    case "workspaces.sftp":
                         if (!browser) throw new ArgumentException("仅本机用户可从成员页调整项目写入授权。");
-                        return SetProjectAccess(request);
+                        return SetProjectAccess(request, op == "workspaces.sftp");
                     case "workbench.link":
                     case "workbench.unlink":
                     case "workbench.check":

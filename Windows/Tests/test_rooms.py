@@ -16,6 +16,7 @@ import unittest
 from test_admin import AdminTests
 from test_collaboration import CollaborationTests
 from test_workbenches import WorkbenchTests
+from test_sftp import SftpTests
 
 try:
     import tomllib
@@ -51,7 +52,7 @@ class BoardMarkup(HTMLParser):
             self.session = attr['content']
 
 
-class RoomTests(WorkbenchTests, CollaborationTests, AdminTests, unittest.TestCase):
+class RoomTests(SftpTests, WorkbenchTests, CollaborationTests, AdminTests, unittest.TestCase):
     room_bin = BIN
 
     def setUp(self):

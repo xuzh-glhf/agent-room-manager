@@ -83,6 +83,7 @@ namespace AgentRoom
         public bool QueueConfirmed { get { return queuedId != null; } }
         public bool WaitingInQueue { get; private set; }
         public bool TurnRunning { get; private set; }
+        public bool UsingParent { get; private set; }
         public string Executable { get; private set; }
         public Func<bool> Cancelled { private get; set; }
         public Action<Map, Action<bool>> ReviewFileCommand { private get; set; }
@@ -408,18 +409,23 @@ namespace AgentRoom
         // could be consumed by another client, in a different permission mode.
         // Never attach a write request to an admin, remote or busy conversation.
         public bool TryDeliverWorkspaceTask(string threadId, string requestId, string prompt, MemberId profile, string primary,
-            bool personal, Action<Action> submit)
+            bool personal, Action<Action> submit, Map fileTools = null, bool receiveOnly = false)
         {
             if (workspace.Remote || desktopOnly || Paths.Same(threadId, link.thread) || Paths.Same(threadId, link.ag_thread) ||
                 (!personal && !workspace.Matches(primary)) || !Directory.Exists(primary))
                 throw new InvalidOperationException("任务主目录和本机 Codex 会话不匹配。");
             Paths.NoLinks(primary);
-            RequireWorkspaceProfile(primary);
-            if (personal && !workspace.Matches(primary)) RequireWorkspaceProfile(workspace.Root);
+            if (receiveOnly && (fileTools == null || !personal))
+                throw new InvalidOperationException("只读交接缺少有效的接收权限。");
+            if (!receiveOnly)
+            {
+                RequireWorkspaceProfile(primary);
+                if (personal && !workspace.Matches(primary)) RequireWorkspaceProfile(workspace.Root);
+            }
             if (Describe(threadId).Text("profile") != profile.Name)
                 throw new InvalidOperationException("对话模型或强度已变化，请重新核对。");
             if (!EmptyQueue(threadId)) return false;
-            if (personal) return StartProjectTurn(threadId, requestId, prompt, profile, primary, submit);
+            if (personal) return StartProjectTurn(threadId, requestId, prompt, profile, primary, submit, fileTools, receiveOnly);
             var resumed = Request("thread/resume", new { threadId, excludeTurns = true });
             var thread = resumed.Child("thread");
             if (Paths.Same(thread.Text("id"), threadId) && thread.Child("status").Text("type") == "active")

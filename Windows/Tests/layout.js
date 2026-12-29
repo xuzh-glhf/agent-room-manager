@@ -102,8 +102,15 @@
     await refresh();
     const live = root('live-activity');
     const receipt = () => root('conversation').querySelector('.message[data-id="23"] .receipt');
-    verify(live.textContent.includes('临时工作分支') && live.scrollWidth <= live.clientWidth + 1 &&
-      receipt().textContent.includes('原窗口可能显示空闲'), 'Missing temporary branch context');
+    verify(live.textContent.includes('临时项目会话') && live.textContent.includes('#23') &&
+      live.scrollWidth <= live.clientWidth + 1 && receipt().textContent.includes('原窗口可能显示空闲') &&
+      receipt().textContent.includes('不创建 Git 工作树'), 'Missing temporary project context');
+    branch.receiving = true;
+    snapshot.revision++;
+    await refresh();
+    verify(live.textContent.includes('SFTP 接收中') && live.textContent.includes('#23') &&
+      live.scrollWidth <= live.clientWidth + 1, 'Missing active transfer context');
+    delete branch.receiving;
     branch.state = 'approval';
     branch.review_key = 'test-review';
     snapshot.receipt_progress['23'][0].state = 'read';
@@ -120,7 +127,7 @@
     delete snapshot.receipt_progress['23'][0].activity;
     snapshot.revision++;
     await refresh();
-    verify(live.hidden && bar.hidden && !receipt().textContent.includes('临时工作分支'), 'Stale branch signal');
+    verify(live.hidden && bar.hidden && !receipt().textContent.includes('原窗口可能显示空闲'), 'Stale project signal');
     snapshot.admin = { ...snapshot.admin, bound: true, profile: 'gpt-6.3-astra-high', codex_online: true };
     snapshot.admin_policy = { version: 3, tasks: true, decisions: false, settings: true, dispatch: true, invite: false, remove: false };
     snapshot.revision++;

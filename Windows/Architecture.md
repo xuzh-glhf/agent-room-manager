@@ -40,9 +40,13 @@ flowchart TB
 
 用户在任务板可为本房间新建的本机 Codex 成员单次选择工作区写入。服务核对邀请来源、会话、主目录和目录版本，只在空闲会话中用客户端允许的 `:workspace` 处理本任务。主目录必须和建会话时一致。附加目录不会获得新的写入授权。这项单次授权不适用于聊天消息。
 
-**成员写入授权**　用户可在本机面板为指定本机 Codex 成员授权一个已保存的主目录。授权绑定房间、成员身份、原项目和目录版本。只在用户直接派发时附带，启动时重新核对。服务用 `thread/fork` 创建临时分支，核实工作区、模型、写入范围和沙箱后才提交输入。回执同时匹配分支、回合和客户端输入。房间保留结果，原会话的默认权限不变。更换目录、成员或撤销授权会阻止后续写入回合。
+**成员写入授权**　授权绑定房间、原生会话、成员身份、主目录和目录版本，仅限用户直接派发。服务先核实项目、模型、原生权限、队列和目录范围。相同的单一工作区已可写且无需临时工具时，直接复用空闲原会话。其他情况使用原生临时会话，把工作目录指向真实项目。回执同时匹配会话、回合和客户端输入。原会话的默认权限不变。
 
-临时分支的 SFTP 或 SCP 命令若请求沙箱外执行，服务核对客户端输入、分支、回合、命令项、工作目录与当前授权。网页仅可请求打开 Windows 审核窗口，用户核对整条命令并决定是否仅放行本次。该决定只返回给原始 Codex 请求。撤销写入、任务失效和关闭窗口均不能放行。命令不会写入房间聊天。
+**SFTP 接收**　接收成员调用 `room_sftp_pull`。该 MCP 工具只挂载到已获授权的当前回合，Windows 服务通过仅本机同一用户可访问的管道核对临时凭据、成员、请求和目录版本。不注册全局 MCP。服务在内存中验证权限，在房间锁外调用 Windows OpenSSH，固定主机公钥与真实源目录。检查文件类型、大小和 SHA-256 后，提交前再次核对权限，同目录原子改名且不覆盖。原请求留存结果。接收设置由当前 Windows 账号的 DPAPI 保护，密钥仍由 OpenSSH 管理。
+
+同伴交接须同时满足四个条件。用户将同一条消息直接派给双方，发起人是预先选定的远端成员，接收人和目录仍与派发时一致，提问为第一层定向请求。接收方使用只读会话，唯一新增能力是按约定拉取文件。普通讨论、复核、管理员、同步、重试和旧版交接单不能调用此工具。
+
+未配置专用接收工具时，临时项目会话的 SFTP 或 SCP 命令可按原流程交由用户逐条核对。授权只返回给原始 Codex 请求，命令不会写入房间聊天。
 
 **同机工作台**　面板从已配对监听器目录选定一个会话。接受登记、发信、回信、核实四步完成后，房间才把该地址提供给绑定成员。允许讨论时，成员可用本轮标记提交 `workbench` 请求。服务只发送定向正文和路由信息，在等待期释放发信会话。回信仅进入这项工作的 `board.collaboration.inbox`。联系不写入房间成员列表，解除后旧地址失效。只有同一请求仍有排队或执行证据时才续期，连接中断后核对原请求，避免重复发送。
 
@@ -168,4 +172,4 @@ flowchart LR
 | 普通协作 | [投递队列](Service/RoomDiscussion.cs) · [提问与续接](Service/RoomPeers.cs) · [任务关联](Service/RoomExchanges.cs) · [上下文](Service/RoomMessageContext.cs) · [手动 MCP](Cli/Mcp.cs) |
 | 看板 | [权限与协作](Service/RoomBoardAccess.cs) · [进度](Service/RoomProgress.cs) · [决策](Service/RoomDecisions.cs) · [派发选取](Service/RoomDecisionContext.cs) |
 | 同步与归档 | [迁移归档](Service/RoomHistory.cs) · [增量](Service/RoomTaskSync.cs) · [全量](Service/RoomFullSync.cs) · [差异复核](Service/RoomSyncReview.cs) |
-| 传输 | [本机 Codex](Service/CodexConnection.cs) · [限目录临时分支](Service/CodexProjectTurn.cs) · [工作台](Service/RoomWorkbenches.cs) · [Antigravity](Service/AntigravityRouting.cs) · [双向 TLS](Service/CodexBridge.cs) · [Linux 监听器](../Remote/codex_bridge.py) · [桌面转交](Service/CodexDesktopRelay.cs) |
+| 传输 | [本机 Codex](Service/CodexConnection.cs) · [限目录临时分支](Service/CodexProjectTurn.cs) · [接收授权](Service/RoomSftp.cs) · [SFTP](Service/SftpTransport.cs) · [工作台](Service/RoomWorkbenches.cs) · [Antigravity](Service/AntigravityRouting.cs) · [双向 TLS](Service/CodexBridge.cs) · [Linux 监听器](../Remote/codex_bridge.py) · [桌面转交](Service/CodexDesktopRelay.cs) |

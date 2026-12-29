@@ -59,33 +59,61 @@ namespace AgentRoom
                 (paths.Count == 1 && paths[0] is string && root.Matches((string)paths[0])));
         }
 
+        static bool ConfirmProject(Map result, CodexWorkspace root, MemberId profile, bool readOnly)
+        {
+            var thread = result.Child("thread");
+            var sandbox = result.Child("sandbox");
+            var env = thread.Rows("environments").ToArray();
+            return thread.Child("status").Text("type") == "idle" && root.Matches(result.Text("cwd")) &&
+                root.Matches(thread.Text("cwd")) && OnlyRoot(result, "runtimeWorkspaceRoots", root) &&
+                env.Length == 1 && env[0].Text("environmentId") == "local" && root.Matches(env[0].Text("cwd")) &&
+                OnlyRoot(env[0], "runtimeWorkspaceRoots", root) &&
+                result.Child("activePermissionProfile").Text("id") == (readOnly ? ":read-only" : ":workspace") &&
+                sandbox.Text("type") == (readOnly ? "readOnly" : "workspaceWrite") &&
+                sandbox.ContainsKey("networkAccess") && object.Equals(sandbox["networkAccess"], false) &&
+                (readOnly ? !sandbox.ContainsKey("writableRoots") : OnlyRoot(sandbox, "writableRoots", root, true)) &&
+                result.Text("model") == profile.Model && result.Text("reasoningEffort") == profile.Effort;
+        }
+
         bool StartProjectTurn(string threadId, string requestId, string prompt, MemberId profile, string primary,
-            Action<Action> submit)
+            Action<Action> submit, Map fileTools, bool receiveOnly)
         {
             if (!ProjectSourceReady(threadId, profile)) return false;
             var root = CodexWorkspace.Local(link, primary);
+            // Reuse an already writable single-root original without changing any
+            // of its settings. A private receiving tool must never outlive a turn.
+            if (fileTools == null && !receiveOnly && workspace.Matches(primary))
+            {
+                Map original = null;
+                try { original = Request("thread/resume", new { threadId, excludeTurns = true }, submit); }
+                catch (InvalidOperationException) { } // A desktop-owned writer still permits an isolated turn.
+                if (original != null && ConfirmProject(original, root, profile, false) &&
+                    Paths.Same(original.Child("thread").Text("id"), threadId) &&
+                    Describe(original.Child("thread")).Text("profile") == profile.Name)
+                {
+                    if (!ProjectSourceReady(threadId, profile)) return false;
+                    UsingParent = true;
+                    Request("turn/start", new { threadId, clientUserMessageId = requestId,
+                        input = new[] { new { type = "text", text = prompt, text_elements = new object[0] } },
+                        model = profile.Model, effort = profile.Effort }, submit);
+                    return true;
+                }
+            }
             // Thread settings are sticky across turns. Use a native, unsaved
             // branch so cancellation, a crash or a concurrent desktop message
             // cannot inherit this permission. The parent is never reconfigured.
+            var config = new Map { { "model_reasoning_effort", profile.Effort } };
+            if (fileTools != null) config["mcp_servers"] = fileTools;
             var result = Request("thread/fork", new { threadId, ephemeral = true, excludeTurns = true,
-                cwd = primary, runtimeWorkspaceRoots = new[] { primary }, permissions = ":workspace",
-                model = profile.Model, config = new { model_reasoning_effort = profile.Effort } }, submit);
+                cwd = primary, runtimeWorkspaceRoots = new[] { primary }, permissions = receiveOnly ? ":read-only" : ":workspace",
+                model = profile.Model, config }, submit);
             var childThread = result.Child("thread");
             string id = childThread.Text("id");
             Guid uuid;
-            var sandbox = result.Child("sandbox");
-            var environments = childThread.Rows("environments").ToArray();
             if (!Guid.TryParseExact(id, "D", out uuid) || uuid == Guid.Empty || Paths.Same(threadId, id) ||
                 !childThread.Flag("ephemeral") || !Paths.Same(childThread.Text("forkedFromId"), threadId) ||
-                childThread.Child("status").Text("type") != "idle" || !root.Matches(result.Text("cwd")) ||
-                !root.Matches(childThread.Text("cwd")) || !OnlyRoot(result, "runtimeWorkspaceRoots", root) ||
-                environments.Length != 1 || environments[0].Text("environmentId") != "local" ||
-                !root.Matches(environments[0].Text("cwd")) || !OnlyRoot(environments[0], "runtimeWorkspaceRoots", root) ||
-                result.Child("activePermissionProfile").Text("id") != ":workspace" ||
-                sandbox.Text("type") != "workspaceWrite" || !sandbox.ContainsKey("networkAccess") || !object.Equals(sandbox["networkAccess"], false) ||
-                !OnlyRoot(sandbox, "writableRoots", root, true) ||
-                result.Text("model") != profile.Model || result.Text("reasoningEffort") != profile.Effort)
-                throw new InvalidOperationException("Codex 未确认临时分支、原模型和唯一项目写入范围。未发送任务。");
+                !ConfirmProject(result, root, profile, receiveOnly))
+                throw new InvalidOperationException("Codex 未确认本次项目回合的原模型、主目录和权限范围。未发送任务。");
             if (!ProjectSourceReady(threadId, profile)) return false;
             projectTurn = new ProjectTurn { Parent = threadId, Thread = id, Client = requestId };
             var start = Request("turn/start", new { threadId = id, clientUserMessageId = requestId,

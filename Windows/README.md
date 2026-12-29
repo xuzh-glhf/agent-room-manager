@@ -2,7 +2,7 @@
 
 Agent Room 是面向任务的多客户端协作系统。成员在各自的 Codex 或 Antigravity 项目会话里工作，遇到问题可以直接请教同伴、发起讨论或请求复核。聊天保留过程，任务卡跟踪分工与交付，决策卡保存后续仍需遵循的结论。RoomAdmin 负责理解用户的管理请求。
 
-[协作架构与消息流](https://github.com/xuzh-glhf/agent-room-manager/blob/windows-v2.0.7/Windows/Architecture.md) · Windows 2.0.7 · [Contributors](https://github.com/xuzh-glhf/agent-room-manager/blob/windows-v2.0.7/CONTRIBUTORS.md)　[xuzh-glhf](https://github.com/xuzh-glhf) 和 Codex
+[协作架构与消息流](https://github.com/xuzh-glhf/agent-room-manager/blob/windows-v2.0.8/Windows/Architecture.md) · Windows 2.0.8 · [Contributors](https://github.com/xuzh-glhf/agent-room-manager/blob/windows-v2.0.8/CONTRIBUTORS.md)　[xuzh-glhf](https://github.com/xuzh-glhf) 和 Codex
 
 ## 部署前先问用户
 
@@ -22,7 +22,7 @@ Agent Room 是面向任务的多客户端协作系统。成员在各自的 Codex
 
 ## 来源与发布范围
 
-[Windows 2.0.7 安装器、便携包与 SHA-256 校验值](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v2.0.7)
+[Windows 2.0.8 安装器、便携包与 SHA-256 校验值](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v2.0.8)
 
 [Agent Room for Windows](https://github.com/xuzh-glhf/agent-room-manager) 是 [RedAmancy918/agent-room-manager](https://github.com/RedAmancy918/agent-room-manager) 的独立 Windows fork，分叉基点为 [`415954e`](https://github.com/RedAmancy918/agent-room-manager/commit/415954e4743f19b36f00f0acd3d6a0d4ed937580)。感谢原作者的 macOS 多房间管理设计。Windows 版重新实现了桌面管理器、本机服务、看板、CLI 与 MCP。便携包使用独立图标，未打包上游 Swift 代码和 macOS 资源。两个平台的数据库与进程通信协议分开维护，请使用独立的数据目录。
 
@@ -361,7 +361,7 @@ Codex 通过 `account/rateLimits/read` 读取默认登录账号公开的用量�
 
 #### 首次安装
 
-1. 从[同版发布页](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v2.0.7)下载 Windows 的 `Connect-CodexBridge.ps1`、Linux 的 `codex_bridge.py` 及各自的 `.sha256` 文件。Windows 用 `Get-FileHash .\Connect-CodexBridge.ps1 -Algorithm SHA256` 对照，Linux 用 `sha256sum -c codex_bridge.py.sha256`。Windows 安装同版 Agent Room。Linux 需要 Python 3.9 以上、OpenSSL、systemd 用户服务和支持项目、对话清单与队列的 Codex CLI。用原用户执行 `codex app-server daemon version`，需要时运行 `codex app-server daemon start`。监听器在原账号的 `$CODEX_HOME/app-server-control/app-server-control.sock` 上使用 WebSocket，默认使用 `~/.codex`。
+1. 从[同版发布页](https://github.com/xuzh-glhf/agent-room-manager/releases/tag/windows-v2.0.8)下载 Windows 的 `Connect-CodexBridge.ps1`、Linux 的 `codex_bridge.py` 及各自的 `.sha256` 文件。Windows 用 `Get-FileHash .\Connect-CodexBridge.ps1 -Algorithm SHA256` 对照，Linux 用 `sha256sum -c codex_bridge.py.sha256`。Windows 安装同版 Agent Room。Linux 需要 Python 3.9 以上、OpenSSL、systemd 用户服务和支持项目、对话清单与队列的 Codex CLI。用原用户执行 `codex app-server daemon version`，需要时运行 `codex app-server daemon start`。监听器在原账号的 `$CODEX_HOME/app-server-control/app-server-control.sock` 上使用 WebSocket，默认使用 `~/.codex`。
 2. 在 Windows 选一个初始房间。用 PowerShell 读取配对编号并保存，以下命令中的占位符都要替换。配对编号沿用初始房间 ID，后续房间无需重复安装。
 
 ```powershell
@@ -428,8 +428,8 @@ systemctl --user is-active "agent-room-bridge-$r.service"
 | --- | --- |
 | 在成员页或通过 RoomAdmin 新建本机 Codex | 设有共享目录时，主目录用作 `cwd`，所有目录作为 `runtimeWorkspaceRoots` 交给 Codex。默认沿用绑定时的 `--project`。若客户端没有确认所选目录，房间停止自动邀请，请检查是否已有空对话。 |
 | 本机 Codex 的任务写入 | 任务板选中本房间新建的本机 Codex，当前主目录仍是创建会话时的项目时，可勾选「本次任务使用 Codex 工作区写入」。每次派发默认关闭。只传主目录给内置 `:workspace` 写入配置，附加目录仍可按已有权限读取。显式只读或不支持的权限配置会阻止启动。已有排队输入或会话忙碌时自动等待，启动前重新核对目录与权限。原生审批策略不变。协作提问、普通消息、完整同步和 RoomAdmin 都不能勾选。 |
-| 本机 Codex 的成员写入授权 | 在「成员」点该成员的工作目录，保存后重新打开，核对主目录，点「授权主目录写入」并确认。仅这位成员在本房间处理你直接发送给它的消息或任务时生效，包括发给它的普通消息。房间标出「临时工作分支」时，原窗口可能显示空闲。房间按分支的实际状态显示进度，答复保存在房间。附加目录、同伴提问、RoomAdmin 派发、同步和重试不获授权。点「撤销写入授权」、变更目录或重新绑定成员会阻止后续授权回合，已启动的操作不会被撤回。 |
-| 未授权的已有 Codex、远程监听器、Antigravity | 保留各自的项目和原生权限。派发时把当前目录作为本次工作的范围，要求成员按实际路径操作。Antigravity 需要额外原生工作文件夹时，在对应客户端的项目中添加。Windows 2.0.7 与 1.16.0 远程监听器兼容。 |
+| 本机 Codex 的成员写入授权 | 在「成员」点该成员的工作目录，保存后重新打开，核对主目录并确认「授权主目录写入」。仅该成员处理你直接发给它的消息或任务时生效。原会话已按相同主目录授权且无需临时工具时可直接使用。其他情况在临时项目会话中工作，文件直接写入实际主目录，答复留在房间。不会创建 Git 工作树。附加目录、同伴提问、RoomAdmin 派发、同步和重试不获项目写权限。撤销、变更目录或重新绑定会阻止后续授权回合，已完成的写入不会回滚。 |
+| 未授权的已有 Codex、远程监听器、Antigravity | 保留各自的项目和原生权限。派发时把当前目录作为本次工作的范围，要求成员按实际路径操作。Antigravity 需要额外原生工作文件夹时，在对应客户端的项目中添加。Windows 2.0.8 与 1.16.0 远程监听器兼容。 |
 | 目录之外 | 按任务需要和现有权限读取、检索、调用工具。写入、删除等修改须有明确任务依据，越出原授权范围时按客户端审批。操作范围不清先与用户确认。 |
 | 更改或移除目录 | 后续派发采用新列表。已有会话的原生工作根、沙箱和系统权限不会随列表自动改变。若需撤销原生授权，请在相应客户端调整。 |
 
@@ -442,9 +442,21 @@ systemctl --user is-active "agent-room-bridge-$r.service"
 - **子智能体协作**　用户授权所有成员在工作中按需调用客户端原生 subagent，例如支持的 Ultra 或 Swarm，用于并行处理和独立复核。发起成员只交接必要资料，核对结果后以本人身份回复。子智能体不另占房间席位，不接收房间票据。是否可启动、并发量和额度消耗由原客户端决定。房间不切换默认模型或强度。禁止房间讨论时，仍可在本客户端内分工。
 - **同一台电脑**可以让多个客户端在同一份项目中协作。请确认实际目录、Git 工作树及写入权限。按文件分工，同一文件串行编辑并在修改前重读。CLI 和 MCP 的 `claim` 用于声明占用和提示冲突，不给磁盘文件加锁。
 - **不同机器**只直接编辑各自获准访问的文件。远程成员收到的本机附件只有文件名。用户可以直接指定执行方和文件，或让双方先在聊天中约定来源、目的地、方向和 SHA-256。可引用已有约定，缺少信息时只补问缺项。不要发送密码、密钥或带凭据的地址。
-- **谁发起传输**　获用户授权的成员自行使用已有可信连接和 SFTP、SCP 等工具。拉取由接收方执行，推送由发送方执行。无需 RoomAdmin、申请编号或房间确认。房间和监听器不搬运文件。请核对主机身份，避免覆盖文件，接收方报告实测大小和 SHA-256。摘要不一致时停止使用。
-- **客户端审核**　普通会话沿用原客户端的审批流程。启用主目录写入的本机 Codex 临时分支若请求在沙箱外运行 `sftp` 或 `scp` 命令，点「查看命令」在 Windows 窗口核对完整命令、工作目录和目标主机。允许会放行整条命令一次，可能访问网络和项目外文件。拒绝、取消或撤销该授权后，未放行的请求不会执行。网页、聊天消息和管理员都不能代批。
+- **谁发起传输**　获用户授权的成员按约定自行接收或发送文件，无需 RoomAdmin、申请编号或额外确认。普通客户端沿用原生审批。Windows 本机 Codex 可单独启用下方 SFTP 接收工具，远程监听器无需改动。
+- **客户端审核**　未配置专用接收工具时，若本机 Codex 临时会话申请执行沙箱外的 SFTP 或 SCP，可点「查看命令」，在 Windows 核对完整命令及其影响。确认只授权整条命令一次。其他命令仍遵守客户端的原有审批。
 - **旧版交接**　保留历史交接记录和 `transfer` 回执。未登记的申请无需补办，也不会自动重放。新的协作或看板操作只用当前回合的 `board.reply_marker`，失效标记不会触发操作。
+
+#### 让本机 Codex 直接接收 SFTP 文件
+
+1. 部署前询问用户由哪位本机成员接收、哪台主机提供文件、使用哪些真实源目录、哪一位远端成员可发起交接。确认接收文件夹与文件类型。不要把密钥、密码或带凭据的 URL 放进聊天。
+2. 确认 Windows OpenSSH 能通过现有 `~/.ssh/id_ed25519` 或配套的密钥代理以批处理方式登录。通过可信渠道核对 ED25519 主机指纹，确保 Windows 的 `known_hosts` 已有这个 IPv4 和端口的记录。专用工具不读取用户的 SSH 别名、代理跳转或自定义命令，不会自动信任新主机。
+3. 进入「成员 → 该成员的工作目录」，先确认项目主目录并授权写入。重新打开，展开「SFTP 文件接收」。输入主机 IPv4、端口、远端用户名、以 `SHA256:` 开头的指纹、1–4 个真实绝对源目录和主目录下的接收文件夹。远端目录应使用 SFTP 的 `cd` 后 `pwd` 显示的真实路径。点击「启用接收」。
+4. 默认只在该成员处理你直接派发的工作时提供工具。选择远端交接人后，必须由你在同一条新消息里同时派给双方，交接人向接收人发起的第一层定向提问才能用该工具。此时 Codex 保持只读。转述、普通讨论、复核、重试、换人或引用旧消息均不授予接收权。
+5. 接收成员在当前回合按需调用 `room_sftp_pull`。按 `board.sftp.sources` 的顺序选 `source`（从 1 开始）。`file` 相对来源目录，`destination` 相对接收文件夹，保留相同文件名。填写发送方给出的准确 `bytes` 和 `sha256`，串行接收。返回 `received` 或 `verified_existing` 才能报告完成。用户不需要输入 JSON。
+
+每条消息最多 6 次有效请求，每个文件 1 字节到 256 MiB。支持 ZIP、GZ、PNG、JPG、JPEG、WebP、PDF、CSV、JSON、JSONL、TXT、MD。拒绝隐藏目录、通配符、链接和越界路径。只拉取，不上传、不自动解压、不执行、不覆盖。同名同摘要直接复用，冲突或校验失败保留原文件。原请求下显示接收回执。
+
+在同一面板点「关闭接收」可单独撤销。撤销项目写入、变更主目录或重新绑定成员也会使接收授权失效。失效后进行中的接收不能提交到目标目录，已写入的文件保留。
 
 **恢复远程邀请回执**
 

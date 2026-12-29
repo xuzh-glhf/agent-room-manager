@@ -610,9 +610,11 @@ namespace AgentRoom
                 var activity = new Map { { "name", actor }, { "state", state }, { "job", id }, { "source", job["source"] },
                     { "client", ag ? "Antigravity" : "Codex" }, { "stage", stage } };
                 Discussion session;
-                if (stage == "talk_read" && activeDiscussions.TryGetValue(id, out session) && session.ProjectGrant != null)
+                if (stage == "talk_read" && activeDiscussions.TryGetValue(id, out session) &&
+                    (session.ProjectGrant != null || session.Reception != null))
                 {
-                    activity["project_branch"] = true;
+                    if (!session.UsingParent) activity["project_branch"] = true;
+                    if (session.Receiving) activity["receiving"] = true;
                     if (session.PendingCommand != null)
                     {
                         activity["state"] = "approval";

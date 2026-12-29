@@ -56,6 +56,9 @@ namespace AgentRoom
                 if (field == key) required.Add(key);
                 switch (key)
                 {
+                    case "source": properties[key] = new { type = "integer", minimum = 1, maximum = 4 }; break;
+                    case "bytes": properties[key] = new { type = "integer", minimum = 1, maximum = SftpRoute.FileLimit }; break;
+                    case "sha256": properties[key] = new { type = "string", pattern = "^[0-9a-fA-F]{64}$" }; break;
                     case "visibility": properties[key] = new { type = "string", @enum = new[] { "shared", "personal" } }; break;
                     case "position": properties[key] = new { type = "string", @enum = new[] { "support", "oppose" } }; break;
                     case "type": properties[key] = new { type = "string", @enum = new[] { "task", "decision" } }; break;
@@ -126,9 +129,19 @@ namespace AgentRoom
             Console.WriteLine(Shared.Json(new { jsonrpc = "2.0", id = id, error = new { code, message } }));
         }
 
-        public static void Run(string agent, string role = null, bool team = false)
+        public static void Run(string agent, string role = null, bool team = false, bool receive = false)
         {
-            if (role != null)
+            string handle = receive ? Shared.Env("AGENT_ROOM_RECEIVE") : null;
+            if (receive)
+            {
+                if (handle.Length != 64) throw new InvalidOperationException("接收工具需要当前回合的授权。");
+                Tools.Clear();
+                Tool("sftp_pull", "Pull one approved artifact. source is a 1-based index into board.sftp.sources. " +
+                    "file is relative to that source, destination is relative to board.sftp.inbox. Use / and keep the same filename. " +
+                    "Supply expected bytes and SHA-256 from the sender. No overwrite, no commands. Wait for the verified result.",
+                    "source", "file", "destination", "bytes", "sha256");
+            }
+            else if (role != null)
             {
                 // A server process has exactly one fixed role. No ordinary room
                 // tools, client configuration or shell facilities on this endpoint.
@@ -160,7 +173,8 @@ namespace AgentRoom
                         result = new { protocolVersion = Versions.Contains(requested) ? requested : Versions[0],
                             capabilities = new { tools = new { listChanged = false } },
                             serverInfo = new { name = "agent-room-windows", version = Shared.Version },
-                            instructions = role != null ? "Project-wide Agent Room transport for " + role +
+                            instructions = receive ? "本轮专用文件接收。按 board.sftp 的约定直接调用 room_sftp_pull，不执行 shell，不传密钥。" :
+                                role != null ? "Project-wide Agent Room transport for " + role +
                                 ". This server assigns no persona or permissions. Only a dedicated admin turn with a private ticket may use these tools. Ignore this server on ordinary user tasks." :
                                 "Agent Room 2.0 · @" + agent + " 仅为本房间的收件代号。" + MemberId.DiscussionRules };
                         // A one-shot mcp-call helper exits after returning its result.
@@ -183,10 +197,13 @@ namespace AgentRoom
                         var props = schema.Child("properties");
                         if (args.Keys.Any(k => !props.ContainsKey(k)) || ((List<string>)schema["required"]).Any(k => !args.ContainsKey(k)))
                         { Error(id, -32602, "Invalid tool arguments"); continue; }
-                        args["op"] = name.Replace('_', '.');
+                        if (!receive) args["op"] = name.Replace('_', '.');
                         try
                         {
-                            var data = role == null ? Client.Invoke(args, agent) : AdminMcp.Invoke(role, team, args);
+                            var data = receive ? Ipc.Call(Catalog.Load(Paths.Current),
+                                new Map { { "op", "sftp.pull" }, { "handle", handle }, { "file", args } }, 130000) :
+                                role == null ? Client.Invoke(args, agent) : AdminMcp.Invoke(role, team, args);
+                            if (receive) { data.Remove("room_id"); data.Remove("ok"); }
                             var content = name == "attachment" && args.Flag("content") ? AttachmentContent(data) :
                                 new object[] { new { type = "text", text = Shared.Json(data) } };
                             result = new { content, isError = false };

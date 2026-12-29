@@ -19,7 +19,7 @@ namespace AgentRoom
                 peers = session.Scope == null ? "" : string.Join(",", session.Scope.Contacts.Select(TaskContact)),
                 origin = session.Origin == null ? "" : TaskContact(session.Origin),
                 optional = session.Optional, card = session.FromCard, task = session.TaskId,
-                userProject = session.ProjectGrant != null
+                userProject = session.ProjectGrant != null, verifiedGroup = session.UserBindings != null
             };
             db.Query("UPDATE room_jobs SET inbox=? WHERE id=? AND stage='talk_queued'", Shared.Json(data), session.Id);
         }
@@ -82,6 +82,8 @@ namespace AgentRoom
             else
             {
                 if (session.Mode != "direct" || message.Text("agent") != "web") return null;
+                if (data.Flag("verifiedGroup") && session.RetryOf == 0)
+                    session.UserBindings = data.Rows("recipients").ToDictionary(row => row.Text("key"), row => row.Text("binding"));
                 if (data.Flag("userProject"))
                 {
                     // The binding above covers the generation. Never upgrade

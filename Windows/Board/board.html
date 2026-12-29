@@ -296,6 +296,25 @@
         <p id="project-access-note"></p>
         <button type="button" id="project-access-toggle" aria-describedby="project-access-path project-access-note"></button>
       </section>
+      <details id="sftp-panel" hidden>
+        <summary><strong>SFTP 文件接收</strong><span id="sftp-state"></span></summary>
+        <p id="sftp-route"></p>
+        <p class="workspace-note">仅从指定主机拉取到主目录下的接收文件夹。按现有 Windows OpenSSH 的 id_ed25519 登录，须已在 known_hosts 信任主机。不上传、不覆盖，不需要逐个批准。</p>
+        <div class="sftp-fields">
+          <label>主机 IPv4<input id="sftp-address" placeholder="192.0.2.10" autocomplete="off" spellcheck="false"></label>
+          <label>端口<input id="sftp-port" inputmode="numeric" maxlength="5" autocomplete="off"></label>
+          <label>远端用户名<input id="sftp-login" autocomplete="off" spellcheck="false"></label>
+          <label class="wide">ED25519 主机指纹<input id="sftp-pin" placeholder="SHA256:…" spellcheck="false" autocomplete="off"></label>
+          <label class="wide">远端真实目录（每行一个，最多 4 个）<textarea id="sftp-roots" rows="2" placeholder="/srv/project/exports" autocomplete="off" spellcheck="false"></textarea></label>
+          <label>接收文件夹<input id="sftp-inbox" placeholder="中转文件" autocomplete="off"></label>
+          <label class="partner">允许交接的远端成员<select id="sftp-partner"></select></label>
+        </div>
+        <p class="workspace-note">你直接派发时，该成员可按文件名、大小和 SHA-256 接收。若指定交接人，仅当你在同一条消息中同时派给双方时，对方的定向提问也可触发接收。提问不会获得项目编辑权限。</p>
+        <div class="sftp-actions">
+          <button type="button" class="link" id="sftp-disable">关闭接收</button>
+          <button type="button" class="primary" id="sftp-save">启用接收</button>
+        </div>
+      </details>
       <div class="workspace-policy">
         <p><strong>工作目录</strong>　默认从主目录开始。主目录和附加目录都可在客户端权限内读写和构建。</p>
         <p><strong>其他目录</strong>　可按需读取和检索。修改须符合任务要求，遇到权限限制时按客户端规则审批。</p>

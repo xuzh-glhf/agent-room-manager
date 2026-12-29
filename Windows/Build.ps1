@@ -94,13 +94,13 @@ Copy-Item -LiteralPath 'Windows\README.md' -Destination (Join-Path $outDir 'READ
 $setup = @('Windows\Setup\*.cs', '/r:Microsoft.CSharp.dll', '/r:System.Core.dll')
 foreach ($file in $payload) { $setup += "/resource:$outDir\$file,$file" }
 if ($Tests) {
-    # Only the certificate source is replaced. Exercise the real TLS,
+    # Replace only the certificate source and SFTP network boundary. Exercise the real TLS,
     # enrollment, catalog, routing and continuation code on loopback.
     $fixture = Join-Path $outDir 'test-bridge'
     [void][IO.Directory]::CreateDirectory($fixture)
     $sources = Get-ChildItem -LiteralPath 'Windows\Service' -Filter '*.cs' -File |
-        Where-Object { $_.Name -ne 'CodexBridgeIdentity.cs' } | Select-Object -ExpandProperty FullName
-    Invoke-RoomCompiler 'room' (@($service -ne 'Windows\Service\*.cs') + $sources + 'Windows\Tests\MockBridgeIdentity.cs') $fixture
+        Where-Object { $_.Name -notin @('CodexBridgeIdentity.cs','SftpTransport.cs') } | Select-Object -ExpandProperty FullName
+    Invoke-RoomCompiler 'room' (@($service -ne 'Windows\Service\*.cs') + $sources + 'Windows\Tests\MockBridgeIdentity.cs' + 'Windows\Tests\MockSftpTransport.cs') $fixture
     # Exercise the native dialog callback without opening windows or running a command.
     $fixture = Join-Path $outDir 'test-review'
     [void][IO.Directory]::CreateDirectory($fixture)

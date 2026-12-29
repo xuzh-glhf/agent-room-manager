@@ -530,7 +530,7 @@ const activityLabels = {
   waiting: '等待响应', offline: '等待连接', upgrade: '请更新连接器', failed: '未完成', mention: '提到你',
 };
 const activityPriority = ['approval', 'input', 'failed', 'upgrade', 'offline', 'delayed', 'mention', 'thinking', 'waiting'];
-const projectBranchNote = '本次工作在 Codex 临时工作分支中处理，原窗口可能显示空闲。进度和答复会发到这里。';
+const projectBranchNote = 'Codex 使用独立的临时会话，原窗口可能显示空闲。直接写入的项目文件会保留，不创建 Git 工作树。';
 const dismissed = new Set();
 const seenMentions = new Set();
 let unreadMentions = [], mentionTimer;
@@ -732,9 +732,9 @@ function renderActivity(snapshot) {
     const place = signal.client || '对应客户端';
     const instructions = {
       approval: signal.review_key ? 'Codex 请求在沙箱外执行命令。请在本机窗口核对完整命令后决定。' :
-        signal.project_branch ? '临时工作分支正在等待 Codex 审核。房间不会代为批准。' :
+        signal.project_branch ? '临时项目会话正在等待 Codex 审核。房间不会代为批准。' :
         '请到' + place + '核对并处理审核请求。',
-      input: signal.project_branch ? '临时工作分支需要补充信息，请查看对应消息的后续提示。' :
+      input: signal.project_branch ? '临时项目会话需要补充信息，请查看对应消息的后续提示。' :
         '请到' + place + '中的对应对话补充信息。',
       delayed: signal.client === 'Codex' ? '仍在等 Codex 接收。请打开原会话查看队列，无需重发。' :
         '仍在等 ' + place + ' 接收，请查看连接或原会话，无需重发。',
@@ -776,8 +776,8 @@ function renderActivity(snapshot) {
     const node = el('span', 'live-member');
     node.append(el('span', 'live-name', activityName(signal.name)), activityBadge(signal.state));
     if (signal.source) node.append(el('small', '', '#' + signal.source));
-    if (signal.project_branch || signal.detail) {
-      const detail = el('small', 'live-detail', signal.project_branch ? '临时工作分支' : signal.detail);
+    if (signal.receiving || signal.project_branch || signal.detail) {
+      const detail = el('small', 'live-detail', signal.receiving ? 'SFTP 接收中' : signal.project_branch ? '临时项目会话' : signal.detail);
       detail.title = signal.project_branch ? projectBranchNote : signal.detail;
       node.append(detail);
     }
@@ -944,9 +944,11 @@ function refreshMessageIndicators() {
     const signal = !shown.has(name) && activityFor(name);
     shown.add(name);
     author.hidden = !signal;
-    if (signal && author.dataset.state !== signal.state) {
-      author.dataset.state = signal.state;
+    const key = signal && [signal.state, signal.source, signal.receiving].join('/');
+    if (signal && author.dataset.state !== key) {
+      author.dataset.state = key;
       author.replaceChildren(activityBadge(signal.state));
+      if (signal.source) author.append(el('small', 'live-detail', (signal.receiving ? 'SFTP · ' : '') + '#' + signal.source));
     }
     refreshReceipt(node.querySelector('.receipt'), Number(node.dataset.id), name);
   }

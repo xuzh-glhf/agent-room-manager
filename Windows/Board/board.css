@@ -516,6 +516,22 @@ button.card-feedback:hover { text-decoration: underline }
 #project-access-note { margin: 6px 0 0; color: var(--muted); line-height: 1.6 }
 #project-access-toggle { margin-top: 10px; font-size: 13px; color: var(--brand); font-weight: 600 }
 #project-access[data-enabled=true] #project-access-toggle { color: #a83940 }
+#sftp-panel { margin-top: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; font-size: 13px }
+#sftp-panel summary { cursor: pointer; line-height: 22px }
+#sftp-state { float: right; color: var(--muted); font-size: 12px }
+#sftp-panel[data-enabled=true] #sftp-state { color: #146a54; font-weight: 600 }
+#sftp-route { overflow-wrap: anywhere; font-weight: 600; margin-top: 8px }
+.sftp-fields { margin: 10px 0; display: grid; grid-template-columns: minmax(0,1fr) 70px minmax(0,1fr); gap: 9px }
+.sftp-fields label { display: block; min-width: 0; margin: 0; font-size: 12px }
+.sftp-fields .wide { grid-column: 1/-1 }
+.sftp-fields .partner { grid-column: 2/-1 }
+.sftp-fields :is(input, textarea, select) { display: block; width: 100%; min-width: 0; margin: 4px 0 0; padding: 7px; font-size: 13px }
+.sftp-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 12px; margin-top: 10px }
+.sftp-actions #sftp-disable { color: #a83940; margin-right: auto }
+@media (max-width: 500px) {
+  .sftp-fields { grid-template-columns: minmax(0,1fr) 75px }
+  .sftp-fields label:nth-child(n+3) { grid-column: 1/-1 }
+}
 .workspace-policy { padding: 12px; border-radius: 10px; background: #f6f7fc; color: #555e77; font-size: 12.5px; margin-block: 15px }
 .workspace-policy strong { color: var(--ink) }
 .workspace-policy p + p { margin-top: 5px }

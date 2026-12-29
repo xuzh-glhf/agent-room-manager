@@ -193,13 +193,13 @@ const roomWorkflow = (() => {
     links.dataset.key = signature;
     links.replaceChildren();
     if (receipts.length) links.append(el('span', 'feedback-title',
-      receipts.every(r => r.action === 'transfer') ? '文件交接' : '看板回执'));
+      receipts.every(r => ['transfer','sftp'].includes(r.action)) ? '文件交接' : '看板回执'));
     for (const row of receipts) {
       const task = state.snapshot.tasks.find(t => t.id === row.task_id);
       const decision = state.snapshot.decisions.find(d => d.id === row.decision_id);
       const prefix = row.decision_id ? '决策 #' + row.decision_id + ' · ' : row.task_id ? '任务 #' + row.task_id + ' · ' : row.action === 'transfer' && receipts.length > 1 ? '文件交接 · ' : '';
       const rejected = row.outcome === 'rejected';
-      const rejectedLabel = row.action === 'claim' ? '未认领' : row.action === 'transfer' ? '未登记' : '未更新';
+      const rejectedLabel = row.action === 'sftp' ? '接收失败' : row.action === 'claim' ? '未认领' : row.action === 'transfer' ? '未登记' : '未更新';
       const result = rejected ? rejectedLabel + '（' + row.detail + '）' : row.detail;
       const style = 'card-feedback ' + (rejected || row.outcome === 'blocked' ? 'rejected' : 'recorded');
       const chip = decision ? action(prefix + result, () => showDecision(decision.id), style) : task ? action(prefix + result, () => showTask(task.id), style) : el('span', style, prefix + result);

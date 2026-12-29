@@ -17,7 +17,7 @@ namespace AgentRoom
             "invite.catalog", "invite.add", "invite.verify", "request.cancel", "admin.upgrade", "room.settings", "card.group", "usage.read",
             "request.retry.preview", "request.retry", "command.review",
             "workbench.link", "workbench.unlink", "workbench.check",
-            "admin.policy", "admin.confirm", "admin.directory", "member.alias", "workspaces.save", "workspaces.pick", "workspaces.access",
+            "admin.policy", "admin.confirm", "admin.directory", "member.alias", "workspaces.save", "workspaces.pick", "workspaces.access", "workspaces.sftp",
             "board.archive", "board.preview", "board.sync", "board.review", "mention.read" };
         readonly string session = Shared.Secret();
         readonly Action<string> log;

@@ -62,12 +62,14 @@ static class MockClient
                 var path = (string)args["cwd"];
                 projectRoot = path;
                 var roots = File.Exists("wrong-roots.flag") ? new[] { path, Environment.CurrentDirectory } : new[] { path };
+                var readOnly = (string)args["permissions"] == ":read-only";
                 return new { thread = new { id = Project, forkedFromId = args["threadId"], ephemeral = true,
                         cwd = path, status = new { type = "idle" }, environments = new[] {
                             new { environmentId = "local", cwd = path, runtimeWorkspaceRoots = roots } } },
                     cwd = path, runtimeWorkspaceRoots = roots, model = args["model"], reasoningEffort = "ultra",
-                    activePermissionProfile = new { id = ":workspace" }, approvalPolicy = "on-request",
-                    sandbox = new { type = "workspaceWrite", writableRoots = new string[0], networkAccess = false } };
+                    activePermissionProfile = new { id = args["permissions"] }, approvalPolicy = "on-request",
+                    sandbox = readOnly ? (object)new { type = "readOnly", networkAccess = false } :
+                        new { type = "workspaceWrite", writableRoots = new string[0], networkAccess = false } };
             case "thread/list": return new { data = new[] { Thread(Primary), Thread(Member), Thread("00000000-0000-4000-8000-000000000099") } };
             case "account/rateLimits/read":
                 return new { rateLimits = new { primary = new { usedPercent = 25, windowDurationMins = 300 },
@@ -88,6 +90,16 @@ static class MockClient
                     return new { data = new[] { new { id = "outside" } } };
                 return new { data = new object[0] };
             case "thread/resume":
+                if ((string)args["threadId"] == Member && File.Exists("native-writable.flag"))
+                {
+                    string cwd = Environment.CurrentDirectory;
+                    return new { thread = new { id = Member, name = "可写原对话", cwd,
+                            environments = new[] { new { environmentId = "local", cwd, runtimeWorkspaceRoots = new[] { cwd } } },
+                            model = "gpt-6.3-astra", reasoningEffort = "ultra", status = new { type = "idle" } },
+                        cwd, runtimeWorkspaceRoots = new[] { cwd }, model = "gpt-6.3-astra", reasoningEffort = "ultra",
+                        activePermissionProfile = new { id = ":workspace" },
+                        sandbox = new { type = "workspaceWrite", writableRoots = new string[0], networkAccess = false } };
+                }
                 return new { thread = new { id = args["threadId"], name = "本房间创建", cwd = Environment.CurrentDirectory,
                     environments = new[] { new { environmentId = "local", cwd = Environment.CurrentDirectory,
                         runtimeWorkspaceRoots = new[] { Environment.CurrentDirectory, Path.Combine(Environment.CurrentDirectory, "data") } } },
@@ -130,7 +142,8 @@ static class MockClient
                                 availableDecisions = new[] { "accept", "cancel" } } }));
                         return new { turn = new { id = "one-turn" } };
                     }
-                    pendingProject = File.Exists("project-activity.txt");
+                    pendingProject = File.Exists("project-activity.txt") &&
+                        (!File.Exists("hold-peer.flag") || File.ReadAllLines("project.jsonl", Utf8).Length > 1);
                     if (!pendingProject) CompleteProject();
                     return new { turn = new { id = "one-turn" } };
                 }

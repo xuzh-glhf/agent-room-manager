@@ -90,11 +90,14 @@ namespace AgentRoom
             // A busy recipient must not exhaust another conversation's inbox.
             if (syncTasks) CheckRoomCapacity(direct.Count);
             var directories = syncTasks ? null : direct.ToDictionary(TaskContact, EffectiveWorkPaths);
+            Dictionary<string,string> verifiedBindings = null;
             if (!syncTasks && req.ContainsKey("work_bindings"))
             {
                 var bindings = req.Child("work_bindings");
                 foreach (var person in direct)
                     RequireWorkBinding(person, directories[TaskContact(person)], bindings.Text(names.Display(person.Text("reader"))));
+                if (fromPanel && message.Text("agent") == "web")
+                    verifiedBindings = direct.ToDictionary(TaskContact, p => bindings.Text(names.Display(p.Text("reader"))));
             }
             var scope = !syncTasks && mode == "allow" && Preferences().Flag("discussion") ?
                 new PeerScope(speakers) : null;
@@ -109,6 +112,7 @@ namespace AgentRoom
                     session.References = refs;
                     session.Addressees = direct;
                     session.WorkDirectories = directories;
+                    session.UserBindings = verifiedBindings;
                     session.WriteRoot = writeRoot;
                     if (fromPanel && !syncTasks && writeRoot == null && message.Text("agent") == "web")
                     {
@@ -359,6 +363,7 @@ namespace AgentRoom
             db.Query("UPDATE room_jobs SET profile=?,client=?,target=?,workspace=?,peer_message=nullif(?,0) WHERE id=?",
                 profile, actor["client"], target, actor.Text("workspace"), session.Received.Select(a => a.Number("answer")).LastOrDefault(id => id > 0), session.Id);
             session.Ticket = Guid.NewGuid().ToString("N");
+            session.FileToken = null;
             session.Sent = false;
             session.NativePrepared = false;
             session.NativeQueued = false;
@@ -399,15 +404,17 @@ namespace AgentRoom
                     lock (sync) if (!IsCurrent(session, ticket) || !Active(job, pinned)) return;
                     string clientId = Guid.NewGuid().ToString();
                     rpc.Cancelled = () => session.Cancelled;
-                    if (session.WriteRoot != null)
+                    if (session.WriteRoot != null || session.Reception != null)
                     {
-                        if (session.ProjectGrant != null)
+                        Map fileTools;
+                        if (session.ProjectGrant != null && session.Reception == null)
                             rpc.ReviewFileCommand = (request, answer) =>
                                 ReviewFileCommand(session, ticket, job, pinned, request, answer);
                         lock (sync)
                         {
                             if (!IsCurrent(session, ticket) || !Active(job, pinned)) return;
-                            CheckWriteAccess(session);
+                            CheckProjectTurn(session);
+                            fileTools = FileToolSettings(session);
                         }
                         // Serialize the final authorization check and the write
                         // to stdin with revocation. Never wait for RPC under the lock.
@@ -416,12 +423,13 @@ namespace AgentRoom
                             {
                                 if (!IsCurrent(session, ticket) || !Active(job, pinned) || session.Cancelled)
                                     throw new InvalidOperationException("本次工作已取消。");
-                                CheckWriteAccess(session);
+                                CheckProjectTurn(session);
                                 send();
                             }
                         };
                         if (!rpc.TryDeliverWorkspaceTask(target, clientId, prompt, MemberId.Parse(profile),
-                            session.WriteRoot, session.ProjectGrant != null, submit))
+                            session.WriteRoot ?? session.Reception.Primary, session.ProjectGrant != null || session.Peer,
+                            submit, fileTools, session.Peer))
                         {
                             lock (sync)
                             {
@@ -435,7 +443,8 @@ namespace AgentRoom
                     lock (sync)
                     {
                         if (!IsCurrent(session, ticket) || !Active(job, pinned)) return;
-                        if (rpc.QueueConfirmed || session.WriteRoot != null) MarkSent(session);
+                        session.UsingParent = rpc.UsingParent;
+                        if (rpc.QueueConfirmed || session.WriteRoot != null || session.Reception != null) MarkSent(session);
                         if (rpc.QueueConfirmed)
                         {
                             session.NativeQueued = true;

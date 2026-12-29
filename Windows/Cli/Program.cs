@@ -66,6 +66,11 @@ NAME 格式为 模型与版本-强度，例如 gpt-6.3-astra-ultra。
                 if (argv.Length == 1 && argv[0] == "__serve") return Worker.Run();
                 if (Console.IsOutputRedirected) Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), Shared.Utf8) { AutoFlush = true });
                 if (Console.IsErrorRedirected) Console.SetError(new StreamWriter(Console.OpenStandardError(), Shared.Utf8) { AutoFlush = true });
+                if (argv.Length == 1 && argv[0] == "__receive")
+                {
+                    Mcp.Run(null, receive: true);
+                    return 0;
+                }
                 if (argv.Length == 0 || argv.Contains("--help") || argv[0] == "help") { Console.WriteLine(Help); return 0; }
                 var options = new Arguments(argv);
                 if (options.Has("home")) Environment.SetEnvironmentVariable("ROOM_HOME", Paths.Full(options.Get("home")));
